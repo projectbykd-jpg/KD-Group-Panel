@@ -218,17 +218,20 @@
       _list(nodes) { return (nodes && nodes.length != null) ? Array.from(nodes) : (nodes ? [nodes] : []); },
       // urutan masuk saat panel terbuka (login / resume sesi)
       enter() {
-        if (!FX.on) return;
+        // Hanya untuk LOGIN BARU. Saat refresh/resume sesi, panel dirender dari cache lalu diterapkan lagi oleh bootstrap server;
+        // animasi masuk yang ikut jalan dua kali itulah yang membuat sidebar/header/kartu "kedip" tiap refresh.
+        if (!FX.on || FX._entered || window.__kdResumed) return;
+        FX._entered = true;
         try {
-          const tl = anime.timeline({ easing: 'cubicBezier(.2,.8,.2,1)', duration: 520 });
+          const tl = anime.timeline({ easing: 'cubicBezier(.2,.8,.2,1)', duration: 360 });
           const header = document.querySelector('#app-container .header-frozen');
           const sidebar = document.querySelector('#app-container .sidebar-frozen');
           const navs = document.querySelectorAll('#app-container .nav-group, #app-container .nav-solo');
           const content = document.querySelectorAll('#main-panel > .grid > *, #main-panel > .glass-card');
           if (sidebar) tl.add({ targets: sidebar, opacity: [0, 1], translateX: [-18, 0] }, 0);
           if (header) tl.add({ targets: header, opacity: [0, 1], translateY: [-14, 0] }, 60);
-          if (navs.length) tl.add({ targets: navs, opacity: [0, 1], translateX: [-10, 0], delay: anime.stagger(38) }, 140);
-          if (content.length) tl.add({ targets: content, opacity: [0, 1], translateY: [14, 0], scale: [0.98, 1], delay: anime.stagger(50) }, 220);
+          if (navs.length) tl.add({ targets: navs, opacity: [0, 1], translateX: [-10, 0], duration: 320, delay: anime.stagger(Math.min(38, 160 / navs.length)) }, 100);
+          if (content.length) tl.add({ targets: content, opacity: [0, 1], translateY: [14, 0], scale: [0.98, 1], duration: 360, delay: anime.stagger(Math.min(50, 160 / content.length)) }, 140);
         } catch (e) {}
       }
     };
@@ -638,7 +641,12 @@
       resetSessionTimer();
       // Hanya navigasi pada penerapan PERTAMA. Bootstrap yang lambat memanggil fungsi ini lagi (profil server menggantikan cache);
       // dulu itu melempar operator yang sudah membuka menu lain kembali ke Home.
-      if (!window.__kdNavigatedOnce || botOnly !== !!window.__kdNavBot) switchPage(botOnly ? 'bot-dashboard' : 'home');
+      if (!window.__kdNavigatedOnce || botOnly !== !!window.__kdNavBot) {
+        // Refresh browser: kembali ke menu yang terakhir dibuka di tab ini (switchPage tetap menegakkan hak akses menu & role).
+        let back = '';
+        if (window.__kdResumed && !botOnly) { try { back = sessionStorage.getItem('kd_last_page') || ''; } catch (e) {} }
+        switchPage(botOnly ? 'bot-dashboard' : (/^[a-z-]{2,24}$/.test(back) ? back : 'home'));
+      }
       window.__kdNavigatedOnce = true; window.__kdNavBot = botOnly;
       applyProfileUI();
       syncSidebarAfterLogin();
@@ -968,6 +976,8 @@
         cachedProfile = JSON.parse(localStorage.getItem("daygroup_profile") || "null");
       } catch (e) {}
       if (cachedProfile && (cachedProfile.user || cachedProfile.username)) {
+        window.__kdResumed = true;   // refresh/resume: tanpa animasi masuk, dan kembali ke menu terakhir
+        document.documentElement.classList.add('kd-resume'); setTimeout(() => document.documentElement.classList.remove('kd-resume'), 800);   // refresh: tanpa fade awal
         applyAuthenticatedSession(cachedProfile, currentSessionToken);
         window.__sessionCacheShown = true;
       }
@@ -1035,6 +1045,8 @@
           btn.innerText = "Masuk";
           btn.disabled = false;
           if(res && res.success) {
+            window.__kdResumed = false; FX._entered = false; window.__kdNavigatedOnce = false;   // login baru, bukan resume
+            try { sessionStorage.removeItem('kd_last_page'); } catch (e) {}
             applyAuthenticatedSession(res, res.sessionToken);
             toast("Selamat Datang, " + res.user);
           } else {
@@ -1068,6 +1080,8 @@
       Object.keys(pageFetchedAt).forEach(k => { pageFetchedAt[k] = 0; });
       window._homeDashboardLoadedAt = 0;
       window.__kdNavigatedOnce = false; // login berikutnya harus membuka Home lagi
+      window.__kdResumed = false; FX._entered = false;   // login baru = animasi masuk & mulai dari Home
+      try { sessionStorage.removeItem('kd_last_page'); } catch (e) {}
       homeInsightsSig = '';
       botAiData = null; botAiFetchedAt = 0;
       headerSummaryLoadedOnce = false;
@@ -1402,6 +1416,7 @@
       }
 
       currentPage = page;
+      try { sessionStorage.setItem('kd_last_page', page); } catch (e) {}
 
       if (page === 'auto-input') loadAutoInputPage();
       if (page === 'result') loadOmsetTable(true);

@@ -1693,3 +1693,7 @@ details.adm-grp[open] > summary { border-bottom: 1px solid var(--ui-line); }
 .adm-fold[open] > summary::after { transform: rotate(180deg); }
 .adm-fold-note { font-size: 12px; color: var(--ui-text-3); }
 @media (max-width: 640px) { .adm-fold-note { display: none; } .adm-search > input { font-size: 14px; } }
+
+/* Refresh/resume sesi: tampil langsung, tanpa fade awal (mencegah kesan berkedip). */
+/* durasi ~0 (bukan animation:none): melepas kelas ini tidak memulai ulang fade. */
+html.kd-resume .fade-in, html.kd-resume .admin-panel.active { animation-duration: .001s !important; animation-delay: 0s !important; }
