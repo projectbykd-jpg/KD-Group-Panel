@@ -207,6 +207,15 @@
       var g = active && active.closest('.nav-group');
       if (g) group = textOnly(g.querySelector('.nav-group-head span'));
       title.textContent = label || 'Dashboard';
+      // Ikon menu aktif di sebelah judul (menyalin class ikon dari tombol menu; murni tampilan).
+      var ic = document.getElementById('topbar-icon'), src = active && active.querySelector('i');
+      if (ic && src) { var i = ic.querySelector('i') || ic.appendChild(document.createElement('i')); var cls = String(src.className).replace(/\b(text-[\w-]+|mr-\d|shrink-0)\b/g, '').replace(/\s+/g, ' ').trim(); if (i.className !== cls) i.className = cls; }
+      // Avatar = inisial akun; baris kecil = role (menggantikan tulisan "Sesi aktif" yang tidak informatif).
+      var av = document.getElementById('session-avatar'), kick = document.querySelector('.topbar .session-kicker');
+      var u = (typeof currentUser !== 'undefined' && currentUser) ? String(currentUser) : '';
+      if (av && u) { var ini = u.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase(); if (ini && av.textContent !== ini) av.textContent = ini; }
+      var role = (typeof currentProfile !== 'undefined' && currentProfile && currentProfile.role) ? String(currentProfile.role).toUpperCase() : '';
+      if (kick && role && kick.textContent !== role) { kick.textContent = role; kick.setAttribute('data-role', role); }
       if (crumb) crumb.textContent = group ? 'KD-Group · ' + group : 'KD-Group Panel';
       var t = (label || 'Dashboard') + ' — KD-Group Panel';
       if (document.title !== t) document.title = t;
@@ -227,6 +236,15 @@
   }
   wrap();
   document.addEventListener('DOMContentLoaded', function () { wrap(); updateTopbar(); }, { once: true });
+  // Titik status koneksi di samping jam: hijau = server menjawab, merah = gagal berturut-turut / offline.
+  function net(ok, why) {
+    var d = document.getElementById('topbar-net'); if (!d) return;
+    d.classList.toggle('bad', !ok);
+    var t = ok ? 'Server online' : (why || 'Koneksi bermasalah'); d.title = t; d.setAttribute('aria-label', t);
+  }
+  window.addEventListener('kd:api-health', function (ev) { var x = (ev && ev.detail) || {}; if (x.ok) net(true); else if (x.streak >= 2) net(false, x.why); });
+  window.addEventListener('offline', function () { net(false, 'Tidak ada koneksi internet.'); });
+  window.addEventListener('online', function () { net(true); });
 })();
 </script>
 

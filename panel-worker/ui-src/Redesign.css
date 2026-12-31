@@ -1697,3 +1697,25 @@ details.adm-grp[open] > summary { border-bottom: 1px solid var(--ui-line); }
 /* Refresh/resume sesi: tampil langsung, tanpa fade awal (mencegah kesan berkedip). */
 /* durasi ~0 (bukan animation:none): melepas kelas ini tidak memulai ulang fade. */
 html.kd-resume .fade-in, html.kd-resume .admin-panel.active { animation-duration: .001s !important; animation-delay: 0s !important; }
+
+/* ===== Header (top bar) lebih rapi: ikon menu, avatar inisial + role, status koneksi, aksen tipis ===== */
+.topbar { gap: 14px; }
+.topbar::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; pointer-events: none;
+  background: linear-gradient(90deg, rgba(var(--ui-accent-rgb), .75), rgba(var(--ui-accent-rgb), 0) 38%); }
+.topbar-icon { width: 36px; height: 36px; flex: 0 0 36px; display: grid; place-items: center; border-radius: 10px;
+  background: rgba(var(--ui-accent-rgb), .12); border: 1px solid rgba(var(--ui-accent-rgb), .28); color: var(--ui-accent); font-size: 15px; }
+.topbar-icon i { color: var(--ui-accent) !important; margin: 0 !important; }
+.topbar-clockrow { display: inline-flex; align-items: center; justify-content: flex-end; gap: 7px; }
+.topbar-net { width: 8px; height: 8px; border-radius: 50%; background: var(--ui-success); flex: 0 0 8px; }
+.topbar-net.bad { background: var(--ui-danger); }
+.topbar .session-user-avatar { font-weight: 700; font-size: 12px; letter-spacing: .02em; border: 1px solid rgba(var(--ui-accent-rgb), .35); }
+.topbar .session-kicker[data-role] { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ui-accent); }
+.topbar .session-logout-btn { transition: border-color .15s, color .15s, background .15s; }
+@media (max-width: 1023px) {
+  /* HP/tablet: jam ringkas tetap tampil (sebelumnya hilang total), tanpa tanggal. */
+  .topbar .session-clock-box { display: block; padding: 0; border: 0; }
+  .topbar .session-clock-date { display: none; }
+  .topbar .session-clock-value { font-size: 13px; }
+  .topbar-icon { width: 32px; height: 32px; flex-basis: 32px; font-size: 14px; }
+}
+@media (max-width: 380px) { .topbar .session-clock-box { display: none; } }

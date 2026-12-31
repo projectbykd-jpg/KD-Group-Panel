@@ -249,6 +249,7 @@
       <!-- TOP BAR (dibekukan saat scroll): judul halaman, website aktif, jam, akun, keluar -->
       <header class="topbar header-frozen session-header">
         <!-- BLOK 1: JUDUL HALAMAN (diisi otomatis dari menu aktif, lihat Fixes.html) -->
+        <span id="topbar-icon" class="topbar-icon" aria-hidden="true"><i class="fa-solid fa-gauge-high"></i></span>
         <div class="topbar-title-box">
           <div id="topbar-crumb" class="topbar-crumb">KD-Group Panel</div>
           <h1 id="topbar-title" class="topbar-title">Dashboard</h1>
@@ -265,11 +266,11 @@
         <div class="session-header-actions">
           <div class="session-clock-box">
             <div class="session-clock-label">Waktu sekarang</div>
-            <div id="live-clock" class="session-clock-value">00:00:00</div>
+            <div class="topbar-clockrow"><span id="topbar-net" class="topbar-net" role="status" title="Server online" aria-label="Server online"></span><div id="live-clock" class="session-clock-value">00:00:00</div></div>
             <div id="live-date" class="session-clock-date">Memuat…</div>
           </div>
           <div class="session-user">
-            <span class="session-user-avatar"><i class="fa-solid fa-user"></i></span>
+            <span class="session-user-avatar" id="session-avatar"><i class="fa-solid fa-user"></i></span>
             <span class="session-user-text">
               <span class="session-kicker">Sesi aktif</span>
               <span class="session-admin" id="session-admin-name">ADMIN</span>
