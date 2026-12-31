@@ -3206,18 +3206,95 @@
         if (st) st.textContent = (r && r.success) ? ('✓ Tersambung · ' + (r.model || '') + ' · ' + ((r.ms || 0) / 1000).toFixed(1) + ' dtk') : ((r && r.message) || 'Gagal');
       }).withFailureHandler(e => { if (btn) btn.disabled = false; if (st) st.textContent = 'Gagal: ' + ((e && e.message) || e); }).assistantTest(currentSessionToken);
     }
+    // ---------- Admin: kotak cari global + lipat/buka grup ----------
+    function admHint(btn) {
+      const row = btn.closest('.sys-field, .int-field'); const h = row && row.querySelector('.adm-hint'); if (!h) return;
+      h.hidden = !h.hidden; btn.setAttribute('aria-expanded', String(!h.hidden)); btn.classList.toggle('on', !h.hidden);
+    }
+    function admFoldAll(boxId) {
+      const ds = document.querySelectorAll('#' + boxId + ' details.adm-grp'); if (!ds.length) return;
+      const open = !Array.from(ds).every(d => d.open);   // ada yang tertutup -> buka semua; semua terbuka -> tutup semua
+      ds.forEach(d => { d.open = open; });
+    }
+    document.addEventListener('toggle', e => {            // ingat grup yang dibuka (event toggle tidak menggelembung -> fase capture)
+      const d = e.target; if (!d || !d.classList || !d.classList.contains('adm-grp')) return;
+      const set = d.closest('#sysGroups') ? admOpen.sys : d.closest('#intGroups') ? admOpen.int : null; if (!set) return;
+      d.open ? set.add(d.dataset.g) : set.delete(d.dataset.g);
+    }, true);
+    const ADM_TABS = [
+      { k: 'users', t: 'Users & Akses Menu', kw: 'user akun pengguna operator password role admin hak akses menu kunci reset login' },
+      { k: 'sites', t: 'Website', kw: 'website situs brand telegram token chat id linktree panel-z kode' },
+      { k: 'sesi', t: 'Sesi Aktif', kw: 'sesi login aktif keluar paksa logout' },
+      { k: 'autopost', t: 'Auto Posting', kw: 'auto posting prediksi jadwal otomatis kata penutup cron' },
+      { k: 'lapops', t: 'Pengaturan Sistem', kw: 'pengaturan sistem batas durasi cache limit angka asisten api key model groq operator khusus lap admin' },
+      { k: 'datamaster', t: 'Data Master', kw: 'data master jadwal shio pasaran daftar peta pool anchor hashtag' },
+      { k: 'integrasi', t: 'Integrasi', kw: 'integrasi github token repo linktree url domain web berita telegram' },
+      { k: 'maintenance', t: 'Maintenance & Log', kw: 'maintenance perawatan retensi log backup riwayat bersihkan' },
+      { k: 'errors', t: 'Error & Bug', kw: 'error bug galat log notifikasi telegram laporan harian' },
+    ];
+    let admSearchHits = [];
+    function admSearchFocus() { if (!sysItems.length) sysLoad(); if (!intItems.length) intLoad(); }
+    function admSearchRun() {
+      const inp = document.getElementById('admSearch'), box = document.getElementById('admSearchRes'); if (!inp || !box) return;
+      const toks = inp.value.toLowerCase().split(/\s+/).filter(Boolean);
+      if (!toks.length) { box.hidden = true; box.innerHTML = ''; admSearchHits = []; return; }
+      const ok = txt => { const h = txt.toLowerCase(); return toks.every(t => h.includes(t)); };
+      const hits = [];
+      // Tab yang NAMANYA cocok tampil paling atas; tab yang cocok hanya lewat kata kunci tampil sesudah pengaturan.
+      const tabHit = x => ({ tab: x.k, kind: 'tab', title: x.t, sub: 'Buka tab', icon: 'fa-table-columns' });
+      ADM_TABS.forEach(x => { if (ok(x.t)) hits.push(tabHit(x)); });
+      sysItems.forEach(i => { if (ok(i.label + ' ' + i.hint + ' ' + i.key + ' ' + i.group)) hits.push({ tab: 'lapops', kind: 'sys', key: i.key, title: i.label, sub: 'Pengaturan Sistem › ' + i.group, icon: 'fa-sliders' }); });
+      intItems.forEach(i => { if (ok(i.label + ' ' + i.hint + ' ' + i.key + ' ' + i.group)) hits.push({ tab: 'integrasi', kind: 'int', key: i.key, title: i.label, sub: 'Integrasi › ' + i.group, icon: 'fa-plug-circle-bolt' }); });
+      ADM_TABS.forEach(x => { if (!ok(x.t) && ok(x.t + ' ' + x.kw)) hits.push(tabHit(x)); });
+      admSearchHits = hits.slice(0, 14);
+      box.hidden = false;
+      box.innerHTML = admSearchHits.length
+        ? admSearchHits.map((h, n) => `<button type="button" class="adm-res${n === 0 ? ' first' : ''}" onclick="admGo(${n})"><i class="fa-solid ${h.icon}"></i><span><b>${escapeHtml(h.title)}</b><small>${escapeHtml(h.sub)}</small></span></button>`).join('') + (hits.length > 14 ? `<div class="adm-res-more">+${hits.length - 14} lagi — persempit kata kunci</div>` : '')
+        : '<div class="adm-res-more">Tidak ada yang cocok. Coba kata lain (mis. "login", "cache", "telegram").</div>';
+    }
+    function admSearchKey(e) {
+      if (e.key === 'Enter') { e.preventDefault(); if (admSearchHits.length) admGo(0); }
+      else if (e.key === 'Escape') { e.target.value = ''; admSearchRun(); e.target.blur(); }
+    }
+    function admGo(n) {
+      const h = admSearchHits[n]; if (!h) return;
+      const inp = document.getElementById('admSearch'); if (inp) inp.value = '';
+      admSearchRun();
+      switchAdminPanel(h.tab);
+      if (h.kind === 'tab') return;
+      let tries = 0;
+      const land = () => {
+        const row = document.querySelector((h.kind === 'sys' ? '#sysGroups' : '#intGroups') + ' [data-row="' + CSS.escape(h.key) + '"]');
+        if (!row) { if (++tries < 15) setTimeout(land, 200); return; }
+        const d = row.closest('details'); if (d) d.open = true;
+        row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        row.classList.add('adm-flash'); setTimeout(() => row.classList.remove('adm-flash'), 2200);
+        const f = row.querySelector('input'); if (f) f.focus({ preventScroll: true });
+      };
+      setTimeout(land, 120);
+    }
+    document.addEventListener('click', e => { const b = document.getElementById('admSearchBox'), r = document.getElementById('admSearchRes'); if (b && r && !r.hidden && !b.contains(e.target)) r.hidden = true; });
+    document.addEventListener('keydown', e => {            // "/" = fokus ke pencarian Admin
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || currentPage !== 'admin') return;
+      const t = e.target; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || (t && t.isContentEditable)) return;
+      const i = document.getElementById('admSearch'); if (i) { e.preventDefault(); i.focus(); }
+    });
     // ---------- Admin: pengaturan sistem (angka dengan batas aman) ----------
     let sysItems = [];
+    const admOpen = { sys: new Set(), int: new Set() };   // grup yang sedang terbuka (bertahan saat render ulang)
     function sysRender() {
       const box = document.getElementById('sysGroups'); if (!box) return;
       const groups = {};
       sysItems.forEach(i => (groups[i.group] = groups[i.group] || []).push(i));
-      box.innerHTML = Object.keys(groups).map(g => `<div class="sys-group"><div class="sys-group-title">${escapeHtml(g)}</div>${groups[g].map(i => `
-        <label class="sys-field" title="${escapeHtml(i.hint)}">
-          <span class="sys-label">${escapeHtml(i.label)}<small>${escapeHtml(i.hint)}</small></span>
-          <span class="sys-input"><input type="number" inputmode="numeric" data-key="${escapeHtml(i.key)}" min="${i.min}" max="${i.max}" value="${i.value}"><em>${escapeHtml(i.unit || '')}</em></span>
-          <span class="sys-range">${i.min}–${i.max} · default ${i.def}</span>
-        </label>`).join('')}</div>`).join('');
+      // Ringkas: satu baris per pengaturan (nama + kolom angka). Penjelasan & rentang disembunyikan di balik tombol "?".
+      box.innerHTML = Object.keys(groups).map(g => `<details class="sys-group adm-grp" data-g="${escapeHtml(g)}"${admOpen.sys.has(g) ? ' open' : ''}>
+        <summary class="sys-group-title"><span>${escapeHtml(g)}</span><b>${groups[g].length}</b></summary>${groups[g].map(i => `
+        <div class="sys-field" data-row="${escapeHtml(i.key)}">
+          <label class="sys-label" for="sys_${escapeHtml(i.key)}">${escapeHtml(i.label)}</label>
+          <button type="button" class="adm-q" onclick="admHint(this)" aria-label="Penjelasan" aria-expanded="false">?</button>
+          <span class="sys-input"><input id="sys_${escapeHtml(i.key)}" type="number" inputmode="numeric" data-key="${escapeHtml(i.key)}" min="${i.min}" max="${i.max}" value="${i.value}" title="${i.min}–${i.max} · default ${i.def}"><em>${escapeHtml(i.unit || '')}</em></span>
+          <div class="adm-hint" hidden>${escapeHtml(i.hint)}<br><span class="adm-hint-r">Rentang ${i.min}–${i.max} · default ${i.def}</span></div>
+        </div>`).join('')}</details>`).join('');
     }
     function sysLoad() {
       const st = document.getElementById('sysStatus');
@@ -3243,16 +3320,17 @@
       const groups = {};
       intItems.forEach(i => (groups[i.group] = groups[i.group] || []).push(i));
       const srcLabel = { admin: 'DIISI ADMIN', env: 'DARI CLOUDFLARE', bawaan: 'BAWAAN' };
-      box.innerHTML = Object.keys(groups).map(g => `<div class="sys-group"><div class="sys-group-title">${escapeHtml(g)}</div>${groups[g].map(i => `
-        <div class="int-field">
-          <div class="int-top"><span class="int-label">${escapeHtml(i.label)}</span><span class="int-src ${i.source}">${srcLabel[i.source] || ''}</span></div>
-          <div class="int-hint">${escapeHtml(i.hint)}</div>
+      box.innerHTML = Object.keys(groups).map(g => `<details class="sys-group adm-grp" data-g="${escapeHtml(g)}"${admOpen.int.has(g) ? ' open' : ''}>
+        <summary class="sys-group-title"><span>${escapeHtml(g)}</span><b>${groups[g].length}</b></summary>${groups[g].map(i => `
+        <div class="int-field" data-row="${escapeHtml(i.key)}">
+          <div class="int-top"><span class="int-label">${escapeHtml(i.label)}</span><span class="adm-top-r"><span class="int-src ${i.source}">${srcLabel[i.source] || ''}</span><button type="button" class="adm-q" onclick="admHint(this)" aria-label="Penjelasan" aria-expanded="false">?</button></span></div>
+          <div class="adm-hint" hidden>${escapeHtml(i.hint)}</div>
           <div class="int-row">
-            <input class="md-input" data-int="${i.key}" ${i.secret ? 'type="password" autocomplete="new-password"' : 'type="text"'} spellcheck="false"
+            <input class="md-input" data-int="${i.key}" ${i.secret ? 'type="password" autocomplete="new-password"' : 'type="text"'} spellcheck="false" aria-label="${escapeHtml(i.label)}"
               value="${i.secret ? '' : escapeHtml(i.value)}" placeholder="${i.secret ? (i.mask ? 'Tersimpan ' + escapeHtml(i.mask) + ' — isi untuk mengganti' : 'Belum diisi') : escapeHtml(i.def)}">
             ${i.source === 'admin' ? `<button type="button" class="glass-inner px-3 rounded-xl text-[11px] font-bold" onclick="intReset('${i.key}', this)" title="Kembalikan ke bawaan">BAWAAN</button>` : ''}
           </div>
-        </div>`).join('')}</div>`).join('');
+        </div>`).join('')}</details>`).join('');
     }
     function intLoad() {
       const st = document.getElementById('intStatus');

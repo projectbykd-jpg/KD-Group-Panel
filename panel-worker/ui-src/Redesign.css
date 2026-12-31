@@ -1646,3 +1646,50 @@ th.ai-sel, td.ai-sel { width: 36px; padding-right: 0 !important; }
 /* Setting per website: satu panel per tab website (hidden = tab lain). */
 .lap-site-panel { display: flex; flex-direction: column; gap: 12px; padding: 12px; border-radius: 16px; border: 1px solid rgba(148, 163, 184, .10); background: rgba(2, 6, 23, .22); }
 .lap-site-panel[hidden] { display: none; }
+
+/* ===== Admin: tata letak ringkas (kotak cari global, grup bisa dilipat, penjelasan di balik "?") ===== */
+.adm-search { position: relative; z-index: 70; }
+.adm-search > i { position: absolute; left: 13px; top: 13px; font-size: 13px; color: var(--ui-text-3); pointer-events: none; }
+.adm-search > input { width: 100%; height: 40px; padding: 0 12px 0 36px; font-size: 13px; background: var(--ui-surface-2) !important; border: 1px solid var(--ui-line-strong) !important; border-radius: 10px; color: var(--ui-text); }
+.adm-search > input:focus { border-color: var(--ui-accent) !important; outline: none; }
+.adm-search-res { position: absolute; z-index: 60; left: 0; right: 0; top: 46px; max-height: min(420px, 60vh); overflow-y: auto; background: var(--ui-surface); border: 1px solid var(--ui-line-strong); border-radius: 10px; box-shadow: 0 12px 28px rgba(0,0,0,.45); padding: 4px; }
+.adm-res { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px; background: transparent; border: 0; color: var(--ui-text); cursor: pointer; }
+.adm-res:hover, .adm-res.first { background: var(--ui-surface-3); }
+.adm-res i { width: 16px; text-align: center; color: var(--ui-text-3); font-size: 12px; }
+.adm-res span { display: flex; flex-direction: column; min-width: 0; }
+.adm-res b { font-size: 13px; font-weight: 600; }
+.adm-res small { font-size: 11px; color: var(--ui-text-3); }
+.adm-res-more { padding: 8px 10px; font-size: 11.5px; color: var(--ui-text-3); }
+
+/* grup = <details>: judul bisa diklik, jumlah item di kanan */
+.sys-groups, .int-groups { align-items: start; }
+details.adm-grp > summary { border-bottom: 0; list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; user-select: none; }
+details.adm-grp > summary::-webkit-details-marker { display: none; }
+details.adm-grp > summary::after { content: "\f078"; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9px; color: var(--ui-text-3); margin-left: 6px; transition: transform .15s; }
+details.adm-grp[open] > summary::after { transform: rotate(180deg); }
+details.adm-grp > summary > span { flex: 1; }
+details.adm-grp > summary > b { font-size: 10.5px; font-weight: 600; padding: 0 7px; border-radius: 999px; background: var(--ui-surface-3); color: var(--ui-text-2); }
+details.adm-grp > summary:hover { background: var(--ui-surface-3); }
+details.adm-grp[open] > summary { border-bottom: 1px solid var(--ui-line); }
+
+/* satu baris per pengaturan: nama | ? | kolom angka. Penjelasan muncul di bawahnya saat "?" diklik */
+.sys-field { grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 8px; padding: 6px 14px; }
+.sys-field .sys-label { cursor: default; line-height: 1.3; }
+.sys-field .sys-input { grid-row: auto; grid-column: auto; }
+.adm-q { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--ui-line-strong); background: transparent; color: var(--ui-text-3); font-size: 10.5px; font-weight: 700; line-height: 1; cursor: pointer; padding: 0; display: grid; place-items: center; }
+.adm-q:hover, .adm-q.on { color: var(--ui-accent); border-color: var(--ui-accent); }
+.adm-hint { grid-column: 1 / -1; margin-top: 4px; padding: 7px 9px; border-radius: 8px; background: var(--ui-surface-2); font-size: 11.5px; line-height: 1.4; color: var(--ui-text-2); }
+.adm-hint[hidden] { display: none; }
+.adm-hint-r { color: var(--ui-text-3); }
+.adm-top-r { display: inline-flex; align-items: center; gap: 6px; }
+.int-field { gap: 6px; padding: 8px 14px; }
+.adm-flash { animation: admFlash 2.2s ease-out; }
+@keyframes admFlash { 0%, 55% { background: rgba(34,211,238,.16); } 100% { background: transparent; } }
+
+/* kartu yang bisa dilipat (Asisten KD) */
+.adm-fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.adm-fold > summary::-webkit-details-marker { display: none; }
+.adm-fold > summary::after { content: "\f078"; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px; color: var(--ui-text-3); margin-left: auto; transition: transform .15s; }
+.adm-fold[open] > summary::after { transform: rotate(180deg); }
+.adm-fold-note { font-size: 12px; color: var(--ui-text-3); }
+@media (max-width: 640px) { .adm-fold-note { display: none; } .adm-search > input { font-size: 14px; } }
