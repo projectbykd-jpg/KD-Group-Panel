@@ -1367,6 +1367,9 @@ body { position: relative; }
 @media (max-width: 1023px) {
   #kd-assistant { bottom: 82px; right: 12px; }
   .kda-dock { bottom: 96px; }
+  /* FAB lebih kecil & agak transparan di layar sempit: sebelumnya menutupi isi halaman (cincin %, kolom isian). */
+  .kda-fab, .kda-fab-main { width: 46px; height: 46px; }
+  #kd-assistant[data-state="fab"] .kda-fab { opacity: .88; }
   #kd-assistant .kda-panel { height: min(520px, calc(100vh - 170px)); }
 }
 @media (prefers-reduced-motion: reduce) { #kd-assistant * { animation: none !important; transition: none !important; } }

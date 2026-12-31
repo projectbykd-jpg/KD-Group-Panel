@@ -123,22 +123,27 @@
         const clear = () => list.forEach(n => { n.style.opacity = ''; n.style.transform = ''; n.style.willChange = ''; });
         if (!FX.on) { clear(); return; }
         anime.remove(list);
+        // Total stagger dibatasi (~180 ms): sebelumnya 40 baris x 42 ms = baris terakhir baru tampil setelah >1,5 dtk,
+        // terasa seperti panel lambat. Sekarang daftar sepanjang apa pun selesai muncul dalam waktu singkat.
+        const step = Math.min(opt.step || 42, 180 / Math.max(list.length - 1, 1));
         anime({
           targets: list,
           opacity: [0, 1],
           translateY: [opt.y != null ? opt.y : 10, 0],
           scale: [opt.scale != null ? opt.scale : 0.985, 1],
-          duration: opt.duration || 460,
-          delay: anime.stagger(opt.step || 42, { start: opt.start || 0 }),
+          duration: Math.min(opt.duration || 460, 320),
+          delay: anime.stagger(step, { start: opt.start || 0 }),
           easing: opt.easing || 'cubicBezier(.2,.8,.2,1)',
           complete: clear
         });
       },
-      // kartu-kartu utama pada sebuah halaman
+      // Pindah menu: SEMUA container halaman sudah punya kelas .fade-in (CSS 220 ms, otomatis mengulang tiap display berubah),
+      // jadi tidak ada animasi JS tambahan. Dulu tiap kartu disembunyikan (opacity 0) lalu dimunculkan bergantian
+      // (stagger 55 ms x durasi 480 ms) -> kartu ke-8 baru tampak ~0,9 dtk sesudah klik, terasa seperti panel lambat.
       page(container) {
         if (!container) return;
-        const sel = container.querySelectorAll(':scope > .glass-card, :scope > .grid > .glass-card, :scope > div > .glass-card');
-        FX.reveal(sel.length ? sel : container.querySelectorAll(':scope > *'), { y: 14, step: 55, duration: 480 });
+        if (window.anime) anime.remove(container);
+        container.style.opacity = ''; container.style.transform = '';
       },
       // angka menghitung naik dari 0; format ribuan otomatis. el butuh data-fx-count.
       // Guard: HANYA jalan kalau data-fx-count = satu angka bersih (mis. "1,234"),
@@ -5187,7 +5192,7 @@
         ? 'Klik pasaran untuk menyalakan / mematikan. <b>Pengaturan ini milik admin dan berlaku untuk SEMUA user.</b> Pasaran yang dimatikan tidak diinput otomatis, tidak dicoba ulang, dan tidak memicu peringatan gagal — input manual seperti biasa.'
         : 'Daftar ini diatur oleh <b>admin</b> dan berlaku untuk semua user. Pasaran abu-abu tidak diinput otomatis — input manual seperti biasa.';
       const add = isAdmin
-        ? '<div class="flex gap-2 items-center"><input id="aiMarketAdd" type="text" autocomplete="off" maxlength="40" placeholder="Nama pasaran, mis. ARIZONA" class="ai-search glass-inner border border-white/10 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none"><button type="button" class="ai-btn" onclick="autoInputMarketAdd()"><i class="fa-solid fa-ban"></i>Matikan pasaran ini</button></div>'
+        ? '<div class="flex flex-wrap gap-2 items-center"><input id="aiMarketAdd" type="text" autocomplete="off" maxlength="40" placeholder="Nama pasaran, mis. ARIZONA" class="ai-search min-w-0 flex-1 glass-inner border border-white/10 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none"><button type="button" class="ai-btn" onclick="autoInputMarketAdd()"><i class="fa-solid fa-ban"></i>Matikan pasaran ini</button></div>'
         : '';
       return `<div class="ai-box mt-4" id="aiMarketsBox">
         <div class="text-xs font-bold text-white"><i class="fa-solid fa-sliders mr-1"></i>Pasaran yang di-auto <span class="text-slate-400 font-normal">· ${off ? off + ' dimatikan' : 'semua aktif'} · ${list.length} pasaran</span></div>
