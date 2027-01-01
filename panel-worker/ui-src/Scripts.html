@@ -4577,7 +4577,7 @@
           }
           scheduleLivePoll();
         })
-        .getLivePanelData(currentSessionToken, { activity: req, sessions: wantSessions });
+        .getLivePanelData(currentSessionToken, { activity: req, sessions: wantSessions, v: (document.querySelector('meta[name="kd-build"]') || {}).content || 'x' });
     }
 
     function startLivePolling(){
