@@ -2,6 +2,7 @@
 import { publicProfile, requireSession } from "./auth";
 import { getActivitySummary, getDashboardData, normalizeDashOptions } from "../lib/dash";
 import { adminListActiveSessions } from "./admin";
+import { isMenuClosed } from "../lib/menus";
 
 export async function getCurrentUserProfile(env: Env, token: string) {
 	const session = await requireSession(env, token);
@@ -36,7 +37,9 @@ export async function getLivePanelData(
 		errors: {},
 	};
 
-	if (opts.activity) {
+	if (opts.activity && isMenuClosed(session.maintenance.closedMenus, "activity")) {
+		out.errors.activity = "Menu Aktivitas sedang ditutup oleh admin." + (session.maintenance.closedMessage ? " " + session.maintenance.closedMessage : "");
+	} else if (opts.activity) {
 		try {
 			// Auto-refresh: jangan hitung ulang filterOptions (5 full-scan D1).
 			const o = normalizeDashOptions(opts.activity);

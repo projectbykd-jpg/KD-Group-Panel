@@ -6,7 +6,7 @@ import { createSession, deleteSession, loadSession } from "../lib/session";
 import { logActivity } from "../lib/activity";
 import { tsNow, tsPlusMinutes } from "../lib/time";
 import { clearLoginFailures, loginBlockedMinutes, recordLoginFailure } from "../lib/login-throttle";
-import { hasMenu, menuLabel, type MenuKey } from "../lib/menus";
+import { hasMenu, isMenuClosed, menuLabel, type MenuKey } from "../lib/menus";
 
 const SERVER_VERSION = "PANEL-WORKER-1.0";
 
@@ -144,6 +144,10 @@ export async function requireSession(
 	}
 	// Hak akses menu per user (diatur admin). Pesannya sengaja tidak memuat
 	// kata "sesi"/"akun sedang" supaya panel tidak mengira sesinya habis.
+	// Menu yang DITUTUP admin berlaku untuk SEMUA akun, ADMIN juga (tidak ada jalan pintas). Menu Admin & Dashboard tidak bisa ditutup.
+	if (opts.menu && isMenuClosed(maintenance.closedMenus, opts.menu)) {
+		throw new Error(`Menu ${menuLabel(opts.menu)} sedang ditutup oleh admin.${maintenance.closedMessage ? " " + maintenance.closedMessage : ""}`);
+	}
 	if (opts.menu && !hasMenu(p, opts.menu)) {
 		throw new Error(`Menu ${menuLabel(opts.menu)} tidak diizinkan untuk akun ini. Minta admin membukanya di Admin -> Users.`);
 	}
