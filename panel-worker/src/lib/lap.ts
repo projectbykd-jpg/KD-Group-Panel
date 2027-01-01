@@ -127,31 +127,36 @@ export async function lapSaveCreds(env: Env, username: string, data: Partial<Omi
 
 // -------------------------------------------------------------------------
 // Rekap Vendor Motion (port skrip Google Sheets pemilik): Game ID + daftar vendor.
-// Disimpan sebagai JSON {gameId, dep:[{n,c,i}], wd:[{n,c,i}]}. Dari browser datang berupa teks per baris:
-//   Deposit : "Nama vendor | above/below | vendor_id"     (above = di atas 100k, selain itu below 100k)
-//   Withdraw: "Nama vendor | create/paid | vendor_id"     (create = hitung menurut tanggal create, selain itu paid)
+// Disimpan sebagai JSON {gameId, vendors:[{n,i,d,w}]}:
+//   n = nama vendor, i = vendor_id Motion,
+//   d = filter deposit: "" (semua) | "above" (di atas 100k) | "below" (di bawah 100k)   -> filter_transaction di API Motion
+//   w = hitung withdraw: "paid" (menurut tanggal paid) | "create" (menurut tanggal create) -> filter_by di API Motion
+// Vendor yang sama boleh muncul dua kali (mis. above dan below), seperti dua baris di tabel Sheet.
 // -------------------------------------------------------------------------
-export interface MotionVendor { n: string; c: string; i: string }
-export interface MotionCfg { gameId: string; dep: MotionVendor[]; wd: MotionVendor[] }
-export const MOTION_VENDOR_MAX = 40;
+export interface MotionVendor { n: string; i: string; d: "" | "above" | "below"; w: "paid" | "create" }
+export interface MotionCfg { gameId: string; vendors: MotionVendor[] }
+export const MOTION_VENDOR_MAX = 120;
 
-function parseVendorLines(raw: unknown, kind: "dep" | "wd"): MotionVendor[] {
-	const lines = Array.isArray(raw) ? raw.map((x) => (x && typeof x === "object" ? `${(x as MotionVendor).n} | ${(x as MotionVendor).c} | ${(x as MotionVendor).i}` : String(x))) : String(raw ?? "").split(/\r?\n/);
+/** Daftar vendor bawaan (Admin > Data Master "Vendor Motion"): pasangan [vendor_id, nama]. Diisi ulang oleh data master. */
+export const MOTION_VENDOR_DEFAULT: [string, string][] = [];
+
+function parseMotionVendors(raw: unknown): MotionVendor[] {
 	const out: MotionVendor[] = [];
-	for (const line of lines) {
-		const parts = line.split(/[|\t]/).map((x) => x.trim());
-		if (parts.length < 3) continue;
-		const n = parts[0].replace(/\s+/g, " ").slice(0, 60);
-		const id = parts[2];
-		if (!n || !/^[A-Za-z0-9_-]{1,40}$/.test(id) || id === "-") continue;
-		const c = kind === "dep" ? (/above/i.test(parts[1]) ? "above" : "below") : /create/i.test(parts[1]) ? "create" : "paid";
-		out.push({ n, c, i: id });
+	for (const it of Array.isArray(raw) ? raw : []) {
+		const o = (it && typeof it === "object" ? it : {}) as Record<string, unknown>;
+		const n = String(o.n ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+		const i = String(o.i ?? "").trim();
+		if (!n || !/^[A-Za-z0-9_-]{1,40}$/.test(i)) continue;
+		const d = /above/i.test(String(o.d ?? "")) ? "above" : /below/i.test(String(o.d ?? "")) ? "below" : "";
+		const w = /create/i.test(String(o.w ?? "")) ? "create" : "paid";
+		if (out.some((x) => x.i === i && x.d === d && x.w === w)) continue;
+		out.push({ n, i, d, w });
 		if (out.length >= MOTION_VENDOR_MAX) break;
 	}
 	return out;
 }
 
-/** Terima objek/JSON/teks dari browser -> JSON ternormalisasi (kosong bila tidak ada isi) + bentuk objeknya. */
+/** Terima objek/JSON dari browser -> JSON ternormalisasi (kosong bila tidak ada isi) + bentuk objeknya. */
 export function normMotionCfg(raw: unknown): { json: string; cfg: MotionCfg } {
 	let o: Record<string, unknown> = {};
 	if (typeof raw === "string") {
@@ -162,17 +167,12 @@ export function normMotionCfg(raw: unknown): { json: string; cfg: MotionCfg } {
 		}
 	} else if (raw && typeof raw === "object") o = raw as Record<string, unknown>;
 	const gid = String(o.gameId ?? "").trim();
-	const cfg: MotionCfg = {
-		gameId: /^[A-Za-z0-9_-]{12,40}$/.test(gid) ? gid : "",
-		dep: parseVendorLines(o.dep, "dep"),
-		wd: parseVendorLines(o.wd, "wd"),
-	};
-	return { cfg, json: cfg.gameId || cfg.dep.length || cfg.wd.length ? JSON.stringify(cfg) : "" };
+	const cfg: MotionCfg = { gameId: /^[A-Za-z0-9_-]{12,40}$/.test(gid) ? gid : "", vendors: parseMotionVendors(o.vendors) };
+	return { cfg, json: cfg.gameId || cfg.vendors.length ? JSON.stringify(cfg) : "" };
 }
-/** Bentuk yang dikirim ke browser: daftar vendor sebagai teks per baris (siap ditaruh di kotak isian). */
-export function motionCfgForClient(json: string): { gameId: string; dep: string; wd: string } {
-	const { cfg } = normMotionCfg(json);
-	return { gameId: cfg.gameId, dep: cfg.dep.map((v) => `${v.n} | ${v.c} | ${v.i}`).join("\n"), wd: cfg.wd.map((v) => `${v.n} | ${v.c} | ${v.i}`).join("\n") };
+/** Bentuk yang dikirim ke browser. */
+export function motionCfgForClient(json: string): MotionCfg {
+	return normMotionCfg(json).cfg;
 }
 function pick(v: string | undefined, fallback: string): string {
 	return v === undefined ? fallback : String(v).trim();
@@ -202,13 +202,13 @@ export async function lapLoadResults(env: Env, username: string): Promise<Record
 export const LAP_RESULT_MODULES = [
 	"register", "registerMeta", "reportAgent", "reportAgentMeta",
 	"checkCoin", "checkCoinMeta", "idSelisih", "withdrawPgaIdf",
-	"_motionMeta", "motionDpPga", "motionPendingError", "motionWd", "motionApiSum", "motionVendorDp", "motionVendorWd",
+	"_motionMeta", "motionDpPga", "motionPendingError", "motionWd", "motionApiSum", "motionVendor", "motionErrDp", "motionWdDetail",
 	"_mozartMeta", "mozartDepo", "mozartWd",
 ];
 const LAP_MODULES = new Set([
 	"register", "registerMeta", "reportAgent", "reportAgentMeta",
 	"checkCoin", "checkCoinMeta", "idSelisih", "withdrawPgaIdf",
-	"_motionMeta", "motionDpPga", "motionPendingError", "motionWd", "motionApiSum", "motionVendorDp", "motionVendorWd",
+	"_motionMeta", "motionDpPga", "motionPendingError", "motionWd", "motionApiSum", "motionVendor", "motionErrDp", "motionWdDetail",
 	"_mozartMeta", "mozartDepo", "mozartWd",
 ]);
 
@@ -289,7 +289,7 @@ export async function lapLoadResultsModules(env: Env, username: string, modules:
 // -------------------------------------------------------------------------
 export const LAP_ADMIN_MODULES = ["register", "registerMeta", "reportAgent", "reportAgentMeta", "checkCoin", "checkCoinMeta", "idSelisih", "withdrawPgaIdf"];
 /** Modul Lap Motion juga per website (Deposit ditarik per Vendor ID website; Withdraw dipisah bila barisnya membawa vendor). */
-export const LAP_MOTION_MODULES = ["_motionMeta", "motionDpPga", "motionPendingError", "motionWd", "motionApiSum", "motionVendorDp", "motionVendorWd"];
+export const LAP_MOTION_MODULES = ["_motionMeta", "motionDpPga", "motionPendingError", "motionWd", "motionApiSum", "motionVendor", "motionErrDp", "motionWdDetail"];
 const SITE_MODULE_SET = new Set([...LAP_ADMIN_MODULES, ...LAP_MOTION_MODULES]);
 
 /** Kunci baris lap_result: modul Lap Admin/Motion milik satu website -> "modul@WEBSITE"; lainnya (Mozart, mode lama) apa adanya. */
