@@ -2882,58 +2882,27 @@
       const sharedMods = Array.isArray(lapResults._motionShared) ? lapResults._motionShared : [];
       const sharedLabel = { _motionMeta: 'ringkasan', motionDpPga: 'Deposit', motionPendingError: 'Pending/Error', motionWd: 'Withdraw' };
       const sharedNote = curSite && sharedMods.length ? `<div class="callout callout-warn mt-2"><i class="fa-solid fa-layer-group"></i><span>${escapeHtml(sharedMods.map(m => sharedLabel[m] || m).join(', '))} di bawah masih <b>gabungan semua website</b> (data lama, atau ada baris Motion yang websitenya tidak terbaca). Jalankan skrip lagi untuk tanggal itu; bila tetap gabungan, isi <b>Vendor ID Motion per website</b> di Setting.</span></div>` : '';
-      host.innerHTML = lapHeaderCard('fa-bolt-lightning', 'Lap Motion' + (curSite && sites.length > 1 ? ' · ' + escapeHtml(curSite.brand) : ''), 'Motion DP PGA · PGA Pending/Error · PGA Withdraw', `
+      host.innerHTML = lapHeaderCard('fa-bolt-lightning', 'Lap Motion' + (curSite && sites.length > 1 ? ' · ' + escapeHtml(curSite.brand) : ''), 'Ringkasan · Vendor Deposit/Withdraw · Detail Pending/Error · tarik data cara Apps Script', `
         ${lapSiteBarHtml()}
-        ${sharedNote}
         ${lapJobsCardHtml('motion')}
-        <div class="glass-inner rounded-2xl p-4 border border-amber-500/20 text-[11px] text-slate-300 leading-relaxed">
-          <div class="font-bold text-amber-300 mb-1"><i class="fa-solid fa-shield-halved mr-1"></i>Motion kadang menolak trafik server</div>
-          <details class="lap-help"><summary>Lihat cara pakai</summary>
-          motionv2.com sesekali menantang/menolak request dari Worker (WAF) -- hasilnya data bisa muncul 0 padahal aslinya ada.
-          Tarik data Motion sekarang lewat <b>Console</b> tab Motion (browser asli, bukan server), sama seperti Lap Mozart --
-          Deposit &amp; Withdraw pakai <b>2 skrip terpisah</b> (endpoint deposit cuma mau nyaut kalau dibuka dari menu <b>RIWAYAT PGA</b>,
-          endpoint withdraw dari menu <b>WD REQUEST</b>/<b>RIWAYAT WD PGA</b>):
-          <ol class="list-decimal ml-4 mt-1.5 space-y-1">
-            <li>Buka tab <b>Motion</b> (motionv2.com), pastikan sudah login.</li>
-            <li>Untuk DEPOSIT: buka menu <b>RIWAYAT PGA</b> → klik <b>Salin Skrip Deposit</b> di bawah.</li>
-            <li>Untuk WITHDRAW: buka menu <b>WD REQUEST</b> (atau RIWAYAT WD PGA) → klik <b>Salin Skrip Withdraw</b>.</li>
-            <li>Tekan <b>F12</b> → tab <b>Console</b>. (Pertama kali Chrome minta ketik <code>allow pasting</code> lalu Enter.)</li>
-            <li>Tempel (Ctrl+V) → <b>Enter</b> → isi tanggal → tunggu muncul “terkirim ke panel OK”.</li>
-            <li>Boleh dijalankan salah satu dulu (mis. Withdraw saja) — yang belum dijalankan tetap simpan data lama, tidak ketimpa kosong.</li>
-            <li>Balik ke sini → <b>Muat Ulang</b>.</li>
-            <li><b>Tarik Data (cara Apps Script)</b>: isi tabel <b>Vendor Motion</b> (nama, ID, status) di <b>Setting › Motion</b>, klik <b>Salin Skrip Tarik Data</b>, jalankan di RIWAYAT PGA (bagian Deposit) dan di RIWAYAT WD PGA (bagian Withdraw) — satu skrip, dipilih otomatis menurut menu yang dibuka. Hasil sama seperti sheet: Ringkasan Transaksi, Total Below-Above, Vendor Deposit/Withdraw, Detail Pending/Error, Detail Withdraw PGA.</li>
-          </ol></details>
+        <div class="glass-inner rounded-2xl p-4 border border-cyan-500/25 text-[11px] text-slate-300 leading-relaxed">
+          <div class="font-bold text-cyan-300 mb-1"><i class="fa-solid fa-table-list mr-1"></i>Tarik data cara Apps Script</div>
+          <ol class="list-decimal ml-4 space-y-1">
+            <li>Setting › Motion: isi tabel <b>Vendor Motion</b> (nama, ID, status), klik SIMPAN.</li>
+            <li>Klik <b>Salin Skrip Tarik Data</b>. Buka tab <b>Motion</b> (sudah login): menu <b>RIWAYAT PGA</b> untuk Deposit, <b>RIWAYAT WD PGA</b> untuk Withdraw.</li>
+            <li><b>F12</b> › <b>Console</b> › tempel › Enter › isi tanggal. Tunggu “terkirim ke panel OK”, lalu <b>Muat Ulang</b>.</li>
+          </ol>
+          <div class="text-[10px] text-slate-400 mt-1.5">Ditarik lewat browser tab Motion (bukan server) karena Motion sering menolak IP server. Deposit dan Withdraw dijalankan terpisah; yang belum dijalankan tidak ketimpa kosong.</div>
           <div class="flex flex-wrap gap-2 mt-3">
-            <button onclick="lapMotionVendorCopy()" class="bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-extrabold px-4 py-2 rounded-xl text-xs" title="Cara Apps Script: ringkasan + rekap vendor + detail (RIWAYAT PGA = deposit, RIWAYAT WD PGA = withdraw)"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Tarik Data</button>
+            <button onclick="lapMotionVendorCopy()" class="bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-extrabold px-4 py-2 rounded-xl text-xs"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Tarik Data</button>
             <button onclick="lapRefresh('lap-motion')" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-solid fa-rotate mr-1"></i>Muat Ulang</button>
-            <button onclick="document.getElementById('lapMotionCodeWrap').hidden=!document.getElementById('lapMotionCodeWrap').hidden" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-solid fa-code mr-1"></i>Lihat Skrip</button>
+            <button onclick="document.getElementById('lapMotionCodeWrapNew').hidden=!document.getElementById('lapMotionCodeWrapNew').hidden" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-solid fa-code mr-1"></i>Lihat Skrip</button>
           </div>
-          <details class="lap-help mt-2"><summary>Cara lama (Deposit &amp; Withdraw terpisah, hitungan DP PGA / Pending lama)</summary>
-            <div class="flex flex-wrap gap-2 mt-2">
-              <button onclick="lapMotionCopyScript('deposit')" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Deposit</button>
-              <button onclick="lapMotionCopyScript('withdraw')" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Withdraw</button>
-            </div>
-          </details>
-          ${(() => { const m = lapMotionSiteCfg(); return m.site ? `<div class="text-[10px] text-slate-400 mt-2">Skrip untuk <b class="text-slate-200">${escapeHtml(m.brand)}</b>: Vendor ID ${escapeHtml(m.vendor || '—')} (${m.own ? 'milik website ini — Deposit langsung masuk ' + escapeHtml(m.brand) : 'bawaan — hasil dipilah per website otomatis'}). Atur di Setting › tab ${escapeHtml(m.brand)}.</div>` : ''; })()}
-          <div id="lapMotionCodeWrap" hidden class="mt-2 space-y-2">
-            <div class="text-[10px] font-bold text-cyan-300 uppercase">Skrip Deposit</div>
-            <textarea id="lapMotionCodeDeposit" readonly onclick="this.select()" class="w-full h-32 glass-inner rounded-xl p-2 text-[10px] font-mono text-slate-200 leading-tight">${escCode(codeDepo)}</textarea>
-            <div class="text-[10px] font-bold text-emerald-300 uppercase">Skrip Tarik Data (Deposit &amp; Withdraw, otomatis menurut menu yang dibuka)</div>
+          <div id="lapMotionCodeWrapNew" hidden class="mt-2">
             <textarea id="lapMotionCodeVendor" readonly onclick="this.select()" class="w-full h-32 glass-inner rounded-xl p-2 text-[10px] font-mono text-slate-200 leading-tight">${escCode(codeVendor)}</textarea>
-            <div class="text-[10px] font-bold text-fuchsia-300 uppercase">Skrip Withdraw</div>
-            <textarea id="lapMotionCodeWithdraw" readonly onclick="this.select()" class="w-full h-32 glass-inner rounded-xl p-2 text-[10px] font-mono text-slate-200 leading-tight">${escCode(codeWd)}</textarea>
           </div>
         </div>
-        ${(hasOld || !hasNew) ? `<div class="lap-stat-grid mt-2">
-          ${lapStatCard('Transaksi Paid', lapFmt(sm.totalTransaksiPaid), 'text-cyan-400')}
-          ${lapStatCard('Total By Paid At', lapFmt(sm.totalNominalPaidAt), 'text-emerald-400')}
-          ${lapStatCard('Transaksi Create', lapFmt(sm.totalTransaksiCreate), 'text-indigo-400')}
-          ${lapStatCard('Total By Created At', lapFmt(sm.totalNominalCreatedAt), 'text-slate-100')}
-          ${lapStatCard('Pending / Error', lapFmt(sm.totalPendingErrorCount), 'text-rose-400')}
-          ${lapStatCard('Transaksi WD PGA', lapFmt(wdCnt), 'text-purple-300')}
-          ${lapStatCard('Total WD PGA', lapFmt(wdSum), 'text-purple-300')}
-        </div>` : ''}
-        ${hasNew ? `
+        ${`
         ${(api.failedDp || api.failedWd) ? `<div class="callout callout-warn mb-2"><i class="fa-solid fa-triangle-exclamation"></i><span>${api.failedDp ? api.failedDp + ' halaman detail Deposit gagal diambil. ' : ''}${api.failedWd ? api.failedWd + ' halaman detail Withdraw gagal diambil. ' : ''}Jalankan skrip lagi supaya detail lengkap.</span></div>` : ''}
         <div class="lap-kv-row mt-3">
           <div class="lap-kv"><div class="lap-kv-h">Ringkasan Transaksi</div><table>
@@ -2955,7 +2924,7 @@
             <tr><td>Tanggal Mulai</td><td>${escapeHtml(String(api.range || '').split('|')[0] || '—')}</td></tr>
             <tr><td>Tanggal Akhir</td><td>${escapeHtml(String(api.range || '').split('|')[1] || '—')}</td></tr>
           </table>${api.gameId ? '<div class="lap-field-hint mt-2">Game ' + escapeHtml(String(api.gameId).slice(-6)) + '</div>' : ''}</div>
-        </div>` : ''}
+        </div>`}
         <div id="lapMotionTables">
           ${vDep.length ? lapTable('motion_vendor_dep', ['VENDOR','KATEGORI','VENDOR ID','PAID - PAID','CREATE - PAID'], vDep,
             r => `<tr>${td(r.name,'font-bold text-cyan-300')}${tdRaw('<span class="' + (r.cat === 'above' ? 'text-fuchsia-300' : 'text-sky-300') + ' text-[10px] font-bold">' + (r.cat === 'above' ? 'Above 100K' : 'Below 100K') + '</span>','text-center')}${td(r.vendorId,'text-[9px] text-slate-500')}${tdRaw(vfmt(r.paidAmt),'text-right text-emerald-400')}${tdRaw(vfmt(r.createAmt),'text-right')}</tr>`,
@@ -2973,10 +2942,55 @@
             r => `<tr>${td(r.vendor,'text-[10px]')}${td(r.user,'font-bold text-cyan-300')}${td(r.refNo,'text-[9px]')}${td(r.bank,'text-[10px]')}${td(r.rekNo,'text-[10px]')}${td(r.rekName,'text-[10px]')}${td(lapFmt(r.amount),'text-right text-purple-300')}${td(r.createdAt)}${td(r.payout,'text-[10px]')}</tr>`,
             r => [r.user, r.amount].join('\t'), ['vendor','user','refNo','bank','rekNo','rekName'],
             {title:'Detail Withdraw PGA', footer: lapMozFooter('TOTAL WD PGA', wdDet.length, vsum(wdDet,'amount'))}) : ''}
-          ${(hasOld || !hasNew) ? lapTable('motion_dp_pga', ['CREATED','PAID','USER','REF','WEBSITE','VENDOR','NOMINAL','FEE','STATUS'], dp,
+          ${(!vDep.length && !vWd.length && !errDp.length && !wdDet.length) ? `<div class="lap-empty"><i class="fa-solid fa-circle-info"></i> Belum ada data cara Apps Script${curSite ? ' untuk ' + escapeHtml(curSite.brand) : ''}. Isi vendor di Setting › Motion, klik <b>Salin Skrip Tarik Data</b>, lalu jalankan di tab Motion.</div>` : ''}
+        </div>
+        <details class="lap-help mt-4"><summary>Cara lama (Deposit &amp; Withdraw terpisah: Motion DP PGA, PGA Pending/Error, PGA Withdraw)</summary>
+        ${sharedNote}
+        <div class="glass-inner rounded-2xl p-4 border border-slate-500/20 text-[11px] text-slate-300 leading-relaxed">
+          <div class="font-bold text-amber-300 mb-1"><i class="fa-solid fa-shield-halved mr-1"></i>Cara lama: dua skrip terpisah (Deposit / Withdraw)</div>
+          <details class="lap-help"><summary>Lihat cara pakai</summary>
+          motionv2.com sesekali menantang/menolak request dari Worker (WAF) -- hasilnya data bisa muncul 0 padahal aslinya ada.
+          Tarik data Motion sekarang lewat <b>Console</b> tab Motion (browser asli, bukan server), sama seperti Lap Mozart --
+          Deposit &amp; Withdraw pakai <b>2 skrip terpisah</b> (endpoint deposit cuma mau nyaut kalau dibuka dari menu <b>RIWAYAT PGA</b>,
+          endpoint withdraw dari menu <b>WD REQUEST</b>/<b>RIWAYAT WD PGA</b>):
+          <ol class="list-decimal ml-4 mt-1.5 space-y-1">
+            <li>Buka tab <b>Motion</b> (motionv2.com), pastikan sudah login.</li>
+            <li>Untuk DEPOSIT: buka menu <b>RIWAYAT PGA</b> → klik <b>Salin Skrip Deposit</b> di bawah.</li>
+            <li>Untuk WITHDRAW: buka menu <b>WD REQUEST</b> (atau RIWAYAT WD PGA) → klik <b>Salin Skrip Withdraw</b>.</li>
+            <li>Tekan <b>F12</b> → tab <b>Console</b>. (Pertama kali Chrome minta ketik <code>allow pasting</code> lalu Enter.)</li>
+            <li>Tempel (Ctrl+V) → <b>Enter</b> → isi tanggal → tunggu muncul “terkirim ke panel OK”.</li>
+            <li>Boleh dijalankan salah satu dulu (mis. Withdraw saja) — yang belum dijalankan tetap simpan data lama, tidak ketimpa kosong.</li>
+            <li>Balik ke sini → <b>Muat Ulang</b>.</li>
+          </ol></details>
+          <div class="flex flex-wrap gap-2 mt-3">
+            <button onclick="document.getElementById('lapMotionCodeWrap').hidden=!document.getElementById('lapMotionCodeWrap').hidden" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-solid fa-code mr-1"></i>Lihat Skrip</button>
+          </div>
+            <div class="flex flex-wrap gap-2 mt-2">
+              <button onclick="lapMotionCopyScript('deposit')" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Deposit</button>
+              <button onclick="lapMotionCopyScript('withdraw')" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Withdraw</button>
+            </div>
+          ${(() => { const m = lapMotionSiteCfg(); return m.site ? `<div class="text-[10px] text-slate-400 mt-2">Skrip untuk <b class="text-slate-200">${escapeHtml(m.brand)}</b>: Vendor ID ${escapeHtml(m.vendor || '—')} (${m.own ? 'milik website ini — Deposit langsung masuk ' + escapeHtml(m.brand) : 'bawaan — hasil dipilah per website otomatis'}). Atur di Setting › tab ${escapeHtml(m.brand)}.</div>` : ''; })()}
+          <div id="lapMotionCodeWrap" hidden class="mt-2 space-y-2">
+            <div class="text-[10px] font-bold text-cyan-300 uppercase">Skrip Deposit</div>
+            <textarea id="lapMotionCodeDeposit" readonly onclick="this.select()" class="w-full h-32 glass-inner rounded-xl p-2 text-[10px] font-mono text-slate-200 leading-tight">${escCode(codeDepo)}</textarea>
+            <div class="text-[10px] font-bold text-fuchsia-300 uppercase">Skrip Withdraw</div>
+            <textarea id="lapMotionCodeWithdraw" readonly onclick="this.select()" class="w-full h-32 glass-inner rounded-xl p-2 text-[10px] font-mono text-slate-200 leading-tight">${escCode(codeWd)}</textarea>
+          </div>
+        </div>
+        ${(true) ? `<div class="lap-stat-grid mt-2">
+          ${lapStatCard('Transaksi Paid', lapFmt(sm.totalTransaksiPaid), 'text-cyan-400')}
+          ${lapStatCard('Total By Paid At', lapFmt(sm.totalNominalPaidAt), 'text-emerald-400')}
+          ${lapStatCard('Transaksi Create', lapFmt(sm.totalTransaksiCreate), 'text-indigo-400')}
+          ${lapStatCard('Total By Created At', lapFmt(sm.totalNominalCreatedAt), 'text-slate-100')}
+          ${lapStatCard('Pending / Error', lapFmt(sm.totalPendingErrorCount), 'text-rose-400')}
+          ${lapStatCard('Transaksi WD PGA', lapFmt(wdCnt), 'text-purple-300')}
+          ${lapStatCard('Total WD PGA', lapFmt(wdSum), 'text-purple-300')}
+        </div>` : ''}
+          <div id="lapMotionOldTables">
+          ${(true) ? lapTable('motion_dp_pga', ['CREATED','PAID','USER','REF','WEBSITE','VENDOR','NOMINAL','FEE','STATUS'], dp,
             r => `<tr>${td(r.createdAt)}${td(r.paidAt,'text-emerald-400')}${td(r.user,'font-bold text-cyan-300')}${td(r.refNo,'text-[10px]')}${td(r.game)}${td(r.vendor,'text-[10px]')}${td(lapFmt(r.amount),'text-right')}${td(lapFmt(r.fee),'text-right text-amber-400')}${td(r.status,'text-center text-emerald-400')}</tr>`,
             r => [r.createdAt,r.paidAt,r.user,r.refNo,r.game,r.vendor,r.amount,r.fee,r.status].join('\t'), ['user','refNo','game','vendor'], {title:'Motion DP PGA', open:true}) : ''}
-          ${(hasOld || !hasNew) ? lapTable('pga_pending_error', ['CREATED','PAID','USER','REF','WEBSITE','VENDOR','NOMINAL','KETERANGAN'], pe,
+          ${(true) ? lapTable('pga_pending_error', ['CREATED','PAID','USER','REF','WEBSITE','VENDOR','NOMINAL','KETERANGAN'], pe,
             r => `<tr class="bg-rose-950/10">${td(r.createdAt)}${td(r.paidAt)}${td(r.user,'font-bold text-rose-300')}${td(r.refNo,'text-[10px]')}${td(r.game)}${td(r.vendor,'text-[10px]')}${td(lapFmt(r.amount),'text-right')}${td(r.status,'text-center text-rose-300')}</tr>`,
             r => {
               // COPY khusus PGA PENDING/ERROR:
@@ -2996,11 +3010,13 @@
               const d2 = String(r.paidAt || '').match(/^(\d{4})-(\d{2})-(\d{2})/)?.[3] || '-';
               return [r.user || '-', 'PGA ' + type + ' DATE ' + d1 + ' - PRO DATE ' + d2, lapFmt(r.amount)].join('\t');
             }, ['user','refNo','game','status'], {title:'PGA Pending / Error'}) : ''}
-          ${(hasOld || !hasNew) ? lapTable('pga_withdraw', ['PAYOUT','CREATED','USER','BANK','REKENING','REF','NOMINAL','STATUS','ADMIN'], wd,
+          ${(true) ? lapTable('pga_withdraw', ['PAYOUT','CREATED','USER','BANK','REKENING','REF','NOMINAL','STATUS','ADMIN'], wd,
             r => `<tr>${td(r.payoutAt,'text-purple-300')}${td(r.createdAt)}${td(r.user,'font-bold text-cyan-300')}${td(r.bank,'text-[10px]')}${td(r.accountNumber,'text-[10px]')}${td(r.refNo,'text-[9px]')}${td(lapFmt(r.amount),'text-right text-purple-300')}${td(r.status,'text-center')}${td(r.adminName,'text-[10px]')}</tr>`,
             r => [r.user,r.amount].join('\t'), ['user','bank','accountNumber','refNo'],
             {title:'PGA Withdraw', footer: lapMozFooter('TOTAL WD PGA', wdCnt, wdSum)}) : ''}
-        </div>`);
+          </div>
+        </details>
+        `);
     }
 
     // ---------- MOZART ----------
