@@ -1,37 +1,62 @@
-// Menu Musik: daftar putar SoundCloud (diatur admin di Data Master) + Cari Judul lewat API resmi SoundCloud.
+// Menu Musik: Daftar Putar admin (Data Master) + Cari Judul lewat YouTube Data API v3 resmi.
 import { requireSession } from "./auth";
 import { loadMasterData } from "../lib/master-data";
-import { loadIntegrations, soundcloudCfg } from "../lib/integrations";
+import { loadIntegrations, youtubeCfg } from "../lib/integrations";
 import { getSys } from "../lib/settings";
-import { MUSIC_LIST, soundcloudSearch, type MusicHit } from "../lib/music";
+import { MUSIC_LIST, youtubeSearch, type MusicHit } from "../lib/music";
 
-export async function getMusicList(env: Env, token: string) {
-	await requireSession(env, token, { menu: "music" });
-	await Promise.all([loadMasterData(env), loadIntegrations(env)]);
-	const c = soundcloudCfg();
-	return { success: true, items: MUSIC_LIST.map(([name, url]) => ({ name, url })), searchReady: !!(c.clientId && c.clientSecret) };
+const QUOTA_KEY = "yt_quota_day";
+const SEARCH_UNITS = 101; // search (100) + videos (1)
+
+/** Tanggal kuota YouTube = hari di zona Pasifik (kuota pulih tengah malam PT). Cukup pakai UTC-8 (selisih 1 jam saat DST tidak masalah untuk perkiraan). */
+function quotaDay(now = Date.now()): string {
+	return new Date(now - 8 * 3600e3).toISOString().slice(0, 10);
 }
 
-// Hasil pencarian yang sama dipakai ulang 10 menit (hemat kuota API SoundCloud).
+async function quotaUsed(env: Env): Promise<number> {
+	const row = await env.DB.prepare(`SELECT value FROM settings WHERE key = ?`).bind(QUOTA_KEY).first<{ value: string }>();
+	try {
+		const v = row ? (JSON.parse(row.value) as { day: string; units: number }) : null;
+		return v && v.day === quotaDay() ? Number(v.units) || 0 : 0;
+	} catch {
+		return 0;
+	}
+}
+
+async function addQuota(env: Env, units: number): Promise<number> {
+	const used = (await quotaUsed(env)) + units;
+	await env.DB.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(QUOTA_KEY, JSON.stringify({ day: quotaDay(), units: used })).run();
+	return used;
+}
+
+export async function getMusicList(env: Env, token: string) {
+	const s = await requireSession(env, token, { menu: "music" });
+	await Promise.all([loadMasterData(env), loadIntegrations(env)]);
+	const res: Record<string, unknown> = { success: true, items: MUSIC_LIST.map(([name, url]) => ({ name, url })), searchReady: !!youtubeCfg().apiKey };
+	if (s.profile.role === "ADMIN") res.quotaUsed = await quotaUsed(env);
+	return res;
+}
+
+// Hasil kata kunci yang sama dipakai ulang (hemat kuota 10.000 unit/hari; satu pencarian ±101 unit).
 const cache = new Map<string, { at: number; items: MusicHit[] }>();
-const CACHE_MS = 10 * 60_000;
 
 export async function searchMusic(env: Env, token: string, query: unknown) {
-	await requireSession(env, token, { menu: "music" });
+	const s = await requireSession(env, token, { menu: "music" });
 	const q = String(query ?? "").replace(/\s+/g, " ").trim();
 	if (q.length < 2 || q.length > 80) return { success: false, message: "Ketik judul/artis 2-80 karakter." };
 	await loadIntegrations(env);
-	const c = soundcloudCfg();
-	if (!c.clientId || !c.clientSecret) return { success: false, message: "Cari Judul belum aktif: admin perlu mengisi SoundCloud Client ID & Client Secret di Admin > Integrasi." };
-	const limit = await getSys(env, "sys_music_search_limit");
-	const key = c.clientId + "|" + limit + "|" + q.toLowerCase();
+	const c = youtubeCfg();
+	if (!c.apiKey) return { success: false, message: "Cari Judul belum aktif: admin perlu mengisi YouTube API key di Admin > Integrasi." };
+	const [limit, ttlMin] = await Promise.all([getSys(env, "sys_music_search_limit"), getSys(env, "sys_music_cache_minutes")]);
+	const key = c.apiKey.slice(-6) + "|" + c.region + "|" + limit + "|" + q.toLowerCase();
 	const hit = cache.get(key);
-	if (hit && Date.now() - hit.at < CACHE_MS) return { success: true, items: hit.items, cached: true };
+	if (hit && Date.now() - hit.at < ttlMin * 60_000) return { success: true, items: hit.items, cached: true };
 	try {
-		const items = await soundcloudSearch(env, c, q, limit);
-		if (cache.size > 300) cache.delete(cache.keys().next().value as string);
+		const items = await youtubeSearch(c, q, limit);
+		const used = await addQuota(env, SEARCH_UNITS);
+		if (cache.size > 500) cache.delete(cache.keys().next().value as string);
 		cache.set(key, { at: Date.now(), items });
-		return { success: true, items };
+		return s.profile.role === "ADMIN" ? { success: true, items, quotaUsed: used } : { success: true, items };
 	} catch (e) {
 		return { success: false, message: e instanceof Error ? e.message : String(e) };
 	}

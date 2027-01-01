@@ -19,7 +19,7 @@ import { loadIntegrations } from "./integrations";
 import { getSys } from "./settings";
 import { setFetchTimeoutMs } from "./fetch-guard";
 import { MOTION_VENDOR_DEFAULT } from "./lap";
-import { MUSIC_LIST, MUSIC_SEED, normalizeSoundcloud } from "./music";
+import { MUSIC_LIST, MUSIC_SEED, normalizeYoutube } from "./music";
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -43,12 +43,11 @@ function replaceArray<T>(target: T[], next: T[]): void {
 	target.splice(0, target.length, ...next);
 }
 
-// ---- Musik (daftar putar SoundCloud) ------------------------------------------------------------------------
-// Pasangan [nama, link]. Link disimpan dalam bentuk baku https://soundcloud.com/...; link pendek (on.soundcloud.com) ditolak
-// karena pemutar tidak bisa memastikan tujuannya.
+// ---- Musik (daftar putar YouTube) ----------------------------------------------------------------------------------
+// Pasangan [nama, link]. Link disimpan baku (watch?v=ID atau playlist?list=ID); link YouTube Music juga diterima.
 function parseMusic(raw: unknown): Parsed<[string, string][]> {
 	const list = Array.isArray(raw) ? raw : [];
-	if (list.length > 40) return fail("Maksimal 40 lagu/playlist.");
+	if (list.length > 60) return fail("Maksimal 60 lagu/playlist.");
 	const out: [string, string][] = [];
 	const seen = new Set<string>();
 	for (const it of list) {
@@ -56,10 +55,9 @@ function parseMusic(raw: unknown): Parsed<[string, string][]> {
 		const name = str(a[0]).replace(/\s+/g, " ");
 		const rawUrl = str(a[1]);
 		if (!name && !rawUrl) continue;
-		if (name.length < 1 || name.length > 60) return fail(`Nama lagu harus 1-60 karakter (baris "${name.slice(0, 20)}").`);
-		if (/^https?:\/\/on\.soundcloud\.com\//i.test(rawUrl)) return fail(`Link pendek on.soundcloud.com untuk "${name}" tidak didukung: buka lagunya di SoundCloud lalu salin link lengkap soundcloud.com/...`);
-		const url = normalizeSoundcloud(rawUrl);
-		if (!url) return fail(`Link untuk "${name}" tidak valid: harus link lengkap https://soundcloud.com/... (maks 300 karakter).`);
+		if (name.length < 1 || name.length > 80) return fail(`Nama lagu harus 1-80 karakter (baris "${name.slice(0, 20)}").`);
+		const url = normalizeYoutube(rawUrl);
+		if (!url) return fail(`Link untuk "${name}" tidak valid: harus link video/playlist YouTube (youtube.com/watch?v=..., youtu.be/..., music.youtube.com/..., youtube.com/playlist?list=...).`);
 		if (seen.has(url)) return fail(`Link "${name}" sudah ada di daftar.`);
 		seen.add(url);
 		out.push([name, url]);
@@ -336,8 +334,8 @@ export const MASTER_DEFS: MasterDef<any>[] = [
 		},
 	},
 	{
-		key: "md_music", group: "Musik", title: "Daftar Putar Musik (SoundCloud)",
-		hint: "Lagu/playlist yang muncul di menu Musik untuk semua akun yang diizinkan. Satu baris satu entri: Nama = link lengkap soundcloud.com (lagu, playlist/set, atau profil artis). Kosong = menu Musik tetap bisa dipakai lewat 'tempel link' oleh pengguna.",
+		key: "md_music_yt", group: "Musik", title: "Daftar Putar Musik (YouTube)",
+		hint: "Lagu/playlist yang muncul di menu Musik untuk semua akun yang diizinkan. Satu baris satu entri: Nama = link YouTube (video, playlist, atau link YouTube Music). Kosong = menu Musik tetap bisa dipakai lewat Cari Judul.",
 		def: clone(MUSIC_SEED), parse: parseMusic,
 		apply: (v: [string, string][]) => replaceArray(MUSIC_LIST, v),
 	},
