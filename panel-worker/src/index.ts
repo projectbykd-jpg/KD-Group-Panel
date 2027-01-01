@@ -9,6 +9,9 @@ import { adminGetMasterData, adminSaveMasterData, shioMapGet, adminGetIntegratio
 
 import { assistantAsk, assistantClearGaps, assistantGetConfig, assistantModels, assistantSaveConfig, assistantStatus, assistantTest } from "./api/assistant";
 import { CORS_HEADERS, json } from "./lib/respond";
+import { adminDeleteBroadcast, adminSendBroadcast, getBroadcasts, markBroadcastsRead } from "./api/broadcast";
+import { openLiveSocket } from "./lib/hub";
+export { LiveHub } from "./lib/hub"; // Durable Object (binding HUB di wrangler.jsonc)
 import { loadSession, migrateKvSessionsOnce, pruneExpiredSessions } from "./lib/session";
 import { getTurso } from "./lib/turso";
 import { constEq } from "./lib/crypto";
@@ -219,6 +222,10 @@ const ROUTES: Record<string, Handler> = {
 	sendToPanelZOnly: (env, b) => sendToPanelZOnly(env, s(b.token), s(b.market), s(b.angka)),
 
 	// live / profil
+	getBroadcasts: (env, b) => getBroadcasts(env, s(b.token)),
+	markBroadcastsRead: (env, b) => markBroadcastsRead(env, s(b.token), b.upTo),
+	adminSendBroadcast: (env, b) => adminSendBroadcast(env, s(b.token), b.text, b.important),
+	adminDeleteBroadcast: (env, b) => adminDeleteBroadcast(env, s(b.token), b.id),
 	getLivePanelData: (env, b) =>
 		getLivePanelData(env, s(b.token), (b.opts ?? {}) as { activity?: unknown; sessions?: boolean }),
 	getCurrentUserProfile: (env, b) => getCurrentUserProfile(env, s(b.token)),
@@ -428,6 +435,7 @@ export default {
 	async fetch(request, rawEnv, ctx): Promise<Response> {
 		const env = withD1ReadRetry(rawEnv); // galat sementara D1 pada query baca diulang otomatis (lib/d1-retry.ts)
 		const url = new URL(request.url);
+		if (url.pathname === "/ws") return openLiveSocket(request, env);
 		// Data master (jadwal, shio, pasaran) & batas jaringan dari Admin > Data Master / Pengaturan Sistem. Cache 15 dtk.
 		await loadMasterData(env);
 
