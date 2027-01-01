@@ -123,22 +123,27 @@
         const clear = () => list.forEach(n => { n.style.opacity = ''; n.style.transform = ''; n.style.willChange = ''; });
         if (!FX.on) { clear(); return; }
         anime.remove(list);
+        // Total stagger dibatasi (~180 ms): sebelumnya 40 baris x 42 ms = baris terakhir baru tampil setelah >1,5 dtk,
+        // terasa seperti panel lambat. Sekarang daftar sepanjang apa pun selesai muncul dalam waktu singkat.
+        const step = Math.min(opt.step || 42, 180 / Math.max(list.length - 1, 1));
         anime({
           targets: list,
           opacity: [0, 1],
           translateY: [opt.y != null ? opt.y : 10, 0],
           scale: [opt.scale != null ? opt.scale : 0.985, 1],
-          duration: opt.duration || 460,
-          delay: anime.stagger(opt.step || 42, { start: opt.start || 0 }),
+          duration: Math.min(opt.duration || 460, 320),
+          delay: anime.stagger(step, { start: opt.start || 0 }),
           easing: opt.easing || 'cubicBezier(.2,.8,.2,1)',
           complete: clear
         });
       },
-      // kartu-kartu utama pada sebuah halaman
+      // Pindah menu: SEMUA container halaman sudah punya kelas .fade-in (CSS 220 ms, otomatis mengulang tiap display berubah),
+      // jadi tidak ada animasi JS tambahan. Dulu tiap kartu disembunyikan (opacity 0) lalu dimunculkan bergantian
+      // (stagger 55 ms x durasi 480 ms) -> kartu ke-8 baru tampak ~0,9 dtk sesudah klik, terasa seperti panel lambat.
       page(container) {
         if (!container) return;
-        const sel = container.querySelectorAll(':scope > .glass-card, :scope > .grid > .glass-card, :scope > div > .glass-card');
-        FX.reveal(sel.length ? sel : container.querySelectorAll(':scope > *'), { y: 14, step: 55, duration: 480 });
+        if (window.anime) anime.remove(container);
+        container.style.opacity = ''; container.style.transform = '';
       },
       // angka menghitung naik dari 0; format ribuan otomatis. el butuh data-fx-count.
       // Guard: HANYA jalan kalau data-fx-count = satu angka bersih (mis. "1,234"),
@@ -213,17 +218,20 @@
       _list(nodes) { return (nodes && nodes.length != null) ? Array.from(nodes) : (nodes ? [nodes] : []); },
       // urutan masuk saat panel terbuka (login / resume sesi)
       enter() {
-        if (!FX.on) return;
+        // Hanya untuk LOGIN BARU. Saat refresh/resume sesi, panel dirender dari cache lalu diterapkan lagi oleh bootstrap server;
+        // animasi masuk yang ikut jalan dua kali itulah yang membuat sidebar/header/kartu "kedip" tiap refresh.
+        if (!FX.on || FX._entered || window.__kdResumed) return;
+        FX._entered = true;
         try {
-          const tl = anime.timeline({ easing: 'cubicBezier(.2,.8,.2,1)', duration: 520 });
+          const tl = anime.timeline({ easing: 'cubicBezier(.2,.8,.2,1)', duration: 360 });
           const header = document.querySelector('#app-container .header-frozen');
           const sidebar = document.querySelector('#app-container .sidebar-frozen');
           const navs = document.querySelectorAll('#app-container .nav-group, #app-container .nav-solo');
           const content = document.querySelectorAll('#main-panel > .grid > *, #main-panel > .glass-card');
           if (sidebar) tl.add({ targets: sidebar, opacity: [0, 1], translateX: [-18, 0] }, 0);
           if (header) tl.add({ targets: header, opacity: [0, 1], translateY: [-14, 0] }, 60);
-          if (navs.length) tl.add({ targets: navs, opacity: [0, 1], translateX: [-10, 0], delay: anime.stagger(38) }, 140);
-          if (content.length) tl.add({ targets: content, opacity: [0, 1], translateY: [14, 0], scale: [0.98, 1], delay: anime.stagger(50) }, 220);
+          if (navs.length) tl.add({ targets: navs, opacity: [0, 1], translateX: [-10, 0], duration: 320, delay: anime.stagger(Math.min(38, 160 / navs.length)) }, 100);
+          if (content.length) tl.add({ targets: content, opacity: [0, 1], translateY: [14, 0], scale: [0.98, 1], duration: 360, delay: anime.stagger(Math.min(50, 160 / content.length)) }, 140);
         } catch (e) {}
       }
     };
@@ -633,7 +641,12 @@
       resetSessionTimer();
       // Hanya navigasi pada penerapan PERTAMA. Bootstrap yang lambat memanggil fungsi ini lagi (profil server menggantikan cache);
       // dulu itu melempar operator yang sudah membuka menu lain kembali ke Home.
-      if (!window.__kdNavigatedOnce || botOnly !== !!window.__kdNavBot) switchPage(botOnly ? 'bot-dashboard' : 'home');
+      if (!window.__kdNavigatedOnce || botOnly !== !!window.__kdNavBot) {
+        // Refresh browser: kembali ke menu yang terakhir dibuka di tab ini (switchPage tetap menegakkan hak akses menu & role).
+        let back = '';
+        if (window.__kdResumed && !botOnly) { try { back = sessionStorage.getItem('kd_last_page') || ''; } catch (e) {} }
+        switchPage(botOnly ? 'bot-dashboard' : (/^[a-z-]{2,24}$/.test(back) ? back : 'home'));
+      }
       window.__kdNavigatedOnce = true; window.__kdNavBot = botOnly;
       applyProfileUI();
       syncSidebarAfterLogin();
@@ -963,6 +976,8 @@
         cachedProfile = JSON.parse(localStorage.getItem("daygroup_profile") || "null");
       } catch (e) {}
       if (cachedProfile && (cachedProfile.user || cachedProfile.username)) {
+        window.__kdResumed = true;   // refresh/resume: tanpa animasi masuk, dan kembali ke menu terakhir
+        document.documentElement.classList.add('kd-resume'); setTimeout(() => document.documentElement.classList.remove('kd-resume'), 800);   // refresh: tanpa fade awal
         applyAuthenticatedSession(cachedProfile, currentSessionToken);
         window.__sessionCacheShown = true;
       }
@@ -1030,6 +1045,8 @@
           btn.innerText = "Masuk";
           btn.disabled = false;
           if(res && res.success) {
+            window.__kdResumed = false; FX._entered = false; window.__kdNavigatedOnce = false;   // login baru, bukan resume
+            try { sessionStorage.removeItem('kd_last_page'); } catch (e) {}
             applyAuthenticatedSession(res, res.sessionToken);
             toast("Selamat Datang, " + res.user);
           } else {
@@ -1063,6 +1080,8 @@
       Object.keys(pageFetchedAt).forEach(k => { pageFetchedAt[k] = 0; });
       window._homeDashboardLoadedAt = 0;
       window.__kdNavigatedOnce = false; // login berikutnya harus membuka Home lagi
+      window.__kdResumed = false; FX._entered = false;   // login baru = animasi masuk & mulai dari Home
+      try { sessionStorage.removeItem('kd_last_page'); } catch (e) {}
       homeInsightsSig = '';
       botAiData = null; botAiFetchedAt = 0;
       headerSummaryLoadedOnce = false;
@@ -1397,6 +1416,7 @@
       }
 
       currentPage = page;
+      try { sessionStorage.setItem('kd_last_page', page); } catch (e) {}
 
       if (page === 'auto-input') loadAutoInputPage();
       if (page === 'result') loadOmsetTable(true);
@@ -3201,18 +3221,95 @@
         if (st) st.textContent = (r && r.success) ? ('✓ Tersambung · ' + (r.model || '') + ' · ' + ((r.ms || 0) / 1000).toFixed(1) + ' dtk') : ((r && r.message) || 'Gagal');
       }).withFailureHandler(e => { if (btn) btn.disabled = false; if (st) st.textContent = 'Gagal: ' + ((e && e.message) || e); }).assistantTest(currentSessionToken);
     }
+    // ---------- Admin: kotak cari global + lipat/buka grup ----------
+    function admHint(btn) {
+      const row = btn.closest('.sys-field, .int-field'); const h = row && row.querySelector('.adm-hint'); if (!h) return;
+      h.hidden = !h.hidden; btn.setAttribute('aria-expanded', String(!h.hidden)); btn.classList.toggle('on', !h.hidden);
+    }
+    function admFoldAll(boxId) {
+      const ds = document.querySelectorAll('#' + boxId + ' details.adm-grp'); if (!ds.length) return;
+      const open = !Array.from(ds).every(d => d.open);   // ada yang tertutup -> buka semua; semua terbuka -> tutup semua
+      ds.forEach(d => { d.open = open; });
+    }
+    document.addEventListener('toggle', e => {            // ingat grup yang dibuka (event toggle tidak menggelembung -> fase capture)
+      const d = e.target; if (!d || !d.classList || !d.classList.contains('adm-grp')) return;
+      const set = d.closest('#sysGroups') ? admOpen.sys : d.closest('#intGroups') ? admOpen.int : null; if (!set) return;
+      d.open ? set.add(d.dataset.g) : set.delete(d.dataset.g);
+    }, true);
+    const ADM_TABS = [
+      { k: 'users', t: 'Users & Akses Menu', kw: 'user akun pengguna operator password role admin hak akses menu kunci reset login' },
+      { k: 'sites', t: 'Website', kw: 'website situs brand telegram token chat id linktree panel-z kode' },
+      { k: 'sesi', t: 'Sesi Aktif', kw: 'sesi login aktif keluar paksa logout' },
+      { k: 'autopost', t: 'Auto Posting', kw: 'auto posting prediksi jadwal otomatis kata penutup cron' },
+      { k: 'lapops', t: 'Pengaturan Sistem', kw: 'pengaturan sistem batas durasi cache limit angka asisten api key model groq operator khusus lap admin' },
+      { k: 'datamaster', t: 'Data Master', kw: 'data master jadwal shio pasaran daftar peta pool anchor hashtag' },
+      { k: 'integrasi', t: 'Integrasi', kw: 'integrasi github token repo linktree url domain web berita telegram' },
+      { k: 'maintenance', t: 'Maintenance & Log', kw: 'maintenance perawatan retensi log backup riwayat bersihkan' },
+      { k: 'errors', t: 'Error & Bug', kw: 'error bug galat log notifikasi telegram laporan harian' },
+    ];
+    let admSearchHits = [];
+    function admSearchFocus() { if (!sysItems.length) sysLoad(); if (!intItems.length) intLoad(); }
+    function admSearchRun() {
+      const inp = document.getElementById('admSearch'), box = document.getElementById('admSearchRes'); if (!inp || !box) return;
+      const toks = inp.value.toLowerCase().split(/\s+/).filter(Boolean);
+      if (!toks.length) { box.hidden = true; box.innerHTML = ''; admSearchHits = []; return; }
+      const ok = txt => { const h = txt.toLowerCase(); return toks.every(t => h.includes(t)); };
+      const hits = [];
+      // Tab yang NAMANYA cocok tampil paling atas; tab yang cocok hanya lewat kata kunci tampil sesudah pengaturan.
+      const tabHit = x => ({ tab: x.k, kind: 'tab', title: x.t, sub: 'Buka tab', icon: 'fa-table-columns' });
+      ADM_TABS.forEach(x => { if (ok(x.t)) hits.push(tabHit(x)); });
+      sysItems.forEach(i => { if (ok(i.label + ' ' + i.hint + ' ' + i.key + ' ' + i.group)) hits.push({ tab: 'lapops', kind: 'sys', key: i.key, title: i.label, sub: 'Pengaturan Sistem › ' + i.group, icon: 'fa-sliders' }); });
+      intItems.forEach(i => { if (ok(i.label + ' ' + i.hint + ' ' + i.key + ' ' + i.group)) hits.push({ tab: 'integrasi', kind: 'int', key: i.key, title: i.label, sub: 'Integrasi › ' + i.group, icon: 'fa-plug-circle-bolt' }); });
+      ADM_TABS.forEach(x => { if (!ok(x.t) && ok(x.t + ' ' + x.kw)) hits.push(tabHit(x)); });
+      admSearchHits = hits.slice(0, 14);
+      box.hidden = false;
+      box.innerHTML = admSearchHits.length
+        ? admSearchHits.map((h, n) => `<button type="button" class="adm-res${n === 0 ? ' first' : ''}" onclick="admGo(${n})"><i class="fa-solid ${h.icon}"></i><span><b>${escapeHtml(h.title)}</b><small>${escapeHtml(h.sub)}</small></span></button>`).join('') + (hits.length > 14 ? `<div class="adm-res-more">+${hits.length - 14} lagi — persempit kata kunci</div>` : '')
+        : '<div class="adm-res-more">Tidak ada yang cocok. Coba kata lain (mis. "login", "cache", "telegram").</div>';
+    }
+    function admSearchKey(e) {
+      if (e.key === 'Enter') { e.preventDefault(); if (admSearchHits.length) admGo(0); }
+      else if (e.key === 'Escape') { e.target.value = ''; admSearchRun(); e.target.blur(); }
+    }
+    function admGo(n) {
+      const h = admSearchHits[n]; if (!h) return;
+      const inp = document.getElementById('admSearch'); if (inp) inp.value = '';
+      admSearchRun();
+      switchAdminPanel(h.tab);
+      if (h.kind === 'tab') return;
+      let tries = 0;
+      const land = () => {
+        const row = document.querySelector((h.kind === 'sys' ? '#sysGroups' : '#intGroups') + ' [data-row="' + CSS.escape(h.key) + '"]');
+        if (!row) { if (++tries < 15) setTimeout(land, 200); return; }
+        const d = row.closest('details'); if (d) d.open = true;
+        row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        row.classList.add('adm-flash'); setTimeout(() => row.classList.remove('adm-flash'), 2200);
+        const f = row.querySelector('input'); if (f) f.focus({ preventScroll: true });
+      };
+      setTimeout(land, 120);
+    }
+    document.addEventListener('click', e => { const b = document.getElementById('admSearchBox'), r = document.getElementById('admSearchRes'); if (b && r && !r.hidden && !b.contains(e.target)) r.hidden = true; });
+    document.addEventListener('keydown', e => {            // "/" = fokus ke pencarian Admin
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || currentPage !== 'admin') return;
+      const t = e.target; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || (t && t.isContentEditable)) return;
+      const i = document.getElementById('admSearch'); if (i) { e.preventDefault(); i.focus(); }
+    });
     // ---------- Admin: pengaturan sistem (angka dengan batas aman) ----------
     let sysItems = [];
+    const admOpen = { sys: new Set(), int: new Set() };   // grup yang sedang terbuka (bertahan saat render ulang)
     function sysRender() {
       const box = document.getElementById('sysGroups'); if (!box) return;
       const groups = {};
       sysItems.forEach(i => (groups[i.group] = groups[i.group] || []).push(i));
-      box.innerHTML = Object.keys(groups).map(g => `<div class="sys-group"><div class="sys-group-title">${escapeHtml(g)}</div>${groups[g].map(i => `
-        <label class="sys-field" title="${escapeHtml(i.hint)}">
-          <span class="sys-label">${escapeHtml(i.label)}<small>${escapeHtml(i.hint)}</small></span>
-          <span class="sys-input"><input type="number" inputmode="numeric" data-key="${escapeHtml(i.key)}" min="${i.min}" max="${i.max}" value="${i.value}"><em>${escapeHtml(i.unit || '')}</em></span>
-          <span class="sys-range">${i.min}–${i.max} · default ${i.def}</span>
-        </label>`).join('')}</div>`).join('');
+      // Ringkas: satu baris per pengaturan (nama + kolom angka). Penjelasan & rentang disembunyikan di balik tombol "?".
+      box.innerHTML = Object.keys(groups).map(g => `<details class="sys-group adm-grp" data-g="${escapeHtml(g)}"${admOpen.sys.has(g) ? ' open' : ''}>
+        <summary class="sys-group-title"><span>${escapeHtml(g)}</span><b>${groups[g].length}</b></summary>${groups[g].map(i => `
+        <div class="sys-field" data-row="${escapeHtml(i.key)}">
+          <label class="sys-label" for="sys_${escapeHtml(i.key)}">${escapeHtml(i.label)}</label>
+          <button type="button" class="adm-q" onclick="admHint(this)" aria-label="Penjelasan" aria-expanded="false">?</button>
+          <span class="sys-input"><input id="sys_${escapeHtml(i.key)}" type="number" inputmode="numeric" data-key="${escapeHtml(i.key)}" min="${i.min}" max="${i.max}" value="${i.value}" title="${i.min}–${i.max} · default ${i.def}"><em>${escapeHtml(i.unit || '')}</em></span>
+          <div class="adm-hint" hidden>${escapeHtml(i.hint)}<br><span class="adm-hint-r">Rentang ${i.min}–${i.max} · default ${i.def}</span></div>
+        </div>`).join('')}</details>`).join('');
     }
     function sysLoad() {
       const st = document.getElementById('sysStatus');
@@ -3238,16 +3335,17 @@
       const groups = {};
       intItems.forEach(i => (groups[i.group] = groups[i.group] || []).push(i));
       const srcLabel = { admin: 'DIISI ADMIN', env: 'DARI CLOUDFLARE', bawaan: 'BAWAAN' };
-      box.innerHTML = Object.keys(groups).map(g => `<div class="sys-group"><div class="sys-group-title">${escapeHtml(g)}</div>${groups[g].map(i => `
-        <div class="int-field">
-          <div class="int-top"><span class="int-label">${escapeHtml(i.label)}</span><span class="int-src ${i.source}">${srcLabel[i.source] || ''}</span></div>
-          <div class="int-hint">${escapeHtml(i.hint)}</div>
+      box.innerHTML = Object.keys(groups).map(g => `<details class="sys-group adm-grp" data-g="${escapeHtml(g)}"${admOpen.int.has(g) ? ' open' : ''}>
+        <summary class="sys-group-title"><span>${escapeHtml(g)}</span><b>${groups[g].length}</b></summary>${groups[g].map(i => `
+        <div class="int-field" data-row="${escapeHtml(i.key)}">
+          <div class="int-top"><span class="int-label">${escapeHtml(i.label)}</span><span class="adm-top-r"><span class="int-src ${i.source}">${srcLabel[i.source] || ''}</span><button type="button" class="adm-q" onclick="admHint(this)" aria-label="Penjelasan" aria-expanded="false">?</button></span></div>
+          <div class="adm-hint" hidden>${escapeHtml(i.hint)}</div>
           <div class="int-row">
-            <input class="md-input" data-int="${i.key}" ${i.secret ? 'type="password" autocomplete="new-password"' : 'type="text"'} spellcheck="false"
+            <input class="md-input" data-int="${i.key}" ${i.secret ? 'type="password" autocomplete="new-password"' : 'type="text"'} spellcheck="false" aria-label="${escapeHtml(i.label)}"
               value="${i.secret ? '' : escapeHtml(i.value)}" placeholder="${i.secret ? (i.mask ? 'Tersimpan ' + escapeHtml(i.mask) + ' — isi untuk mengganti' : 'Belum diisi') : escapeHtml(i.def)}">
             ${i.source === 'admin' ? `<button type="button" class="glass-inner px-3 rounded-xl text-[11px] font-bold" onclick="intReset('${i.key}', this)" title="Kembalikan ke bawaan">BAWAAN</button>` : ''}
           </div>
-        </div>`).join('')}</div>`).join('');
+        </div>`).join('')}</details>`).join('');
     }
     function intLoad() {
       const st = document.getElementById('intStatus');
@@ -5187,7 +5285,7 @@
         ? 'Klik pasaran untuk menyalakan / mematikan. <b>Pengaturan ini milik admin dan berlaku untuk SEMUA user.</b> Pasaran yang dimatikan tidak diinput otomatis, tidak dicoba ulang, dan tidak memicu peringatan gagal — input manual seperti biasa.'
         : 'Daftar ini diatur oleh <b>admin</b> dan berlaku untuk semua user. Pasaran abu-abu tidak diinput otomatis — input manual seperti biasa.';
       const add = isAdmin
-        ? '<div class="flex gap-2 items-center"><input id="aiMarketAdd" type="text" autocomplete="off" maxlength="40" placeholder="Nama pasaran, mis. ARIZONA" class="ai-search glass-inner border border-white/10 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none"><button type="button" class="ai-btn" onclick="autoInputMarketAdd()"><i class="fa-solid fa-ban"></i>Matikan pasaran ini</button></div>'
+        ? '<div class="flex flex-wrap gap-2 items-center"><input id="aiMarketAdd" type="text" autocomplete="off" maxlength="40" placeholder="Nama pasaran, mis. ARIZONA" class="ai-search min-w-0 flex-1 glass-inner border border-white/10 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none"><button type="button" class="ai-btn" onclick="autoInputMarketAdd()"><i class="fa-solid fa-ban"></i>Matikan pasaran ini</button></div>'
         : '';
       return `<div class="ai-box mt-4" id="aiMarketsBox">
         <div class="text-xs font-bold text-white"><i class="fa-solid fa-sliders mr-1"></i>Pasaran yang di-auto <span class="text-slate-400 font-normal">· ${off ? off + ' dimatikan' : 'semua aktif'} · ${list.length} pasaran</span></div>

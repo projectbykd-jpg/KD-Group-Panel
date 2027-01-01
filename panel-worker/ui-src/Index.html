@@ -39,6 +39,9 @@
   <!-- Muat awal dua font yang pasti dipakai agar tidak menunggu CSS selesai diurai dulu. -->
   <link rel="preload" as="font" type="font/woff2" crossorigin href="vendor/fa-6.4.0/webfonts/fa-solid-900.woff2">
   <link rel="preload" as="font" type="font/woff2" crossorigin href="vendor/jakarta-5.3.0/files/plus-jakarta-sans-latin-500-normal.woff2">
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="vendor/jakarta-5.3.0/files/plus-jakarta-sans-latin-400-normal.woff2">
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="vendor/jakarta-5.3.0/files/plus-jakarta-sans-latin-600-normal.woff2">
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="vendor/jakarta-5.3.0/files/plus-jakarta-sans-latin-700-normal.woff2">
   <!-- defer: flatpickr baru dipakai saat halaman Laporan dibuka (dicek window.flatpickr), jadi tidak perlu menahan render awal. -->
   <script src="vendor/flatpickr-4.6.13/flatpickr.min.js" defer></script>
   <script src="vendor/anime-3.2.2/anime.min.js" defer></script>
@@ -249,6 +252,7 @@
       <!-- TOP BAR (dibekukan saat scroll): judul halaman, website aktif, jam, akun, keluar -->
       <header class="topbar header-frozen session-header">
         <!-- BLOK 1: JUDUL HALAMAN (diisi otomatis dari menu aktif, lihat Fixes.html) -->
+        <span id="topbar-icon" class="topbar-icon" aria-hidden="true"><i class="fa-solid fa-gauge-high"></i></span>
         <div class="topbar-title-box">
           <div id="topbar-crumb" class="topbar-crumb">KD-Group Panel</div>
           <h1 id="topbar-title" class="topbar-title">Dashboard</h1>
@@ -265,11 +269,11 @@
         <div class="session-header-actions">
           <div class="session-clock-box">
             <div class="session-clock-label">Waktu sekarang</div>
-            <div id="live-clock" class="session-clock-value">00:00:00</div>
+            <div class="topbar-clockrow"><span id="topbar-net" class="topbar-net" role="status" title="Server online" aria-label="Server online"></span><div id="live-clock" class="session-clock-value">00:00:00</div></div>
             <div id="live-date" class="session-clock-date">Memuat…</div>
           </div>
           <div class="session-user">
-            <span class="session-user-avatar"><i class="fa-solid fa-user"></i></span>
+            <span class="session-user-avatar" id="session-avatar"><i class="fa-solid fa-user"></i></span>
             <span class="session-user-text">
               <span class="session-kicker">Sesi aktif</span>
               <span class="session-admin" id="session-admin-name">ADMIN</span>
@@ -689,6 +693,12 @@
             </div>
           </div>
 
+          <div class="adm-search" id="admSearchBox" role="search">
+            <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+            <input id="admSearch" type="search" placeholder="Cari tab atau pengaturan, mis. &quot;login&quot;, &quot;telegram&quot;, &quot;cache&quot;  (tekan /)" autocomplete="off" spellcheck="false" aria-label="Cari di menu Admin" oninput="admSearchRun()" onfocus="admSearchFocus()" onkeydown="admSearchKey(event)">
+            <div id="admSearchRes" class="adm-search-res" hidden></div>
+          </div>
+
           <div class="admin-tabs" id="adminTabs">
             <button class="admin-tab active" data-admin-tab="users" onclick="switchAdminPanel('users')"><i class="fa-solid fa-users-gear"></i>Users</button>
             <button class="admin-tab" data-admin-tab="sites" onclick="switchAdminPanel('sites')"><i class="fa-solid fa-globe"></i>Website</button>
@@ -713,9 +723,8 @@
           </select>
 
           <div class="admin-panel" data-admin-panel="lapops">
-          <div class="mini-card flex flex-col gap-3 mb-3" id="asstCfgCard">
+          <details class="mini-card adm-fold mb-3" id="asstCfgCard"><summary class="adm-fold-sum"><span class="font-extrabold text-base"><img src="/ASSIST.svg" width="22" height="22" alt="" class="inline-block mr-2 align-text-bottom">Asisten KD (chat bantuan)</span><span class="adm-fold-note">API key &amp; model khusus asisten</span></summary><div class="flex flex-col gap-3 pt-3">
             <div>
-              <div class="font-extrabold text-base"><img src="/ASSIST.svg" width="22" height="22" alt="" class="inline-block mr-2 align-text-bottom">Asisten KD (chat bantuan)</div>
               <div class="text-xs text-slate-400 mt-1">Isi <b>API key khusus</b> untuk asisten supaya kuota <b>terpisah</b> dari AI Provider Bot News &amp; lainnya. Kompatibel OpenAI (mis. Groq: <code>https://api.groq.com/openai/v1</code>, model <code>openai/gpt-oss-20b</code>). Pakai model <b>chat</b> (mis. openai/gpt-oss-20b yang cepat, atau openai/gpt-oss-120b / qwen/qwen3.8-27b — pilih sesuai yang tersedia di akun Groq Anda) &mdash; bukan model *guard*/whisper/tts. Klik <b>DAFTAR MODEL</b> untuk memilih. Key tidak pernah ditampilkan ulang dan <b>tidak pernah jatuh</b> ke provider Bot News.</div>
             </div>
             <div class="asst-key-grid">
@@ -738,7 +747,7 @@
               <div class="text-[11px] text-slate-500">Pertanyaan terkait panel yang belum ada di panduan asisten (tanpa data rahasia, maks. 50 terbaru). Lengkapi panduan di <code class="text-cyan-300">src/lib/assistant-kb.ts</code> berdasarkan daftar ini.</div>
               <div id="asstGapList" class="flex flex-col gap-1 text-[11px] text-slate-300"></div>
             </div>
-          </div>
+          </div></details>
           <div class="mini-card flex flex-col gap-4 mb-3">
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-2">
               <div>
@@ -747,6 +756,7 @@
               </div>
               <div class="flex items-center gap-2">
                 <span id="sysStatus" class="text-xs text-slate-400">Memuat…</span>
+                <button type="button" onclick="admFoldAll('sysGroups')" class="glass-inner px-3 py-2 rounded-xl text-xs font-bold" title="Buka/tutup semua grup"><i class="fa-solid fa-angles-down mr-1"></i>Grup</button>
                 <button type="button" onclick="sysReset()" class="glass-inner px-3 py-2 rounded-xl text-xs font-bold">DEFAULT</button>
                 <button type="button" onclick="sysSave()" id="sysSaveBtn" class="bg-gradient-to-r from-cyan-400 to-blue-600 text-slate-950 px-4 py-2 rounded-xl text-xs font-extrabold"><i class="fa-solid fa-floppy-disk mr-2"></i>SIMPAN</button>
               </div>
@@ -790,6 +800,7 @@
               </div>
               <div class="flex items-center gap-2">
                 <span id="intStatus" class="text-xs text-slate-400">Memuat…</span>
+                <button type="button" onclick="admFoldAll('intGroups')" class="glass-inner px-3 py-2 rounded-xl text-xs font-bold" title="Buka/tutup semua grup"><i class="fa-solid fa-angles-down mr-1"></i>Grup</button>
                 <button type="button" onclick="intSave()" id="intSaveBtn" class="bg-gradient-to-r from-cyan-400 to-blue-600 text-slate-950 px-4 py-2 rounded-xl text-xs font-extrabold"><i class="fa-solid fa-floppy-disk mr-2"></i>SIMPAN</button>
               </div>
             </div>

@@ -157,7 +157,7 @@ export async function tgChannelRun(env: Env, opts: { force?: boolean } = {}): Pr
 		const plainOpts: TgSendOpts = { buttons: post.buttons };
 		let res = /^https?:\/\//i.test(img) ? await sendTelegramPhoto(tgCfg, img, post.html, rich) : "photo-skip";
 		// Telegram menolak format (jarang) -> kirim ulang polos, jangan hilangkan artikel
-		if (/can't parse entities/i.test(res)) res = await sendTelegramPhoto(tgCfg, img, post.plain.slice(0, 1024), plainOpts);
+		if (/can't parse entities/i.test(res)) res = await sendTelegramPhoto(tgCfg, img, post.plain.slice(0, CAPTION_MAX), plainOpts);
 		if (res !== "Terkirim" && (res === "photo-skip" || photoProblem(res))) {
 			res = await sendTelegramRich(tgCfg, post.html, rich);
 			if (/can't parse entities/i.test(res)) res = await sendTelegramRich(tgCfg, post.plain, plainOpts);
