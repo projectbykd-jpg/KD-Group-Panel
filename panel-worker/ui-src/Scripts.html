@@ -2381,17 +2381,18 @@
         const dep = (fb, vid, tx, sf) => ({ ref: 'dep', url: '/api/deposit/list/pga', body: { page: 0, start: 0, limit: 1, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: fb, vendor_id: vid, filter_transaction: tx, sort: { field: sf, order: 'desc' } } });
         const wdq = (fb, vid) => ({ ref: 'wd', url: '/api/withdraw/list/pga', body: { page: 0, start: 0, limit: 20, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: fb, vendor_id: vid } });
         // Satu request ringkasan (limit kecil: hanya butuh total dari data_optional) -- 3 percobaan; galat tampil apa adanya ("Err 403", "Timeout"), bukan 0.
-        const one = async rq => {
-          for (let a = 0; a < 3; a++) {
+        const one = async (rq, T) => {
+          T = T || 3;
+          for (let a = 0; a < T; a++) {
             try {
               const r = await post(rq, 60000);
               if (r.status === 401 || r.status === 403) return { records: 'Err ' + r.status, amount: 'Err ' + r.status };
-              if (!r.ok) { if (a < 2) { await sleep(800); continue; } return { records: 'Err ' + r.status, amount: 'Err ' + r.status }; }
+              if (!r.ok) { if (a < T - 1) { await sleep(800); continue; } return { records: 'Err ' + r.status, amount: 'Err ' + r.status }; }
               const j = await r.json();
               if (j.success !== 1) {
                 const m = String(j.message || j.msg || j.status || 'Err');
                 // "Invalid response from PGA" = gateway di belakang Motion menjawab galat sesaat (vendor tsb punya transaksi). Diulang pelan-pelan, bukan dianggap 0.
-                if (/invalid response from pga/i.test(m)) { if (a < 2) { await sleep(1200 * (a + 1)); continue; } return { records: 'Gagal PGA', amount: 'Gagal PGA' }; }
+                if (/invalid response from pga/i.test(m)) { if (a < T - 1) { await sleep(1200 * (a + 1)); continue; } return { records: 'Gagal PGA', amount: 'Gagal PGA' }; }
                 return { records: m.slice(0, 40), amount: m.slice(0, 40) };
               }
               const opt = j.data_optional || {}, dobj = (!Array.isArray(j.data) && j.data && typeof j.data === 'object') ? j.data : {};
@@ -2401,7 +2402,7 @@
               if (rec === undefined) rec = rows.length;
               if (amt === undefined) amt = rows.reduce((n, x) => n + Number(x.amount || x.net_amount || 0), 0);
               return { records: Number(rec) || 0, amount: Number(amt) || 0 };
-            } catch (e) { if (a === 2) { const m = (e && e.name === 'AbortError') ? 'Timeout' : 'Err'; return { records: m, amount: m }; } await sleep(800); }
+            } catch (e) { if (a === T - 1) { const m = (e && e.name === 'AbortError') ? 'Timeout' : 'Err'; return { records: m, amount: m }; } await sleep(800); }
           }
         };
         const many = async (reqs, label) => {
@@ -2411,14 +2412,15 @@
             part.forEach((x, k) => { res[i + k] = x; });
             say(label + ' ' + Math.min(i + 4, reqs.length) + '/' + reqs.length);
           }
-          // Putaran ulang satu per satu untuk sel yang dijawab galat PGA (tanpa paralel, jeda 1,5 dtk).
+          // Satu putaran ulang (1 percobaan per sel), dibatasi: berhenti bila 6 sel berturut-turut tetap gagal (galatnya tetap, bukan sesaat) atau lewat 40 dtk.
+          // Sel yang tersisa dihitung dari detail (lihat fillFromRows), jadi tidak perlu menunggu lama.
           let bad = []; res.forEach((x, i) => { if (x && x.records === 'Gagal PGA') bad.push(i); });
-          for (let rnd = 0; rnd < 2 && bad.length; rnd++) {
-            for (const i of bad.slice()) {
-              say(label + ' ulang ' + bad.length + ' sel'); await sleep(1500);
-              const x = await one(reqs[i]); res[i] = x;
-              if (x && x.records !== 'Gagal PGA') bad.splice(bad.indexOf(i), 1);
-            }
+          const t0 = Date.now(); let streak = 0, done = 0;
+          for (const i of bad.slice()) {
+            if (streak >= 6 || Date.now() - t0 > 40000) break;
+            say(label + ' ulang ' + (++done) + '/' + bad.length); await sleep(800);
+            const x = await one(reqs[i], 1);
+            if (x && x.records !== 'Gagal PGA') { res[i] = x; bad.splice(bad.indexOf(i), 1); streak = 0; } else streak++;
           }
           res.failed = bad.length;
           return res;
@@ -2468,16 +2470,41 @@
         const report = [];
         const CATS = [['below', 'below 100k'], ['above', 'above 100k']];
 
+        // Sel yang tetap "Gagal PGA" (galat tetap per vendor) dihitung dari baris detail yang SUDAH terunduh dengan filter yang sama.
+        // Aman hanya bila terbukti: rumus yang sama harus cocok PERSIS dengan sel yang dijawab API (jumlah & nominal). Tanpa bukti itu sel dibiarkan "Gagal PGA".
+        const sumRows = (arr, vid, f) => { let n = 0, a = 0; for (const it of arr) { if (String(it.vendor_id || '').trim() !== vid) continue; const am = Number(it.amount || it.net_amount || it.payout_amount || 0); if (f && !f(am)) continue; n++; a += am; } return { n, a }; };
+        const same = (x, y) => x.n === y.n && Math.abs(x.a - y.a) < 0.5;
+        const fillFromRows = (rows, pick) => { // pick(row, 'p'|'c', T) -> {n,a} | null
+          let filled = 0, cmp = 0;
+          for (const T of [1, 2]) {
+            let ok = true; cmp = 0;
+            for (const r of rows) for (const f of ['p', 'c']) {
+              const rec = f === 'p' ? r.paidRec : r.createRec, amt = f === 'p' ? r.paidAmt : r.createAmt, c = pick(r, f, T);
+              if (!c || !isNum(rec) || !isNum(amt)) continue;
+              cmp++; if (!same({ n: rec, a: amt }, c)) ok = false;
+            }
+            if (ok && cmp >= 3) {
+              for (const r of rows) for (const f of ['p', 'c']) {
+                const k = f === 'p' ? 'paid' : 'create', c = pick(r, f, T);
+                if (c && r[k + 'Rec'] === 'Gagal PGA') { r[k + 'Rec'] = c.n; r[k + 'Amt'] = c.a; filled++; }
+              }
+              return { filled, cmp };
+            }
+          }
+          return { filled: 0, cmp };
+        };
+        const badCells = rows => rows.reduce((n, r) => n + (r.paidRec === 'Gagal PGA' ? 1 : 0) + (r.createRec === 'Gagal PGA' ? 1 : 0), 0);
+
         // ---------------- DEPOSIT ----------------
         const runDeposit = async () => {
           say('Deposit: ringkasan');
           const rs = await Promise.all([dep('0', '', '', 'paid_at'), dep('1', '', '', 'created_at'), dep('0', '', 'below 100k', 'paid_at'), dep('0', '', 'above 100k', 'paid_at')].map(one));
           if (!isNum(rs[0].records) && !isNum(rs[1].records)) return 'DEPOSIT dilewati: Motion membalas "' + rs[0].records + '". Token kedaluwarsa, atau buka menu RIWAYAT PGA lalu jalankan lagi. Data lama tidak ditimpa.';
           const total = { paidRecords: rs[0].records, paidAmount: rs[0].amount, createRecords: rs[1].records, createAmount: rs[1].amount, belowRecords: rs[2].records, belowAmount: rs[2].amount, aboveRecords: rs[3].records, aboveAmount: rs[3].amount };
-          let failedPages = 0; const seen = {}, seenRef = {}, errRows = [];
+          let failedPages = 0; const seen = {}, seenRef = {}, errRows = [], byPh = {};
           const mk = (fb, sf) => pg => ({ ref: 'dep', url: '/api/deposit/list/pga', body: { page: pg, start: pg * PS, limit: PS, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: fb, vendor_id: '', filter_transaction: '', sort: { field: sf, order: 'desc' } } });
           for (const [ph, fb, sf, n] of [['paid', '0', 'paid_at', total.paidRecords], ['create', '1', 'created_at', total.createRecords]]) {
-            const r = await pullPages(mk(fb, sf), pagesOf(n), 'Deposit ' + ph); failedPages += r.failed;
+            const r = await pullPages(mk(fb, sf), pagesOf(n), 'Deposit ' + ph); failedPages += r.failed; byPh[ph] = r.rows;
             for (const it of r.rows) {
               noteSeen(seen, it);
               const ref = it.reference_no || it.invoice_no || (it.user + '_' + it.created_at); if (seenRef[ref]) continue;
@@ -2495,10 +2522,13 @@
           const res = await many(reqs, 'Deposit vendor');
           const rows = q.flatMap(v => CATS.map(([c]) => ({ name: v.n, vendorId: v.i, cat: c })));
           meta.forEach((m, k) => { const r = res[k] || { records: 'Err', amount: 'Err' }; if (m.f === 'p') { rows[m.r].paidRec = r.records; rows[m.r].paidAmt = r.amount; } else { rows[m.r].createRec = r.records; rows[m.r].createAmt = r.amount; } });
+          let fb = { filled: 0, cmp: 0 };
+          if (!failedPages && badCells(rows)) fb = fillFromRows(rows, (r, f, T) => { const arr = f === 'p' ? byPh.paid : byPh.create; return arr ? sumRows(arr, r.vendorId, am => ((am < 100000) || (T === 2 && am === 100000)) === (r.cat === 'below')) : null; });
+          res.failed = badCells(rows);
           const vendors = rows.filter(r => nz(r.paidRec) || nz(r.paidAmt) || nz(r.createRec) || nz(r.createAmt));
           const jr = await send('deposit', { gameId, total, vendors, errRows, failedPages, newVendors: fresh });
           if (!jr.success) return 'DEPOSIT gagal dikirim ke panel: ' + (jr.message || '?');
-          return 'DEPOSIT OK \u00b7 ' + jr.vendors + ' baris vendor \u00b7 ' + jr.detail + ' error/beda tanggal' + (jr.failed ? ' \u00b7 ' + jr.failed + ' halaman gagal (jalankan ulang)' : '') + (res.failed ? ' \u00b7 ' + res.failed + ' sel vendor masih "Gagal PGA" (Motion/PGA error; jalankan ulang nanti)' : '') + (jr.added ? ' \u00b7 +' + jr.added + ' vendor baru di Setting' : '');
+          return 'DEPOSIT OK \u00b7 ' + jr.vendors + ' baris vendor \u00b7 ' + jr.detail + ' error/beda tanggal' + (jr.failed ? ' \u00b7 ' + jr.failed + ' halaman gagal (jalankan ulang)' : '') + (fb.filled ? ' \u00b7 ' + fb.filled + ' sel galat PGA dihitung dari detail (rumus cocok persis di ' + fb.cmp + ' sel pembanding)' : '') + (res.failed ? ' \u00b7 ' + res.failed + ' sel vendor masih "Gagal PGA" (tidak bisa dihitung dari detail; jalankan ulang nanti)' : '') + (jr.added ? ' \u00b7 +' + jr.added + ' vendor baru di Setting' : '');
         };
 
         // ---------------- WITHDRAW ----------------
@@ -2522,10 +2552,13 @@
           const res = await many(reqs, 'Withdraw vendor');
           const rows = q.map(v => ({ name: v.n, vendorId: v.i, cat: 'wd' }));
           meta.forEach((m, k) => { const x = res[k] || { records: 'Err', amount: 'Err' }; if (m.f === 'p') { rows[m.r].paidRec = x.records; rows[m.r].paidAmt = x.amount; } else { rows[m.r].createRec = x.records; rows[m.r].createAmt = x.amount; } });
+          let fb = { filled: 0, cmp: 0 };
+          if (!r.failed && badCells(rows)) fb = fillFromRows(rows, (x, f) => f === 'p' ? sumRows(r.rows, x.vendorId) : null);
+          res.failed = badCells(rows);
           const vendors = rows.filter(x => nz(x.paidRec) || nz(x.paidAmt) || nz(x.createRec) || nz(x.createAmt));
           const jr = await send('withdraw', { gameId, total, vendors, wdRows, failedPages: r.failed, newVendors: fresh });
           if (!jr.success) return 'WITHDRAW gagal dikirim ke panel: ' + (jr.message || '?');
-          return 'WITHDRAW OK \u00b7 ' + jr.vendors + ' baris vendor \u00b7 ' + jr.detail + ' baris detail' + (jr.failed ? ' \u00b7 ' + jr.failed + ' halaman gagal (jalankan ulang)' : '') + (res.failed ? ' \u00b7 ' + res.failed + ' sel vendor masih "Gagal PGA" (Motion/PGA error; jalankan ulang nanti)' : '') + (jr.added ? ' \u00b7 +' + jr.added + ' vendor baru di Setting' : '');
+          return 'WITHDRAW OK \u00b7 ' + jr.vendors + ' baris vendor \u00b7 ' + jr.detail + ' baris detail' + (jr.failed ? ' \u00b7 ' + jr.failed + ' halaman gagal (jalankan ulang)' : '') + (fb.filled ? ' \u00b7 ' + fb.filled + ' sel galat PGA dihitung dari detail (rumus cocok persis di ' + fb.cmp + ' sel pembanding)' : '') + (res.failed ? ' \u00b7 ' + res.failed + ' sel vendor masih "Gagal PGA" (tidak bisa dihitung dari detail; jalankan ulang nanti)' : '') + (jr.added ? ' \u00b7 +' + jr.added + ' vendor baru di Setting' : '');
         };
 
         console.log('%cTarik data ala Apps Script | game ' + gameId + ' | ' + sd + ' -> ' + ed + ' | vendor aktif ' + active.length, 'color:#0ff;font-weight:bold');
