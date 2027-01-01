@@ -5,7 +5,7 @@ import { requireSession } from "./auth";
 import { hashPassword } from "../lib/crypto";
 import { logActivity } from "../lib/activity";
 import { getUserProfiles, withUserMenusColumn } from "../lib/db";
-import { MENU_ITEMS, parseMenus, serializeMenus } from "../lib/menus";
+import { MENU_ITEMS, MENU_KEYS, menuLabel, parseMenus, serializeMenus, type MenuKey } from "../lib/menus";
 import { listActiveSessions, migrateKvSessionsOnce, revokeUserSessions } from "../lib/session";
 import { tsNow } from "../lib/time";
 import { SYS_SETTINGS, getAllSys, getSys, saveSys } from "../lib/settings";
@@ -73,6 +73,70 @@ export async function adminListUsers(env: Env, token: string) {
 			menus: parseMenus(r.menus),
 		};
 	});
+}
+
+/**
+ * Atur Akses Menu BANYAK user sekaligus (Admin > Users > Atur Akses Massal).
+ * mode: "set" = persis daftar ini | "add" = tambahkan menu ini | "remove" = cabut menu ini | "all" = kembali ke semua menu.
+ * ADMIN (selalu semua menu) dan BOT (menu BOT terpisah) dilewati dan dilaporkan. Satu batch tulis; dicatat di Aktivitas.
+ */
+export async function adminBulkSetMenus(env: Env, token: string, usernames: unknown, menus: unknown, mode: unknown) {
+	const admin = await requireSession(env, token, { admin: true });
+	const m = String(mode ?? "");
+	if (!["set", "add", "remove", "all"].includes(m)) return { success: false, message: "Cara terap tidak dikenal." };
+	const names = [...new Set((Array.isArray(usernames) ? usernames : []).map((u) => String(u ?? "").trim().toLowerCase()).filter(Boolean))];
+	if (!names.length) return { success: false, message: "Pilih minimal 1 user." };
+	if (names.length > 500) return { success: false, message: "Maksimal 500 user sekali terap." };
+	const wanted = new Set((Array.isArray(menus) ? menus : []).map((x) => String(x)));
+	const picked: MenuKey[] = MENU_KEYS.filter((k) => wanted.has(k));
+	if ((m === "add" || m === "remove") && !picked.length) return { success: false, message: "Pilih minimal 1 menu untuk ditambah/dicabut." };
+
+	const rows = await withUserMenusColumn(env, () =>
+		env.DB.prepare(`SELECT id, username, username_lc, role, menus FROM users WHERE username_lc IN (${names.map(() => "?").join(",")})`)
+			.bind(...names)
+			.all<{ id: number; username: string; username_lc: string; role: string; menus: string | null }>(),
+	);
+	const found = new Map((rows.results ?? []).map((r) => [r.username_lc, r]));
+	const skipped: { username: string; reason: string }[] = [];
+	const updates: { id: number; username: string; value: string }[] = [];
+	let unchanged = 0;
+	for (const lc of names) {
+		const r = found.get(lc);
+		if (!r) { skipped.push({ username: lc, reason: "tidak ditemukan" }); continue; }
+		const role = String(r.role ?? "").toUpperCase();
+		if (role === "ADMIN") { skipped.push({ username: r.username, reason: "ADMIN selalu semua menu" }); continue; }
+		if (role === "BOT") { skipped.push({ username: r.username, reason: "akun BOT punya menu sendiri" }); continue; }
+		const current = parseMenus(r.menus) ?? [...MENU_KEYS];
+		let next: MenuKey[];
+		if (m === "all") next = [...MENU_KEYS];
+		else if (m === "set") next = picked;
+		else if (m === "add") next = MENU_KEYS.filter((k) => current.includes(k) || picked.includes(k));
+		else next = current.filter((k) => !picked.includes(k));
+		// '' = semua menu (menu baru nanti ikut terbuka); '[]' = hanya Dashboard.
+		const store = serializeMenus(next);
+		if (store === String(r.menus ?? "")) { unchanged++; continue; }
+		updates.push({ id: r.id, username: r.username, value: store });
+	}
+	if (updates.length) {
+		await withUserMenusColumn(env, () => env.DB.batch(updates.map((u) => env.DB.prepare(`UPDATE users SET menus = ? WHERE id = ?`).bind(u.value, u.id))));
+	}
+	const modeText = { set: "atur persis", add: "tambah", remove: "cabut", all: "semua menu" }[m as "set"];
+	const menuText = m === "all" ? "semua" : picked.length ? menuLabel(picked) : "(hanya Dashboard)";
+	await logActivity(
+		env,
+		admin.username,
+		"AKSES MENU MASSAL",
+		`${modeText}: ${menuText} | diubah ${updates.length}, sama ${unchanged}, dilewati ${skipped.length}`,
+		"BERHASIL",
+		updates.map((u) => u.username).join(", ").slice(0, 900),
+	);
+	return {
+		success: true,
+		changed: updates.length,
+		unchanged,
+		skipped,
+		message: `Akses menu ${updates.length} user diperbarui` + (unchanged ? `, ${unchanged} sudah sesuai` : "") + (skipped.length ? `, ${skipped.length} dilewati` : "") + ".",
+	};
 }
 
 /** Daftar menu yang bisa diatur per user (dipakai form Admin -> Users). */
