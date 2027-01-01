@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const turso = vi.hoisted(() => ({ current: null as null | { d1: unknown; raw: import("node:sqlite").DatabaseSync } }));
 vi.mock("../src/lib/turso", () => ({ getTurso: () => turso.current!.d1, tursoGeneration: () => 0 }));
 
-import { lapGetConfig, lapGetResults, lapMotionVendorImport, lapSaveConfig } from "../src/api/lap";
+import { lapGetConfig, lapGetResults, lapMotionServerTest, lapMotionVendorImport, lapSaveConfig } from "../src/api/lap";
 import { checkLogin } from "../src/api/auth";
 import { resetAutoInputTablesFlag } from "../src/lib/auto-input";
 import { hashPassword } from "../src/lib/crypto";
@@ -133,5 +133,79 @@ describe("lapMotionVendorImport", () => {
 		expect(await lapMotionVendorImport(env, tok, "besok", "2026-10-24", "HUGO", "deposit", {})).toMatchObject({ success: false });
 		expect(await lapMotionVendorImport(env, tok, "2026-10-24", "2026-10-24", "HUGO", "lainnya", {})).toMatchObject({ success: false });
 		await expect(lapMotionVendorImport(env, "token-palsu", "2026-10-24", "2026-10-24", "HUGO", "deposit", {})).rejects.toThrow();
+	});
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("Vendor baru otomatis masuk Setting", () => {
+	const base = { gameId: "g".repeat(24), total: { paidRecords: 1, paidAmount: 1 }, vendors: [], errRows: [] };
+	type Cfg = { config: { adminSites: { website: string; motionCfg: { vendors: { n: string; i: string; a: boolean }[] } }[]; motionCfg: { vendors: { i: string }[] } } };
+	it("ditambahkan (aktif) ke daftar website itu; yang sudah ada tidak diubah, Nonaktif tidak diaktifkan; tidak dobel", async () => {
+		const tok = await login(["HUGO", "FOLA"]);
+		await lapSaveConfig(env, tok, { adminSites: [{ website: "HUGO", motionCfg: { vendors: [{ n: "A", i: "1", a: true }, { n: "Mati", i: "2", a: false }] } }] });
+		const r = await lapMotionVendorImport(env, tok, "2026-10-24", "2026-10-24", "HUGO", "deposit", { ...base, newVendors: [{ i: "2", n: "Mati" }, { i: "3", n: "Baru" }, { i: "bad id", n: "X" }] });
+		expect(r).toMatchObject({ success: true, added: 1, addedNames: ["Baru"] });
+		await lapMotionVendorImport(env, tok, "2026-10-24", "2026-10-24", "HUGO", "withdraw", { ...base, newVendors: [{ i: "3", n: "Baru" }] }); // sudah ada -> tidak dobel
+		const c = (await lapGetConfig(env, tok)) as Cfg;
+		expect(c.config.adminSites.find((x) => x.website === "HUGO")!.motionCfg.vendors).toEqual([
+			{ n: "A", i: "1", a: true }, { n: "Mati", i: "2", a: false }, { n: "Baru", i: "3", a: true },
+		]);
+		expect(c.config.adminSites.find((x) => x.website === "FOLA")!.motionCfg.vendors).toEqual([]);
+	});
+	it("daftar Setting masih kosong: dimulai dari daftar bawaan Data Master + vendor baru (bawaan tidak hilang)", async () => {
+		const tok = await login(["HUGO"]);
+		const r = await lapMotionVendorImport(env, tok, "2026-10-24", "2026-10-24", "HUGO", "deposit", { ...base, newVendors: [{ i: "zzz1", n: "Vendor Baru" }] });
+		expect(r).toMatchObject({ success: true, added: 1 });
+		const c = (await lapGetConfig(env, tok)) as Cfg;
+		const v = c.config.adminSites[0].motionCfg.vendors;
+		expect(v.length).toBe(62);
+		expect(v.find((x) => x.n === "Green")).toBeTruthy();
+		expect(v[v.length - 1]).toEqual({ n: "Vendor Baru", i: "zzz1", a: true });
+	});
+	it("tanpa vendor baru: Setting tidak disentuh", async () => {
+		const tok = await login(["HUGO"]);
+		expect(await lapMotionVendorImport(env, tok, "2026-10-24", "2026-10-24", "HUGO", "deposit", base)).toMatchObject({ added: 0 });
+		const c = (await lapGetConfig(env, tok)) as Cfg;
+		expect(c.config.adminSites[0].motionCfg.vendors).toEqual([]);
+	});
+});
+
+describe("lapMotionServerTest (tes koneksi server -> Motion, hanya baca)", () => {
+	const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+	it("token belum diisi -> pesan jelas, tanpa memanggil Motion", async () => {
+		const f = vi.fn();
+		vi.stubGlobal("fetch", f);
+		const tok = await login(["HUGO"]);
+		expect(await lapMotionServerTest(env, tok, "HUGO")).toMatchObject({ success: false });
+		expect(f).not.toHaveBeenCalled();
+	});
+	it("LOLOS bila sesi & total deposit dibalas JSON sukses; header meniru Apps Script; host tetap motionv2.com", async () => {
+		const calls: { url: string; init: RequestInit }[] = [];
+		vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+			calls.push({ url, init });
+			return url.endsWith("/api/auth/session") ? json({ success: 1, data: { admin_param: { allowed_game: ["682e8b3daa0a12f996e44110"] } } }) : json({ success: 1, data: [], data_optional: { total_records: 5, total_amount: 100 } });
+		});
+		const tok = await login(["HUGO"]);
+		await lapSaveConfig(env, tok, { tokenMotion: "eyJ.a.b" });
+		const r = (await lapMotionServerTest(env, tok, "HUGO")) as { success: boolean; ok: boolean; verdict: string; steps: unknown[] };
+		expect(r).toMatchObject({ success: true, ok: true });
+		expect(r.verdict).toMatch(/LOLOS/);
+		expect(calls.map((c) => c.url)).toEqual(["https://motionv2.com/api/auth/session", "https://motionv2.com/api/deposit/list/pga"]);
+		const h = calls[1].init.headers as Record<string, string>;
+		expect(h).toMatchObject({ Origin: "https://motionv2.com", Referer: "https://motionv2.com/riwayat-pga", "x-access-token": "eyJ.a.b" });
+		expect(JSON.parse(String(calls[1].init.body))).toMatchObject({ filter_game_id: "682e8b3daa0a12f996e44110", limit: 1, vendor_id: "" });
+	});
+	it("DIBLOKIR bila Motion membalas halaman tantangan WAF; token ditolak dijelaskan terpisah", async () => {
+		vi.stubGlobal("fetch", async () => new Response("<html>Just a moment...</html>", { status: 403, headers: { "content-type": "text/html" } }));
+		const tok = await login(["HUGO"]);
+		await lapSaveConfig(env, tok, { tokenMotion: "eyJ.a.b" });
+		const r = (await lapMotionServerTest(env, tok, "HUGO")) as { ok: boolean; verdict: string };
+		expect(r.ok).toBe(false);
+		expect(r.verdict).toMatch(/DIBLOKIR/);
+		vi.stubGlobal("fetch", async () => json({ success: 0, message: "Invalid token" }));
+		const r2 = (await lapMotionServerTest(env, tok, "HUGO")) as { ok: boolean; verdict: string };
+		expect(r2.ok).toBe(false);
+		expect(r2.verdict).toMatch(/menolak token/);
 	});
 });

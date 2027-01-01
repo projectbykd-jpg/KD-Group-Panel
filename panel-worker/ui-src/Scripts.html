@@ -2908,6 +2908,18 @@
       }).withFailureHandler(e => toast('Gagal menghapus: ' + ((e && e.message) || e))).wdListedRemove(currentSessionToken, id);
     }
 
+    // Baris vendor ditampilkan hanya bila ada hasil: angka bukan 0, atau pesan galat dari Motion (galat tidak boleh tersembunyi).
+    function lapVendorHasResult(r) { return ['paidRec', 'paidAmt', 'createRec', 'createAmt'].some(k => typeof r[k] !== 'number' ? (r[k] != null && r[k] !== '') : r[k] !== 0); }
+    // Tes koneksi server panel -> Motion (baca saja), supaya "bisa tarik langsung dari server?" dijawab dengan bukti.
+    function lapMotionServerTest() {
+      const out = document.getElementById('lapMotionServerTestOut'); if (!out) return;
+      out.hidden = false; out.textContent = 'Menguji koneksi server ke Motion...';
+      google.script.run.withSuccessHandler(res => {
+        if (!res || !res.success) { out.textContent = (res && res.message) || 'Gagal menjalankan tes.'; return; }
+        out.innerHTML = '<div class="font-bold ' + (res.ok ? 'text-emerald-300' : 'text-amber-300') + '">' + escapeHtml(res.verdict) + '</div>' +
+          (res.steps || []).map(x => '<div class="text-[10px] text-slate-400">' + escapeHtml(x.name) + ' \u00b7 ' + escapeHtml(String(x.status)) + ' \u00b7 ' + x.ms + ' ms \u00b7 ' + escapeHtml(x.note) + '</div>').join('');
+      }).withFailureHandler(() => { out.textContent = 'Gagal menjalankan tes (server).'; }).lapMotionServerTest(currentSessionToken, lapCurSite());
+    }
     function lapRenderMotion(host) {
       const meta = (lapResults._motionMeta && lapResults._motionMeta[0]) || {};
       const sm = meta.summary || {};
@@ -2918,7 +2930,7 @@
       const codeWd = lapMotionConsoleScript('withdraw');
       const codeVendor = lapMotionVendorScript();
       const api = (lapResults.motionApiSum && lapResults.motionApiSum[0]) || {};
-      const vrows = lapResults.motionVendor || [], vDep = vrows.filter(r => r.cat === 'below' || r.cat === 'above'), vWd = vrows.filter(r => r.cat === 'wd'), errDp = lapResults.motionErrDp || [], wdDet = lapResults.motionWdDetail || [];
+      const vrows = lapResults.motionVendor || [], vDep = vrows.filter(r => (r.cat === 'below' || r.cat === 'above') && lapVendorHasResult(r)), vWd = vrows.filter(r => r.cat === 'wd' && lapVendorHasResult(r)), errDp = lapResults.motionErrDp || [], wdDet = lapResults.motionWdDetail || [];
       // Angka dari Motion atau pesan galat singkatnya ("Err 403", "Timeout"): galat tampil apa adanya, tidak disamarkan jadi 0.
       const vfmt = v => typeof v === 'number' ? lapFmt(v) : (v == null || v === '' ? '—' : escapeHtml(v));
       const hasOld = !!(Object.keys(sm).length || dp.length || pe.length || wd.length), hasNew = !!(api.paidRecords !== undefined || api.wdRecords !== undefined || vrows.length || errDp.length || wdDet.length);
@@ -2937,15 +2949,17 @@
           <div class="font-bold text-cyan-300 mb-1"><i class="fa-solid fa-table-list mr-1"></i>Tarik data cara Apps Script</div>
           <ol class="list-decimal ml-4 space-y-1">
             <li>Setting › Motion: isi tabel <b>Vendor Motion</b> (nama, ID, status), klik SIMPAN.</li>
-            <li>Klik <b>Salin Skrip Tarik Data</b>. Buka tab <b>Motion</b> (sudah login): menu <b>RIWAYAT PGA</b> untuk Deposit, <b>RIWAYAT WD PGA</b> untuk Withdraw.</li>
-            <li><b>F12</b> › <b>Console</b> › tempel › Enter › isi tanggal. Tunggu “terkirim ke panel OK”, lalu <b>Muat Ulang</b>.</li>
+            <li>Klik <b>Salin Skrip Tarik Data</b>. Buka tab <b>Motion</b> yang sudah login (menu mana saja), <b>F12</b> › <b>Console</b> › tempel › Enter › isi tanggal.</li>
+            <li>Skrip menarik <b>Deposit dan Withdraw sekaligus</b> dan hanya menampilkan vendor yang punya transaksi. Vendor baru di Motion otomatis masuk ke Setting. Selesai: <b>Muat Ulang</b>.</li>
           </ol>
-          <div class="text-[10px] text-slate-400 mt-1.5">Ditarik lewat browser tab Motion (bukan server) karena Motion sering menolak IP server. Deposit dan Withdraw dijalankan terpisah; yang belum dijalankan tidak ketimpa kosong.</div>
+          <div class="text-[10px] text-slate-400 mt-1.5">Bila satu bagian ditolak Motion, bagian itu dilewati dengan pesan jelas dan data lamanya tidak ditimpa; buka menu RIWAYAT PGA / RIWAYAT WD PGA lalu jalankan lagi.</div>
           <div class="flex flex-wrap gap-2 mt-3">
             <button onclick="lapMotionVendorCopy()" class="bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-extrabold px-4 py-2 rounded-xl text-xs"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Tarik Data</button>
             <button onclick="lapRefresh('lap-motion')" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-solid fa-rotate mr-1"></i>Muat Ulang</button>
+            <button onclick="lapMotionServerTest()" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold" title="Hanya baca: apakah server panel boleh bicara langsung ke Motion dengan Token Motion di Setting?"><i class="fa-solid fa-plug-circle-check mr-1"></i>Tes Koneksi Server</button>
             <button onclick="document.getElementById('lapMotionCodeWrapNew').hidden=!document.getElementById('lapMotionCodeWrapNew').hidden" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-solid fa-code mr-1"></i>Lihat Skrip</button>
           </div>
+          <div id="lapMotionServerTestOut" hidden class="glass-inner rounded-xl p-2.5 mt-2 text-[11px] text-slate-300"></div>
           <div id="lapMotionCodeWrapNew" hidden class="mt-2">
             <textarea id="lapMotionCodeVendor" readonly onclick="this.select()" class="w-full h-32 glass-inner rounded-xl p-2 text-[10px] font-mono text-slate-200 leading-tight">${escCode(codeVendor)}</textarea>
           </div>
@@ -2959,7 +2973,7 @@
             <tr><td>Total By Paid At Deposit</td><td>${vfmt(api.paidAmount)}</td></tr>
             <tr><td>Transaksi Create Deposit</td><td>${vfmt(api.createRecords)}</td></tr>
             <tr><td>Total By Created At Deposit</td><td>${vfmt(api.createAmount)}</td></tr>
-            <tr><td>Pending / Error Deposit</td><td class="${errDp.length ? 'text-rose-400' : ''}">${lapFmt(errDp.length)}</td></tr>
+            <tr><td>Pending / Error Deposit</td><td class="${errDp.length ? 'text-rose-400' : ''}">${api.atDp ? lapFmt(errDp.length) : '—'}</td></tr>
             <tr><td>Transaksi WD PGA</td><td>${vfmt(api.wdRecords)}</td></tr>
             <tr><td>Total WD PGA</td><td>${vfmt(api.wdAmount)}</td></tr>
           </table></div>
@@ -2990,7 +3004,11 @@
             r => `<tr>${td(r.vendor,'text-[10px]')}${td(r.user,'font-bold text-cyan-300')}${td(r.refNo,'text-[9px]')}${td(r.bank,'text-[10px]')}${td(r.rekNo,'text-[10px]')}${td(r.rekName,'text-[10px]')}${td(lapFmt(r.amount),'text-right text-purple-300')}${td(r.createdAt)}${td(r.payout,'text-[10px]')}</tr>`,
             r => [r.user, r.amount].join('\t'), ['vendor','user','refNo','bank','rekNo','rekName'],
             {title:'Detail Withdraw PGA', footer: lapMozFooter('TOTAL WD PGA', wdDet.length, vsum(wdDet,'amount'))}) : ''}
-          ${(!vDep.length && !vWd.length && !errDp.length && !wdDet.length) ? `<div class="lap-empty"><i class="fa-solid fa-circle-info"></i> Belum ada data cara Apps Script${curSite ? ' untuk ' + escapeHtml(curSite.brand) : ''}. Isi vendor di Setting › Motion, klik <b>Salin Skrip Tarik Data</b>, lalu jalankan di tab Motion.</div>` : ''}
+          ${(api.atDp && !vDep.length) ? '<div class="lap-empty"><i class="fa-solid fa-circle-info"></i> Vendor Deposit: tidak ada vendor yang punya transaksi pada periode ini.</div>' : ''}
+          ${(api.atWd && !vWd.length) ? '<div class="lap-empty"><i class="fa-solid fa-circle-info"></i> Vendor Withdraw: tidak ada vendor yang punya transaksi pada periode ini.</div>' : ''}
+          ${(!api.atDp && api.atWd) ? '<div class="callout callout-warn"><i class="fa-solid fa-triangle-exclamation"></i><span><b>Deposit belum ditarik.</b> Jalankan skrip lagi; bila Motion menolak Deposit, skrip menulis alasannya di pesan akhir (mis. buka menu RIWAYAT PGA lalu ulangi).</span></div>' : ''}
+          ${(api.atDp && !api.atWd) ? '<div class="callout callout-warn"><i class="fa-solid fa-triangle-exclamation"></i><span><b>Withdraw belum ditarik.</b> Jalankan skrip lagi (buka menu RIWAYAT WD PGA bila ditolak).</span></div>' : ''}
+          ${(!api.atDp && !api.atWd && !vDep.length && !vWd.length && !errDp.length && !wdDet.length) ? `<div class="lap-empty"><i class="fa-solid fa-circle-info"></i> Belum ada data cara Apps Script${curSite ? ' untuk ' + escapeHtml(curSite.brand) : ''}. Isi vendor di Setting › Motion, klik <b>Salin Skrip Tarik Data</b>, lalu jalankan di tab Motion.</div>` : ''}
         </div>
         <details class="lap-help mt-4"><summary>Cara lama (Deposit &amp; Withdraw terpisah: Motion DP PGA, PGA Pending/Error, PGA Withdraw)</summary>
         ${sharedNote}
