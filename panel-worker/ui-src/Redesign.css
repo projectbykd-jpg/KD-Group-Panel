@@ -1719,3 +1719,28 @@ html.kd-resume .fade-in, html.kd-resume .admin-panel.active { animation-duration
   .topbar-icon { width: 32px; height: 32px; flex-basis: 32px; font-size: 14px; }
 }
 @media (max-width: 380px) { .topbar .session-clock-box { display: none; } }
+
+/* ---- Setting Motion: editor Vendor (tabel rapi, padat) ---- */
+.lap-vendor-ed { display: flex; flex-direction: column; gap: 8px; }
+.lap-vendor-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lap-vendor-head .lap-field-label { margin-right: auto; }
+.lap-vcount { margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: rgba(148,163,184,.14); font-size: 10px; color: #cbd5e1; }
+.lap-vsearch { max-width: 180px; padding: 6px 10px; font-size: 11px; }
+.lap-vhead-cols, .lap-vrow { display: grid; grid-template-columns: minmax(0,1.5fr) minmax(0,1.3fr) minmax(0,.9fr) minmax(0,.9fr) 30px; gap: 6px; align-items: center; }
+.lap-vhead-cols { padding: 0 2px; font-size: 9.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #94a3b8; }
+.lap-vrows { display: flex; flex-direction: column; gap: 6px; max-height: 420px; overflow-y: auto; padding-right: 2px; }
+.lap-vrow[hidden] { display: none; }
+.lap-vrow .lap-field-input, .lap-vsel { padding: 0 8px !important; height: 32px; font-size: 11px; min-width: 0; }
+.lap-vid { font-size: 10px !important; }
+.lap-vdel { width: 30px; height: 30px; border-radius: 8px; color: #94a3b8; background: transparent; border: 1px solid rgba(148,163,184,.18); }
+.lap-vdel:hover { color: #fb7185; border-color: rgba(251,113,133,.4); }
+@media (max-width: 640px) {
+	.lap-vhead-cols { display: none; }
+	.lap-vrow { grid-template-columns: minmax(0,1fr) minmax(0,1fr) 30px; padding: 8px; border: 1px solid rgba(148,163,184,.14); border-radius: 10px; }
+	.lap-vrow > input[data-f="n"] { grid-column: 1 / 3; }
+	.lap-vrow > .lap-vdel { grid-column: 3; grid-row: 1; }
+	.lap-vrow > input[data-f="i"] { grid-column: 1 / 4; }
+	.lap-vrow > select[data-f="d"] { grid-column: 1 / 2; }
+	.lap-vrow > select[data-f="w"] { grid-column: 2 / 4; }
+	.lap-vsearch { max-width: none; flex: 1 1 100%; }
+}

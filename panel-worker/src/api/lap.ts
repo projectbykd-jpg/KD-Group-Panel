@@ -24,6 +24,8 @@ import {
 	lapSaveAdminSite,
 	lapSaveCreds,
 	lapSaveResults,
+	MOTION_VENDOR_DEFAULT,
+	motionCfgForClient,
 	num,
 } from "../lib/lap";
 
@@ -34,6 +36,7 @@ function credsForClient(c: LapCreds) {
 		linkMotion: c.linkMotion,
 		tokenMotion: c.tokenMotion,
 		vendorIdMotion: c.vendorIdMotion,
+		motionCfg: motionCfgForClient(c.motionCfg),
 		// Link/Cookie Mozart tidak dikirim ke browser lagi: UI tidak memakainya
 		// (data Mozart masuk lewat skrip Console), jadi cookie itu tidak perlu
 		// ikut beredar di halaman.
@@ -73,6 +76,7 @@ async function adminSitesForClient(env: Env, username: string, sites: string[]) 
 		vendorIdMotion: x.vendorIdMotion,
 		linkMotion: x.linkMotion,
 		tokenMotion: x.tokenMotion,
+		motionCfg: motionCfgForClient(x.motionCfg),
 	}));
 }
 
@@ -86,7 +90,7 @@ export async function lapGetConfig(env: Env, token: string) {
 	// Jalur Kedua untuk Lap Admin (terpisah dari Auto Prediksi). proxyConfigured = host/port sudah diisi di kartu Jalur Kedua (menu Auto Prediksi).
 	const px = await getProxy(env, s.username).catch(() => null);
 	const proxyLap = { configured: !!(px?.host && px?.port), host: px?.host ?? "", port: px?.port || "", scheme: px?.scheme ?? "", lapSites: px?.lapSites ?? [], websites: sites };
-	return { success: true, config: { ...credsForClient(creds), adminSites: await adminSitesForClient(env, s.username, sites), proxyLap } };
+	return { success: true, config: { ...credsForClient(creds), adminSites: await adminSitesForClient(env, s.username, sites), proxyLap, vendorDefault: MOTION_VENDOR_DEFAULT } };
 }
 
 /** Simpan website mana yang pakai Jalur Kedua (proxy) untuk LAP ADMIN. Hanya nama website milik akun. Jalur normal tetap default utk yang tidak dipilih. */
@@ -115,6 +119,7 @@ export async function lapSaveConfig(env: Env, token: string, data: Record<string
 		linkMotion: str(data.linkMotion),
 		tokenMotion: str(data.tokenMotion),
 		vendorIdMotion: str(data.vendorIdMotion),
+		motionCfg: data.motionCfg,
 		linkMozart: str(data.linkMozart),
 		cookieMozart: str(data.tokenMozart ?? data.cookieMozart),
 		mozartAccounts: str(data.mozartAccounts),
@@ -124,7 +129,7 @@ export async function lapSaveConfig(env: Env, token: string, data: Record<string
 	for (const it of Array.isArray(data.adminSites) ? data.adminSites : []) {
 		const o = (it ?? {}) as Record<string, unknown>;
 		const w = String(o.website ?? "").trim().toUpperCase();
-		if (sites.includes(w)) await lapSaveAdminSite(env, s.username, w, { linkAdmin: str(o.linkAdmin), cookieAdmin: str(o.cookieAdmin), vendorIdMotion: str(o.vendorIdMotion), linkMotion: str(o.linkMotion), tokenMotion: str(o.tokenMotion) });
+		if (sites.includes(w)) await lapSaveAdminSite(env, s.username, w, { linkAdmin: str(o.linkAdmin), cookieAdmin: str(o.cookieAdmin), vendorIdMotion: str(o.vendorIdMotion), linkMotion: str(o.linkMotion), tokenMotion: str(o.tokenMotion), motionCfg: o.motionCfg });
 	}
 	await logActivity(env, s.username, "LAP SIMPAN SETTING", "Kredensial Laporan Harian diperbarui", "BERHASIL", "");
 	return { success: true, message: "Konfigurasi Laporan Harian tersimpan.", config: { ...credsForClient(c), adminSites: await adminSitesForClient(env, s.username, sites) } };
@@ -486,6 +491,79 @@ export async function lapMotionImport(
 	await recordLapImport(env, s.username, "motion", startDate, endDate,
 		[hasDepo ? `DP ${motionDpPga.length}` : "", hasDepo ? `Pending/Error ${pgaPendingError.length}` : "", hasWd ? `WD ${motionWdPga.length}` : "", shared ? "gabungan semua website" : ""].filter(Boolean).join(" · "), site);
 	return { success: true, summary, dp: motionDpPga.length, pending: pgaPendingError.length, wd: motionWdPga.length, hasDepo, hasWd, website: site, shared };
+}
+
+
+// =========================================================================
+// LAP MOTION -- TARIK DATA ALA APPS SCRIPT (skrip Google Sheets pemilik)
+// Skrip Console di tab Motion (browser, karena Motion sering menolak IP server) mengerjakan persis cara Apps Script:
+//   - Ringkasan total Paid / Create / WD dari API (limit 1, dibaca dari data_optional)
+//   - Rekap per vendor (deposit: filter above/below 100k; withdraw: menurut tanggal create atau paid)
+//   - Detail Error Deposit: transaksi Pending / belum Paid dan Beda Tanggal (create != paid atau di luar periode)
+//   - Detail Withdraw PGA
+// Server hanya memvalidasi + menyimpan (modul motionApiSum / motionVendor / motionErrDp / motionWdDetail per website).
+// Tidak mengubah hitungan Deposit/Pending/Withdraw cara lama (lapMotionImport).
+// =========================================================================
+const cap = (v: unknown, n: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+const cell = (v: unknown): number | string => {
+	// angka murni, atau pesan galat singkat dari Motion (mis. "Err 403") supaya kegagalan tampil jujur, bukan 0
+	if (typeof v === "number" && Number.isFinite(v)) return v;
+	const n = Number(v);
+	return typeof v === "string" && v.trim() !== "" && Number.isFinite(n) ? n : cap(v, 40);
+};
+const DETAIL_MAX = 5000;
+
+export async function lapMotionVendorImport(env: Env, token: string, startDate: string, endDate: string, website: unknown, part: unknown, data: unknown) {
+	const s = await requireSession(env, token, { ignoreMaintenance: true, menu: "lap-motion" });
+	const isDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
+	if (!isDay(startDate) || !isDay(endDate)) return { success: false, message: "Tanggal tidak valid." };
+	const kind = part === "withdraw" ? "withdraw" : part === "deposit" ? "deposit" : "";
+	if (!kind) return { success: false, message: "Bagian tidak dikenal." };
+	const site = pickSite(s.profile, website);
+	const d = (data && typeof data === "object" ? data : {}) as Rec;
+	const incoming = (Array.isArray(d.vendors) ? d.vendors : []).slice(0, 120) as Rec[];
+	const load = async (m: string) => ((await lapLoadResultsModules(env, s.username, [m], site))[m] as Rec[] | undefined) ?? [];
+	const sum: Rec = { ...((await load("motionApiSum"))[0] ?? {}), range: startDate + "|" + endDate, gameId: cap(d.gameId, 40) };
+	const tot = (d.total && typeof d.total === "object" ? d.total : {}) as Rec;
+	const failed = Math.max(0, Math.min(9999, Number(d.failedPages) || 0));
+	// Rekap per vendor: satu tabel; bagian Deposit mengisi kolom deposit, bagian Withdraw mengisi kolom withdraw (baris yang sama).
+	const key = (v: Rec) => `${cap(v.vendorId, 40)}|${v.d === "above" ? "above" : v.d === "below" ? "below" : ""}|${v.w === "create" ? "create" : "paid"}`;
+	const rows = new Map<string, Rec>((await load("motionVendor")).map((r) => [key(r), r]));
+	for (const v of incoming) {
+		const k = key(v);
+		const cur = rows.get(k) ?? {};
+		const base = { ...cur, name: cap(v.name, 60), vendorId: cap(v.vendorId, 40), d: v.d === "above" ? "above" : v.d === "below" ? "below" : "", w: v.w === "create" ? "create" : "paid" };
+		rows.set(k, kind === "deposit"
+			? { ...base, paidRec: cell(v.paidRec), paidAmt: cell(v.paidAmt), createRec: cell(v.createRec), createAmt: cell(v.createAmt) }
+			: { ...base, wdRec: cell(v.wdRec), wdAmt: cell(v.wdAmt) });
+	}
+	const toSave: Record<string, unknown[]> = {};
+	if (kind === "deposit") {
+		sum.paidRecords = cell(tot.paidRecords); sum.paidAmount = cell(tot.paidAmount);
+		sum.createRecords = cell(tot.createRecords); sum.createAmount = cell(tot.createAmount);
+		sum.atDp = tsNow();
+		sum.failedDp = failed;
+		toSave.motionErrDp = (Array.isArray(d.errRows) ? (d.errRows as Rec[]) : []).slice(0, DETAIL_MAX).map((r) => ({
+			vendor: cap(r.vendor, 60), user: cap(r.user, 60), refNo: cap(r.refNo, 80), amount: num(r.amount), createdAt: cap(r.createdAt, 30), paidAt: cap(r.paidAt, 30), note: cap(r.note, 80),
+		}));
+	} else {
+		sum.wdRecords = cell(tot.wdRecords); sum.wdAmount = cell(tot.wdAmount);
+		sum.atWd = tsNow();
+		sum.failedWd = failed;
+		toSave.motionWdDetail = (Array.isArray(d.wdRows) ? (d.wdRows as Rec[]) : []).slice(0, DETAIL_MAX).map((r) => ({
+			vendor: cap(r.vendor, 60), user: cap(r.user, 60), refNo: cap(r.refNo, 80), bank: cap(r.bank, 40), rekNo: cap(r.rekNo, 40), rekName: cap(r.rekName, 60),
+			amount: num(r.amount), createdAt: cap(r.createdAt, 30), payout: cap(r.payout, 80),
+		}));
+	}
+	toSave.motionVendor = [...rows.values()];
+	toSave.motionApiSum = [sum];
+	await lapSaveResults(env, s.username, toSave, site);
+	const detail = (toSave.motionErrDp ?? toSave.motionWdDetail).length;
+	const label = kind === "deposit" ? "deposit" : "withdraw";
+	const where = site ? ` [${siteBrand(site) ?? site}]` : "";
+	await logActivity(env, s.username, "LAP MOTION", `Tarik data ala Apps Script (${label}) ${startDate}..${endDate}${where} — ${incoming.length} vendor, ${detail} baris detail${failed ? `, ${failed} halaman gagal` : ""}`, "BERHASIL", "");
+	await recordLapImport(env, s.username, "motion", startDate, endDate, `Apps Script ${label} · ${incoming.length} vendor · ${detail} detail${failed ? ` · ${failed} halaman gagal` : ""}`, site);
+	return { success: true, vendors: incoming.length, detail, failed, part: kind, website: site };
 }
 
 // =========================================================================

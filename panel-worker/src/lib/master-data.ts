@@ -18,6 +18,7 @@ import { ANCHOR_WORD_CANDIDATES, FB_TEMPLATE_EVERGREEN_HASHTAGS } from "./bot-ne
 import { loadIntegrations } from "./integrations";
 import { getSys } from "./settings";
 import { setFetchTimeoutMs } from "./fetch-guard";
+import { MOTION_VENDOR_DEFAULT } from "./lap";
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -40,6 +41,91 @@ const fail = (error: string): { ok: false; error: string } => ({ ok: false, erro
 function replaceArray<T>(target: T[], next: T[]): void {
 	target.splice(0, target.length, ...next);
 }
+
+// ---- Vendor Motion (daftar bawaan Setting > Motion > Rekap Vendor) -------------------------------------------
+// Pasangan [vendor_id, nama]. Setting Lap Motion memakainya untuk tombol "Isi dari daftar bawaan" dan mengisi otomatis
+// bila daftar vendor akun masih kosong. Tidak mengubah apa pun yang sudah tersimpan di Setting akun.
+function parseMotionVendors(raw: unknown): Parsed<[string, string][]> {
+	const list = Array.isArray(raw) ? raw : [];
+	if (list.length > 200) return fail("Maksimal 200 vendor.");
+	const out: [string, string][] = [];
+	const seen = new Set<string>();
+	for (const it of list) {
+		const a = Array.isArray(it) ? it : [];
+		const id = str(a[0]);
+		const name = str(a[1]).replace(/\s+/g, " ");
+		if (!id && !name) continue;
+		if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) return fail(`Vendor ID "${id.slice(0, 14)}" tidak valid (huruf/angka, maks 40).`);
+		if (name.length < 1 || name.length > 60) return fail(`Nama untuk ${id} harus 1-60 karakter.`);
+		if (seen.has(id)) return fail(`Vendor ID ${id} dipakai dua kali.`);
+		seen.add(id);
+		out.push([id, name]);
+	}
+	return { ok: true, value: out };
+}
+const MOTION_VENDOR_SEED: [string, string][] = [
+	["67511a108d62c429e1ffa5c2", "Green"],
+	["675e98062c8666ef610c0e15", "Aladin"],
+	["675e988a3e57069c7f7b9e41", "Dubai"],
+	["67c28305ec364f978fd84e11", "IBX11"],
+	["67d2ac6b6e169f923d14cc64", "Borde"],
+	["67d2acf18d4db8814cc27677", "Itudo"],
+	["6841dec4c59edff370fa1163", "IBX3 NUANSATOPUP"],
+	["685c3ade0d6feb11af062f38", "IBX3 Pusatjualpulsa"],
+	["685c3b0b9ea9f21a3b19437d", "IBX3 Itemgame"],
+	["685c3b2e7d8bdc86e52f6a2c", "IBX3 SILAKSA"],
+	["686bd5c6ed9968712c8342dd", "IBX3 Pilihvoucher"],
+	["6894102409138f4bf341a0c8", "IBX3 DINAMYCPRINTING"],
+	["68bfa0cc5fcf822fa2105bf0", "Bigstar"],
+	["68d8adc85472257f1800e28b", "Steihom"],
+	["68d8b40160fc9d5a3a87dcdc", "Galaxy"],
+	["68e5c6f851428d94deb883f3", "Molypoly"],
+	["68ef109cde12186c14c0d3e6", "Titan"],
+	["6931186e57258e0859b7a43d", "IBX4 Athena"],
+	["693b79862dcc38c5d185a6cd", "IBX5 IBBV2"],
+	["697042aef087473bab4b989b", "Newstart"],
+	["69881a454514d7346fbfc271", "Orbit"],
+	["6989ad07d7cdb63d824639ef", "WD LB NEW"],
+	["6997c876c629fb088ba9a518", "Coffe"],
+	["69a1a3a1f8308dc86d761f4c", "Gigs"],
+	["69ae718d8b01963f0c7075f7", "Gigano"],
+	["69b0f57c2d5d9c550395093f", "Hanoman"],
+	["69b3c88d666b7e80f2607445", "Luvior"],
+	["69d5d30a701be7b8004880da", "Quasimoon"],
+	["69d5d3153846089bed4b3e87", "Habitable"],
+	["69d8a9daa7f1c5620a459f74", "Awalpulsa"],
+	["69d8aa61a50d0f7e6b7607a8", "Sidikgame"],
+	["69e44909fb3bf2c99389c979", "Indahjualpulsa"],
+	["6a03fc0ba78f0c58abd1f3e4", "GAMEVORA"],
+	["6a03fc30135bbf17c178629b", "JASMINE"],
+	["6a2a761f834661affdfded86", "Loly"],
+	["6a2a763b0e5a55c0f4350b03", "Stella"],
+	["6a3633d206c146633faf73c7", "Hellojennie"],
+	["6a3de69ae0265a14eba50930", "Kappa"],
+	["6a5ee3d77ac8e843c34ec114", "Red"],
+	["6a5ee3ebecbe60654d83000d", "Umma"],
+	["6a6c62c110ca8861b491bd18", "Sinbad"],
+	["6a7a9720fb91321bd3f6f420", "Duo"],
+	["6a7d1a663656463afa6f6aba", "DANA - 404"],
+	["6a9a2f8658642d6c8c33db24", "BLOODSEEKER"],
+	["6aaf8a63ef810753fc395897", "Titan 2"],
+	["6ab1eb88f8aa3d7305a238e1", "IBX5 DrowRanger"],
+	["6abc6f289222d06b5997073b", "Doom"],
+	["6ac06aaf4a6f3660fc2f750e", "Titan 3"],
+	["6ac06ac274b2ff650f1747e9", "HelloBro"],
+	["6b0d06b63a0119a4aa292fa0", "Jasmine V2"],
+	["6b0d06c7b8a4d51fdd691fc2", "Kappa V2"],
+	["6b0d06d6b8a4d51fdd69395a", "Umma V2"],
+	["6b22702a7ec8f550608a9dfd", "Coffe V2"],
+	["6b2487b69a9b7f7a6773abd9", "Red V2"],
+	["6b2487c26b2f99fca5015e29", "Sinbad V2"],
+	["6b2487e0c2e720a7e1f62db1", "Cash 1"],
+	["6b29dc32bf180dcba2edce74", "Gigano V2"],
+	["6b288e0ab046436f9192a131", "Loly V2"],
+	["6b288e132146ae1483f1352e", "Luvior V2"],
+	["6b288e1d69cf15116a26f507", "Newstart V2"],
+	["6b28944b981cfec014435c13", "Antimage"]
+];
 
 // ---- 1. Jadwal prediksi ---------------------------------------------------------------------------------------
 type Slot = { jam: string; nama: string; pasaran: string[] };
@@ -241,6 +327,12 @@ export const MASTER_DEFS: MasterDef<any>[] = [
 		hint: "Pasaran di daftar ini dilewati Auto Prediksi untuk SEMUA user (tidak dibuat job, tidak dicoba ulang, tidak memicu peringatan) -- operator input manual. Kosong = semua pasaran di-auto. Juga bisa diatur lewat saklar di menu Auto Prediksi (khusus admin).",
 		def: [] as string[], parse: parseOffMarkets,
 		apply: (v: string[]) => setGlobalOffMarkets(v),
+	},
+	{
+		key: "md_motion_vendors", group: "Laporan", title: "Vendor Motion (bawaan Rekap Vendor)",
+		hint: "Daftar vendor Motion (vendor_id = nama) yang otomatis tampil di Setting > Motion > Rekap Vendor saat daftar vendor akun masih kosong. Mengubah daftar ini TIDAK mengubah daftar yang sudah disimpan operator.",
+		def: clone(MOTION_VENDOR_SEED), parse: parseMotionVendors,
+		apply: (v: [string, string][]) => replaceArray(MOTION_VENDOR_DEFAULT, v),
 	},
 	{
 		key: "md_anchor_words", group: "Bot News", title: "Kata Anchor Backlink",

@@ -1478,7 +1478,7 @@
     // Mozart debug yang besar, setiap operator membuka menu Laporan Harian.
     const LAP_PAGE_MODULES = {
       'lap-admin': ['register','registerMeta','reportAgent','reportAgentMeta','checkCoin','checkCoinMeta','idSelisih','withdrawPgaIdf'],
-      'lap-motion': ['_motionMeta','motionDpPga','motionPendingError','motionWd'],
+      'lap-motion': ['_motionMeta','motionDpPga','motionPendingError','motionWd','motionApiSum','motionVendor','motionErrDp','motionWdDetail'],
       'lap-mozart': ['_mozartMeta','mozartDepo','mozartWd'],
       'lap-setting': []
     };
@@ -1506,10 +1506,70 @@
     // Vendor ID Motion untuk skrip Deposit: isian umum, atau gabungan Vendor ID per website bila yang umum kosong.
     // Pengaturan Motion yang dipakai skrip untuk website yang sedang dipilih di Lap Motion: milik website itu, atau bawaan.
     // own = website punya Vendor ID sendiri -> skrip Deposit mengirim hasilnya langsung ke website itu.
+    // Vendor Motion (Rekap Vendor): objek {gameId, vendors:[{n,i,d,w}]}. Punya isi = ada Game ID atau minimal satu vendor.
+    function lapCfgHas(c) { return !!(c && (String(c.gameId || '').trim() || (Array.isArray(c.vendors) && c.vendors.length))); }
+    // Daftar bawaan dari Admin > Data Master ("Vendor Motion"): [[id, nama]] -> baris {n,i,d:'',w:'paid'}.
+    function lapVendorDefaults() { return ((lapConfig && lapConfig.vendorDefault) || []).map(r => ({ n: r[1], i: r[0], d: '', w: 'paid' })); }
+    const LAP_VENDOR_OPTS_D = [['', 'Semua nominal'], ['above', 'Di atas 100k'], ['below', 'Di bawah 100k']];
+    const LAP_VENDOR_OPTS_W = [['paid', 'Tanggal paid'], ['create', 'Tanggal create']];
+    function lapVendorRowHtml(v) {
+      v = v || {};
+      const sel = (f, opts, cur) => `<select data-f="${f}" class="lap-field-input lap-vsel">${opts.map(o => `<option value="${o[0]}"${o[0] === (cur || '') ? ' selected' : ''}>${o[1]}</option>`).join('')}</select>`;
+      return `<div class="lap-vrow" data-vrow>
+        <input data-f="n" value="${escapeHtml(v.n || '')}" placeholder="Nama vendor" maxlength="60" autocomplete="off" spellcheck="false" class="lap-field-input">
+        <input data-f="i" value="${escapeHtml(v.i || '')}" placeholder="Vendor ID" maxlength="40" autocomplete="off" spellcheck="false" class="lap-field-input font-mono lap-vid">
+        ${sel('d', LAP_VENDOR_OPTS_D, v.d)}${sel('w', LAP_VENDOR_OPTS_W, v.w || 'paid')}
+        <button type="button" class="lap-vdel" title="Hapus vendor" aria-label="Hapus vendor" onclick="lapVendorDel(this)"><i class="fa-solid fa-xmark"></i></button>
+      </div>`;
+    }
+    function lapVendorEditor(prefix, cfg) {
+      const saved = (cfg && Array.isArray(cfg.vendors)) ? cfg.vendors : [];
+      const rows = saved.length ? saved : lapVendorDefaults();
+      return `<div class="lap-vendor-ed sm:col-span-2" id="${prefix}VList" data-prefix="${prefix}">
+        <div class="lap-vendor-head">
+          <span class="lap-field-label">Vendor Motion <b class="lap-vcount" id="${prefix}VCount">${rows.length}</b></span>
+          <input type="search" placeholder="Cari vendor..." oninput="lapVendorFilter('${prefix}', this.value)" class="lap-field-input lap-vsearch" aria-label="Cari vendor">
+          <button type="button" class="glass-inner px-3 py-1.5 rounded-lg text-[11px] font-bold" onclick="lapVendorAdd('${prefix}')"><i class="fa-solid fa-plus mr-1"></i>Tambah</button>
+          <button type="button" class="glass-inner px-3 py-1.5 rounded-lg text-[11px] font-bold" onclick="lapVendorFill('${prefix}')" title="Tambahkan vendor dari Admin > Data Master yang belum ada di daftar ini"><i class="fa-solid fa-list-check mr-1"></i>Isi dari daftar bawaan</button>
+        </div>
+        <div class="lap-vhead-cols"><span>Nama</span><span>Vendor ID</span><span>Deposit</span><span>Withdraw dihitung</span><span></span></div>
+        <div class="lap-vrows" id="${prefix}VRows">${rows.map(lapVendorRowHtml).join('')}</div>
+        ${saved.length ? '' : (rows.length ? '<div class="lap-field-hint">Daftar bawaan belum disimpan — klik SIMPAN KONFIGURASI di bawah.</div>' : '')}
+        <div class="lap-field-hint">Satu vendor boleh dua baris (mis. di atas dan di bawah 100k). Deposit = filter nominal di API Motion; Withdraw dihitung menurut tanggal paid atau create.</div>
+      </div>`;
+    }
+    function lapVendorCount(prefix) { const el = document.getElementById(prefix + 'VCount'); if (el) el.textContent = document.querySelectorAll('#' + prefix + 'VRows [data-vrow]').length; }
+    function lapVendorAdd(prefix) {
+      const box = document.getElementById(prefix + 'VRows'); if (!box) return;
+      box.insertAdjacentHTML('afterbegin', lapVendorRowHtml({})); lapVendorCount(prefix);
+      const f = box.querySelector('[data-vrow] [data-f="n"]'); if (f) f.focus();
+    }
+    function lapVendorDel(btn) { const row = btn.closest('[data-vrow]'); const box = row && row.parentElement; if (row) row.remove(); if (box) lapVendorCount(box.id.replace(/VRows$/, '')); }
+    function lapVendorFill(prefix) {
+      const box = document.getElementById(prefix + 'VRows'); if (!box) return;
+      const have = new Set(Array.from(box.querySelectorAll('[data-f="i"]')).map(e => e.value.trim()));
+      const add = lapVendorDefaults().filter(v => !have.has(v.i));
+      if (!add.length) { toast(lapVendorDefaults().length ? 'Semua vendor bawaan sudah ada di daftar.' : 'Daftar bawaan kosong (Admin > Data Master > Vendor Motion).'); return; }
+      box.insertAdjacentHTML('beforeend', add.map(lapVendorRowHtml).join('')); lapVendorCount(prefix); toast(add.length + ' vendor ditambahkan. Klik SIMPAN KONFIGURASI.');
+    }
+    function lapVendorFilter(prefix, q) {
+      q = String(q || '').toLowerCase().trim();
+      document.querySelectorAll('#' + prefix + 'VRows [data-vrow]').forEach(r => { const t = (r.querySelector('[data-f="n"]').value + ' ' + r.querySelector('[data-f="i"]').value).toLowerCase(); r.hidden = !!q && t.indexOf(q) < 0; });
+    }
+    // Baca Game ID + daftar vendor dari Setting; undefined bila isiannya tidak ada di halaman (server menyimpan nilai lama).
+    function lapReadMotionCfg(prefix) {
+      const g = document.getElementById(prefix + 'Game'), box = document.getElementById(prefix + 'VRows');
+      if (!g && !box) return undefined;
+      const vendors = box ? Array.from(box.querySelectorAll('[data-vrow]')).map(r => ({ n: r.querySelector('[data-f="n"]').value.trim(), i: r.querySelector('[data-f="i"]').value.trim(), d: r.querySelector('[data-f="d"]').value, w: r.querySelector('[data-f="w"]').value })) : [];
+      return { gameId: g ? g.value.trim() : '', vendors };
+    }
     function lapMotionSiteCfg() {
       const g = lapConfig || {};
       const x = lapSites().find(s => s.website === lapCurSite());
+      const mc = lapCfgHas(x && x.motionCfg) ? x.motionCfg : (g.motionCfg || {});
+      const vend = (Array.isArray(mc.vendors) && mc.vendors.length) ? mc.vendors : lapVendorDefaults();
       return {
+        recap: { gameId: String(mc.gameId || '').trim(), vendors: vend },
         site: x ? x.website : '', brand: x ? x.brand : '', own: !!(x && x.vendorIdMotion),
         vendor: (x && x.vendorIdMotion) || lapMotionVendors(),
         token: String((x && x.tokenMotion) || g.tokenMotion || '').replace(/^Bearer\s+/i, '').trim(),
@@ -1903,7 +1963,9 @@
             ${field(prefix + 'TokenMotion', 'Token Motion (x-access-token)', v.tokenMotion, 'isi manual dari tab Network', 'Dipakai skrip Console.')}
             ${field(prefix + 'Vendor', 'Vendor ID Motion', v.vendorIdMotion, perSite && c.vendorIdMotion ? 'Kosong = otomatis (Vendor ID akun ' + c.vendorIdMotion + ', data dipilah per website)' : 'mis. 12 atau 12,15',
               perSite ? 'Vendor ID milik website INI (di Motion: dropdown "By Website"). Kosong = data Motion dipilah per website otomatis dari nama website.'
-                : 'Dipakai skrip Deposit (satu login menangani beberapa website: isi beberapa Vendor ID dipisah koma).', true)}`;
+                : 'Dipakai skrip Deposit (satu login menangani beberapa website: isi beberapa Vendor ID dipisah koma).', true)}
+            ${field(prefix + 'Game', 'Game ID Motion (Rekap Vendor)', (v.motionCfg || {}).gameId || '', 'kosong = otomatis dari token', 'Biasanya kosong: skrip mengambilnya sendiri dari sesi Motion. Isi hanya bila akun punya banyak game dan salah pilih.', true)}
+            ${lapVendorEditor(prefix, v.motionCfg)}`;
       const mozart = `
         <div class="lap-setting-section">
           <div class="lap-setting-title"><i class="fa-solid fa-cubes-stacked"></i>Mozart <span>label tabel Bank Deposit / Withdraw</span></div>
@@ -1949,6 +2011,7 @@
         linkMotion: x.linkMotion || c.linkMotion || '',
         tokenMotion: x.tokenMotion || c.tokenMotion || '',
         vendorIdMotion: x.vendorIdMotion || (sites.length === 1 ? c.vendorIdMotion || '' : ''),
+        motionCfg: lapCfgHas(x.motionCfg) ? x.motionCfg : (sites.length === 1 ? c.motionCfg || {} : {}),
       });
       const tabs = `<div class="lap-site-bar" role="tablist" aria-label="Website">${sites.map(x =>
         `<button type="button" role="tab" data-site-tab="${escapeHtml(x.website)}" class="lap-site-chip${x.website === cur ? ' is-on' : ''}" aria-selected="${x.website === cur}" onclick="lapSettingTab(${jsArg(x.website)})">${escapeHtml(x.brand)}${x.source ? '' : ' <i class="fa-solid fa-triangle-exclamation" title="Cookie Admin belum ada"></i>'}</button>`).join('')}</div>`;
@@ -2015,10 +2078,12 @@
         linkAdmin: val('lapLinkAdmin'),
         cookiesAdmin: val('lapCookieAdmin'),
         adminSites: sites.map((x, i) => ({ website: x.website, linkAdmin: val('lapSiteLink' + i), cookieAdmin: val('lapSiteCookie' + i),
-          vendorIdMotion: val('lapSite' + i + '_Vendor'), linkMotion: val('lapSite' + i + '_LinkMotion'), tokenMotion: val('lapSite' + i + '_TokenMotion') })),
+          vendorIdMotion: val('lapSite' + i + '_Vendor'), linkMotion: val('lapSite' + i + '_LinkMotion'), tokenMotion: val('lapSite' + i + '_TokenMotion'),
+          motionCfg: lapReadMotionCfg('lapSite' + i + '_') })),
         linkMotion: val('lapLinkMotion'),
         tokenMotion: val('lapTokenMotion'),
         vendorIdMotion: val('lapVendor'),
+        motionCfg: lapReadMotionCfg('lap'),
         mozartAccounts: (document.getElementById('lapMozartAccounts') && document.getElementById('lapMozartAccounts').value.trim()) || ''
       };
       const btn = document.getElementById('lapSaveBtn'), st = document.getElementById('lapSaveStatus');
@@ -2256,6 +2321,177 @@
         + "  alert(jr.success?(" + okMsg + "):('Gagal: '+(jr.message||'?')));\n"
         + "}catch(e){document.title=origTitle;alert('Gagal: '+((e&&e.message)||e));console.error(e);}\n"
         + "})();";
+    }
+    // ---------- MOTION: TARIK DATA ALA APPS SCRIPT ----------
+    // Port dari skrip Google Sheets pemilik. Dijalankan di Console tab Motion (bukan server: Motion sering menolak IP datacenter).
+    // Sumber skrip adalah fungsi di bawah (__kdMotionVendorRun) yang di-stringify apa adanya, jadi yang dijalankan persis yang tertulis.
+    //  - Menu RIWAYAT PGA        -> bagian DEPOSIT : ringkasan Paid/Create, rekap per vendor (above/below 100k), Detail Error Deposit
+    //  - Menu RIWAYAT WD PGA / WD REQUEST -> bagian WITHDRAW: ringkasan WD, rekap per vendor (by create/paid), Detail Withdraw PGA
+    // Aturan Detail Error Deposit sama dengan Apps Script: Pending/belum Paid, atau Beda Tanggal (create != paid atau di luar periode).
+    async function __kdMotionVendorRun(C) {
+      const origTitle = document.title;
+      try {
+        const O = location.origin;
+        if (!/motionv2/i.test(O)) { alert('Buka skrip ini di TAB MOTION (motionv2.com), bukan di sini.'); return; }
+        const isWd = /withdraw|\/wd/i.test(location.pathname);
+        const list = C.vendors || [];
+        const isJwt = x => typeof x === 'string' && /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(x);
+        const findToken = () => { try { for (const st of [localStorage, sessionStorage]) for (let i = 0; i < st.length; i++) {
+          const v = st.getItem(st.key(i)); if (isJwt(v)) return v;
+          try { const p = JSON.parse(v); if (isJwt(p)) return p; for (const k of ['token', 'access_token', 'accessToken']) if (p && isJwt(p[k])) return p[k]; } catch (e) {} } } catch (e) {} return ''; };
+        const MT = C.mtoken || findToken();
+        if (!MT) { alert('Token Motion belum diisi di Setting dan tidak ketemu di sesi browser ini. Isi Token Motion di menu Setting, atau login ulang di tab Motion.'); return; }
+        const p2 = n => ('0' + n).slice(-2), today = d => d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+        const sd = prompt('Tanggal MULAI (YYYY-MM-DD)', today(new Date())); if (!sd) return;
+        const ed = prompt('Tanggal AKHIR (YYYY-MM-DD)', sd); if (!ed) return;
+        const d1 = sd + ' 00:00:00', d2 = ed + ' 23:59:59';
+        const H = { 'content-type': 'application/json', 'accept': 'application/json, text/plain, */*', 'x-access-token': MT };
+        const fetchTO = async (url, opts, ms) => { const ac = new AbortController(), to = setTimeout(() => ac.abort(), ms); try { return await fetch(url, { ...opts, signal: ac.signal }); } finally { clearTimeout(to); } };
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+        // 1) Game ID otomatis dari sesi token (/api/auth/session, sama dengan Apps Script); cadangan: isian Setting.
+        const pickId = g => typeof g === 'string' ? g : (g && (g.game_id || g._id || g.id)) || null;
+        const findGame = j => {
+          const d = (j && (j.data || j.result)) || j || {};
+          const a1 = d.admin_param && d.admin_param.allowed_game; if (Array.isArray(a1) && a1.length) return pickId(a1[0]);
+          const a2 = d.admingroup && d.admingroup.admingroup_access_param && d.admingroup.admingroup_access_param.allowed_game; if (Array.isArray(a2) && a2.length) return pickId(a2[0]);
+          for (const c of [d, j && j.user, j]) { if (!c || typeof c !== 'object') continue;
+            if (typeof c.game_id === 'string' && c.game_id.length >= 12) return c.game_id;
+            if (typeof c.filter_game_id === 'string' && c.filter_game_id.length >= 12) return c.filter_game_id;
+            if (c.game && (c.game._id || c.game.id || c.game.game_id)) return c.game._id || c.game.id || c.game.game_id;
+            const l = c.allowed_game || c.allowed_games || c.games || c.game_list || c.game_access;
+            if (Array.isArray(l)) for (const g of l) { const id = pickId(g); if (typeof id === 'string' && id.length >= 12) return id; } }
+          return null; };
+        let gameId = C.gameId || '';
+        if (!gameId) {
+          try { const r = await fetchTO(O + '/api/auth/session', { method: 'GET', credentials: 'include', headers: H }, 30000);
+            if (r.ok) { const j = await r.json(); if (j && j.success === 0) { alert('Token tidak valid / expired: ' + (j.message || j.status || 'auth gagal')); return; } gameId = findGame(j) || ''; } } catch (e) {}
+        }
+        if (!gameId) { alert('Game ID tidak ketemu otomatis. Isi "Game ID Motion" di menu Setting (Vendor Motion), lalu jalankan lagi.'); return; }
+        console.log('%cTarik data ala Apps Script | game ' + gameId + ' | ' + (isWd ? 'WITHDRAW' : 'DEPOSIT') + ' | ' + sd + ' -> ' + ed, 'color:#0ff;font-weight:bold');
+
+        // 2) Ringkasan + rekap per vendor (limit 1: hanya butuh total dari data_optional) -- body sama dengan Apps Script.
+        const dep = (fb, vid, tx, sf) => ({ url: '/api/deposit/list/pga', body: { page: 0, start: 0, limit: 1, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: fb, vendor_id: vid, filter_transaction: tx, sort: { field: sf, order: 'desc' } } });
+        const wdq = (fb, vid) => ({ url: '/api/withdraw/list/pga', body: { page: 0, start: 0, limit: 20, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: fb, vendor_id: vid } });
+        const reqs = [], meta = [];
+        if (!isWd) {
+          reqs.push(dep('0', '', '', 'paid_at')); meta.push({ t: 'paid' });
+          reqs.push(dep('1', '', '', 'created_at')); meta.push({ t: 'create' });
+          list.forEach((v, i) => { const tx = v.d === 'above' ? 'above 100k' : v.d === 'below' ? 'below 100k' : '';
+            reqs.push(dep('0', v.i, tx, 'paid_at')); meta.push({ t: 'vpaid', i });
+            reqs.push(dep('1', v.i, tx, 'created_at')); meta.push({ t: 'vcreate', i }); });
+        } else {
+          reqs.push(wdq('0', '')); meta.push({ t: 'wd' });
+          list.forEach((v, i) => { reqs.push(wdq(v.w === 'create' ? '1' : '0', v.i)); meta.push({ t: 'vwd', i }); });
+        }
+        const one = async rq => {
+          for (let a = 0; a < 3; a++) {
+            try {
+              const r = await fetchTO(O + rq.url, { method: 'POST', credentials: 'include', headers: H, body: JSON.stringify(rq.body) }, 60000);
+              if (r.status === 401 || r.status === 403) return { records: 'Err ' + r.status, amount: 'Err ' + r.status, fatal: true };
+              if (!r.ok) { if (a < 2) { await sleep(800); continue; } return { records: 'Err ' + r.status, amount: 'Err ' + r.status }; }
+              const j = await r.json();
+              if (j.success !== 1) { const m = String(j.message || j.msg || j.status || 'Err').slice(0, 40); return { records: m, amount: m }; }
+              const opt = j.data_optional || {}, dobj = (!Array.isArray(j.data) && j.data && typeof j.data === 'object') ? j.data : {};
+              let rec = opt.total_records !== undefined ? opt.total_records : dobj.total_records !== undefined ? dobj.total_records : j.total_records !== undefined ? j.total_records : j.count;
+              let amt = opt.total_amount !== undefined ? opt.total_amount : dobj.total_sum !== undefined ? dobj.total_sum : dobj.total_amount !== undefined ? dobj.total_amount : j.total_amount;
+              const rows = Array.isArray(j.data) ? j.data : (Array.isArray(dobj.data) ? dobj.data : []);
+              if (rec === undefined) rec = rows.length;
+              if (amt === undefined) amt = rows.reduce((n, x) => n + Number(x.amount || x.net_amount || 0), 0);
+              return { records: Number(rec) || 0, amount: Number(amt) || 0 };
+            } catch (e) { if (a === 2) { const m = (e && e.name === 'AbortError') ? 'Timeout' : 'Err'; return { records: m, amount: m }; } await sleep(800); }
+          }
+        };
+        const res = new Array(reqs.length);
+        for (let i = 0; i < reqs.length; i += 6) {
+          const part = await Promise.all(reqs.slice(i, i + 6).map(one));
+          part.forEach((x, k) => { res[i + k] = x; });
+          document.title = '[Ringkasan ' + Math.min(i + 6, reqs.length) + '/' + reqs.length + '] MOTION';
+          if (part.some(x => x && x.fatal)) { alert('Motion menolak token (401/403). Salin ulang x-access-token terbaru ke Setting, atau login ulang di tab Motion.'); document.title = origTitle; return; }
+        }
+        const total = {}, vendors = list.map(v => ({ name: v.n, vendorId: v.i, d: v.d, w: v.w }));
+        meta.forEach((m, k) => { const r = res[k] || { records: 'Err', amount: 'Err' };
+          if (m.t === 'paid') { total.paidRecords = r.records; total.paidAmount = r.amount; }
+          else if (m.t === 'create') { total.createRecords = r.records; total.createAmount = r.amount; }
+          else if (m.t === 'wd') { total.wdRecords = r.records; total.wdAmount = r.amount; }
+          else if (m.t === 'vpaid') { vendors[m.i].paidRec = r.records; vendors[m.i].paidAmt = r.amount; }
+          else if (m.t === 'vcreate') { vendors[m.i].createRec = r.records; vendors[m.i].createAmt = r.amount; }
+          else if (m.t === 'vwd') { vendors[m.i].wdRec = r.records; vendors[m.i].wdAmt = r.amount; } });
+
+        // 3) Detail (halaman demi halaman, 100 baris, 5 halaman paralel). Halaman yang gagal DIHITUNG & dilaporkan, bukan diam-diam dilewati.
+        const PS = 100, pagesOf = n => Math.ceil((Number(n) || 0) / PS);
+        const vmap = {}; (C.vmap || []).forEach(v => { vmap[v[0]] = v[1]; }); list.forEach(v => { if (!vmap[v.i]) vmap[v.i] = v.n; });
+        const detailOne = async (path, body) => {
+          for (let a = 0; a < 3; a++) {
+            try {
+              const r = await fetchTO(O + path, { method: 'POST', credentials: 'include', headers: H, body: JSON.stringify(body) }, 90000);
+              if (r.status === 401 || r.status === 403) throw new Error('Motion menolak token (401/403) saat menarik detail.');
+              if (!r.ok) { await sleep(800); continue; }
+              const j = await r.json(); if (j.success !== 1) { await sleep(800); continue; }
+              return Array.isArray(j.data) ? j.data : ((j.data && Array.isArray(j.data.data)) ? j.data.data : []);
+            } catch (e) { if (e && /menolak token/.test(e.message)) throw e; await sleep(800); }
+          }
+          return null;
+        };
+        const pullPages = async (path, mk, pages, label) => {
+          const out = []; let failed = 0;
+          for (let i = 0; i < pages; i += 5) {
+            const idx = []; for (let p = i; p < Math.min(i + 5, pages); p++) idx.push(p);
+            const rs = await Promise.all(idx.map(p => detailOne(path, mk(p))));
+            rs.forEach(r => { if (r === null) failed++; else out.push(...r); });
+            document.title = '[' + label + ' hal ' + Math.min(i + 5, pages) + '/' + pages + ' \u00b7 ' + out.length + ' baris] MOTION';
+          }
+          return { rows: out, failed };
+        };
+        let failedPages = 0; const data = { gameId, total, vendors };
+        if (!isWd) {
+          const mk = (fb, sf) => p => ({ page: p, start: p * PS, limit: PS, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: fb, vendor_id: '', filter_transaction: '', sort: { field: sf, order: 'desc' } });
+          const seen = {}, errRows = [];
+          const classify = items => { for (const it of items) {
+            const ref = it.reference_no || it.invoice_no || (it.user + '_' + it.created_at); if (seen[ref]) continue;
+            const createdAt = String(it.created_at || '').trim(), paidAt = String(it.paid_at || '').trim();
+            const cDate = createdAt.substring(0, 10), pDate = paidAt.substring(0, 10);
+            let note = '';
+            if (!paidAt || it.paid_status != 1) note = 'Pending / Belum Paid';
+            else if (cDate < sd || cDate > ed || pDate < sd || pDate > ed || cDate !== pDate) note = 'Beda Tanggal (' + cDate + ' vs ' + pDate + ')';
+            if (note) { seen[ref] = true; errRows.push({ vendor: it.vendor_name || vmap[it.vendor_id] || it.merchant_name || '-', user: it.user || '-', refNo: it.reference_no || it.invoice_no || '-', amount: Number(it.amount || it.net_amount || 0), createdAt: createdAt || '-', paidAt: paidAt || '-', note }); } } };
+          for (const [ph, fb, sf, n] of [['paid', '0', 'paid_at', total.paidRecords], ['create', '1', 'created_at', total.createRecords]]) {
+            const r = await pullPages('/api/deposit/list/pga', mk(fb, sf), pagesOf(n), 'Deposit ' + ph); failedPages += r.failed; classify(r.rows); }
+          data.errRows = errRows;
+        } else {
+          const mk = p => ({ page: p, start: p * PS, limit: PS, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: '0', vendor_id: '' });
+          const r = await pullPages('/api/withdraw/list/pga', mk, pagesOf(total.wdRecords), 'Withdraw'); failedPages += r.failed;
+          const seen = {}, wdRows = [];
+          r.rows.forEach((it, j) => { const ref = it.reference_no || it.unique_id || (it.created_at + '_' + j); if (seen[ref]) return; seen[ref] = true;
+            const cust = it.customer || {}, desc = String(it.description || '').trim();
+            const payoutAt = String(it.payout_at || '').trim(), st = it.payout_description || (it.payout_status == 1 ? 'SUCCESS' : 'PENDING');
+            wdRows.push({ vendor: it.vendor_name || vmap[it.vendor_id] || it.merchant_name || '-', user: desc ? desc.split(/\s+/)[0] : (it.user || it.username || it.user_id || it.unique_id || '-'), refNo: it.reference_no || it.unique_id || '-',
+              bank: cust.bank_name || '-', rekNo: cust.bank_account_number ? String(cust.bank_account_number) : '-', rekName: cust.bank_account_name || cust.name || '-',
+              amount: Number(it.amount || it.payout_amount || 0), createdAt: String(it.created_at || '-').trim(), payout: payoutAt ? (payoutAt + ' - ' + st) : st }); });
+          data.wdRows = wdRows;
+        }
+        data.failedPages = failedPages;
+        console.table(vendors);
+
+        // 4) Kirim ke panel.
+        document.title = origTitle;
+        const x = await fetchTO(C.panel + '/api', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'lapMotionVendorImport', token: C.token, startDate: sd, endDate: ed, website: C.site, part: isWd ? 'withdraw' : 'deposit', data }) }, 60000);
+        const jr = await x.json(); console.log(jr);
+        alert(jr.success ? ('Motion (' + (isWd ? 'Withdraw' : 'Deposit') + ') terkirim ke panel OK\n' + jr.vendors + ' vendor \u00b7 ' + jr.detail + ' baris detail' + (jr.failed ? '\nPERHATIAN: ' + jr.failed + ' halaman detail gagal diambil (jalankan ulang).' : '') + '\n\nBuka panel -> Lap Motion -> Muat Ulang.') : ('Gagal: ' + (jr.message || '?')));
+      } catch (e) { document.title = origTitle; alert('Gagal: ' + ((e && e.message) || e)); console.error(e); }
+    }
+    function lapMotionVendorScript() {
+      const m = lapMotionSiteCfg();
+      const cfg = { panel: location.origin, token: currentSessionToken || '', site: m.site, mtoken: m.token, gameId: m.recap.gameId, vendors: m.recap.vendors, vmap: ((lapConfig && lapConfig.vendorDefault) || []) };
+      return '(' + __kdMotionVendorRun.toString() + ')(' + JSON.stringify(cfg) + ');';
+    }
+    function lapMotionVendorCopy() {
+      const code = lapMotionVendorScript();
+      const done = () => toast('Skrip disalin. Buka RIWAYAT PGA (deposit) atau RIWAYAT WD PGA (withdraw) di tab Motion, F12 > Console, tempel, Enter.');
+      navigator.clipboard.writeText(code).then(done).catch(() => {
+        const ta = document.getElementById('lapMotionCodeVendor');
+        if (ta) { document.getElementById('lapMotionCodeWrap').hidden = false; ta.focus(); ta.select(); try { document.execCommand('copy'); done(); } catch (e) { toast('Salin manual dari kotak skrip'); } }
+      });
     }
     function lapMotionCopyScript(mode) {
       // Selalu ambil konfigurasi terbaru dari database saat menyalin skrip.
@@ -2631,6 +2867,14 @@
       const wdCnt = Number(sm.totalWdRecords) || wd.length;
       const codeDepo = lapMotionConsoleScript('deposit');
       const codeWd = lapMotionConsoleScript('withdraw');
+      const codeVendor = lapMotionVendorScript();
+      const api = (lapResults.motionApiSum && lapResults.motionApiSum[0]) || {};
+      const vrows = lapResults.motionVendor || [], errDp = lapResults.motionErrDp || [], wdDet = lapResults.motionWdDetail || [];
+      // Angka dari Motion atau pesan galat singkatnya ("Err 403", "Timeout"): galat tampil apa adanya, tidak disamarkan jadi 0.
+      const vfmt = v => typeof v === 'number' ? lapFmt(v) : (v == null || v === '' ? '—' : escapeHtml(v));
+      const hasOld = !!(Object.keys(sm).length || dp.length || pe.length || wd.length), hasNew = !!(api.paidRecords !== undefined || api.wdRecords !== undefined || vrows.length);
+      const vsum = (list, k) => list.reduce((n, r) => n + (typeof r[k] === 'number' ? r[k] : 0), 0);
+      const apiRange = String(api.range || '').replace('|', ' s/d ');
       const escCode = c => c.replace(/[&<>]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[ch]));
       // Per website: skrip tetap SATU untuk semua website; panel memilah tiap baris ke websitenya (nama website di data
       // Motion, cadangan Vendor ID per website). Yang belum terpilah tampil dengan label "gabungan" (tidak ditebak).
@@ -2657,22 +2901,30 @@
             <li>Tempel (Ctrl+V) → <b>Enter</b> → isi tanggal → tunggu muncul “terkirim ke panel OK”.</li>
             <li>Boleh dijalankan salah satu dulu (mis. Withdraw saja) — yang belum dijalankan tetap simpan data lama, tidak ketimpa kosong.</li>
             <li>Balik ke sini → <b>Muat Ulang</b>.</li>
+            <li><b>Tarik Data (cara Apps Script)</b>: isi tabel <b>Vendor Motion</b> di <b>Setting › Motion</b>, klik <b>Salin Skrip Tarik Data</b>, jalankan di RIWAYAT PGA (bagian Deposit) dan di RIWAYAT WD PGA (bagian Withdraw) — satu skrip, dipilih otomatis menurut menu yang dibuka. Hasil: ringkasan, Rekap Vendor, Detail Error Deposit, Detail Withdraw PGA.</li>
           </ol></details>
           <div class="flex flex-wrap gap-2 mt-3">
-            <button onclick="lapMotionCopyScript('deposit')" class="bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-extrabold px-4 py-2 rounded-xl text-xs"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Deposit</button>
-            <button onclick="lapMotionCopyScript('withdraw')" class="bg-gradient-to-r from-purple-400 to-fuchsia-500 text-slate-950 font-extrabold px-4 py-2 rounded-xl text-xs"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Withdraw</button>
+            <button onclick="lapMotionVendorCopy()" class="bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-extrabold px-4 py-2 rounded-xl text-xs" title="Cara Apps Script: ringkasan + rekap vendor + detail (RIWAYAT PGA = deposit, RIWAYAT WD PGA = withdraw)"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Tarik Data</button>
             <button onclick="lapRefresh('lap-motion')" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-solid fa-rotate mr-1"></i>Muat Ulang</button>
             <button onclick="document.getElementById('lapMotionCodeWrap').hidden=!document.getElementById('lapMotionCodeWrap').hidden" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-solid fa-code mr-1"></i>Lihat Skrip</button>
           </div>
+          <details class="lap-help mt-2"><summary>Cara lama (Deposit &amp; Withdraw terpisah, hitungan DP PGA / Pending lama)</summary>
+            <div class="flex flex-wrap gap-2 mt-2">
+              <button onclick="lapMotionCopyScript('deposit')" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Deposit</button>
+              <button onclick="lapMotionCopyScript('withdraw')" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Withdraw</button>
+            </div>
+          </details>
           ${(() => { const m = lapMotionSiteCfg(); return m.site ? `<div class="text-[10px] text-slate-400 mt-2">Skrip untuk <b class="text-slate-200">${escapeHtml(m.brand)}</b>: Vendor ID ${escapeHtml(m.vendor || '—')} (${m.own ? 'milik website ini — Deposit langsung masuk ' + escapeHtml(m.brand) : 'bawaan — hasil dipilah per website otomatis'}). Atur di Setting › tab ${escapeHtml(m.brand)}.</div>` : ''; })()}
           <div id="lapMotionCodeWrap" hidden class="mt-2 space-y-2">
             <div class="text-[10px] font-bold text-cyan-300 uppercase">Skrip Deposit</div>
             <textarea id="lapMotionCodeDeposit" readonly onclick="this.select()" class="w-full h-32 glass-inner rounded-xl p-2 text-[10px] font-mono text-slate-200 leading-tight">${escCode(codeDepo)}</textarea>
+            <div class="text-[10px] font-bold text-emerald-300 uppercase">Skrip Tarik Data (Deposit &amp; Withdraw, otomatis menurut menu yang dibuka)</div>
+            <textarea id="lapMotionCodeVendor" readonly onclick="this.select()" class="w-full h-32 glass-inner rounded-xl p-2 text-[10px] font-mono text-slate-200 leading-tight">${escCode(codeVendor)}</textarea>
             <div class="text-[10px] font-bold text-fuchsia-300 uppercase">Skrip Withdraw</div>
             <textarea id="lapMotionCodeWithdraw" readonly onclick="this.select()" class="w-full h-32 glass-inner rounded-xl p-2 text-[10px] font-mono text-slate-200 leading-tight">${escCode(codeWd)}</textarea>
           </div>
         </div>
-        <div class="lap-stat-grid mt-2">
+        ${(hasOld || !hasNew) ? `<div class="lap-stat-grid mt-2">
           ${lapStatCard('Transaksi Paid', lapFmt(sm.totalTransaksiPaid), 'text-cyan-400')}
           ${lapStatCard('Total By Paid At', lapFmt(sm.totalNominalPaidAt), 'text-emerald-400')}
           ${lapStatCard('Transaksi Create', lapFmt(sm.totalTransaksiCreate), 'text-indigo-400')}
@@ -2680,12 +2932,36 @@
           ${lapStatCard('Pending / Error', lapFmt(sm.totalPendingErrorCount), 'text-rose-400')}
           ${lapStatCard('Transaksi WD PGA', lapFmt(wdCnt), 'text-purple-300')}
           ${lapStatCard('Total WD PGA', lapFmt(wdSum), 'text-purple-300')}
-        </div>
+        </div>` : ''}
+        ${(api.paidRecords !== undefined || api.wdRecords !== undefined || vrows.length) ? `
+        <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-3 mb-1">Ringkasan dari API Motion${apiRange ? ' · ' + escapeHtml(apiRange) : ''}${api.gameId ? ' <span class="normal-case font-normal text-slate-500">· game ' + escapeHtml(String(api.gameId).slice(-6)) + '</span>' : ''}</div>
+        ${(api.failedDp || api.failedWd) ? `<div class="callout callout-warn mb-2"><i class="fa-solid fa-triangle-exclamation"></i><span>${api.failedDp ? api.failedDp + ' halaman detail Deposit gagal diambil. ' : ''}${api.failedWd ? api.failedWd + ' halaman detail Withdraw gagal diambil. ' : ''}Jalankan skrip lagi supaya detail lengkap.</span></div>` : ''}
+        <div class="lap-stat-grid">
+          ${lapStatCard('Transaksi Paid', vfmt(api.paidRecords), 'text-cyan-400')}
+          ${lapStatCard('Total By Paid At', vfmt(api.paidAmount), 'text-emerald-400')}
+          ${lapStatCard('Transaksi Create', vfmt(api.createRecords), 'text-indigo-400')}
+          ${lapStatCard('Total By Created At', vfmt(api.createAmount), 'text-slate-100')}
+          ${lapStatCard('Error / Beda Tanggal', lapFmt(errDp.length), 'text-rose-400')}
+          ${lapStatCard('Transaksi WD PGA', vfmt(api.wdRecords), 'text-purple-300')}
+          ${lapStatCard('Total WD PGA', vfmt(api.wdAmount), 'text-purple-300')}
+        </div>` : ''}
         <div id="lapMotionTables">
-          ${lapTable('motion_dp_pga', ['CREATED','PAID','USER','REF','WEBSITE','VENDOR','NOMINAL','FEE','STATUS'], dp,
+          ${vrows.length ? lapTable('motion_vendor', ['VENDOR','ID','DEPOSIT','PAID (trx)','PAID (Rp)','CREATE (trx)','CREATE (Rp)','WD dihitung','WD (trx)','WD (Rp)'], vrows,
+            r => `<tr>${td(r.name,'font-bold text-cyan-300')}${td(r.vendorId,'text-[9px] text-slate-500')}${td(r.d === 'above' ? '>100k' : r.d === 'below' ? '<100k' : 'Semua','text-center text-[10px]')}${tdRaw(vfmt(r.paidRec),'text-right')}${tdRaw(vfmt(r.paidAmt),'text-right text-emerald-400')}${tdRaw(vfmt(r.createRec),'text-right')}${tdRaw(vfmt(r.createAmt),'text-right')}${td(r.w === 'create' ? 'Create' : 'Paid','text-center text-[10px]')}${tdRaw(vfmt(r.wdRec),'text-right')}${tdRaw(vfmt(r.wdAmt),'text-right text-purple-300')}</tr>`,
+            r => [r.name, r.d === 'above' ? 'above 100k' : r.d === 'below' ? 'below 100k' : 'semua', r.paidAmt, r.createAmt, r.wdRec, r.wdAmt].join('\t'), ['name','vendorId'],
+            {title:'Rekap Vendor', open:true, footer: lapMozFooter('TOTAL PER VENDOR (PAID + WD)', vrows.length, vsum(vrows,'paidAmt') + vsum(vrows,'wdAmt'))}) : ''}
+          ${errDp.length ? lapTable('motion_err_dp', ['VENDOR','USER','REF','NOMINAL','CREATED','PAID','KETERANGAN'], errDp,
+            r => `<tr class="bg-rose-950/10">${td(r.vendor,'text-[10px]')}${td(r.user,'font-bold text-rose-300')}${td(r.refNo,'text-[10px]')}${td(lapFmt(r.amount),'text-right')}${td(r.createdAt)}${td(r.paidAt)}${td(r.note,'text-rose-300 text-[10px]')}</tr>`,
+            r => [r.vendor, r.user, r.refNo, r.amount, r.createdAt, r.paidAt, r.note].join('\t'), ['vendor','user','refNo','note'],
+            {title:'Detail Error Deposit', open:true, footer: lapMozFooter('TOTAL ERROR / BEDA TANGGAL', errDp.length, vsum(errDp,'amount'))}) : ''}
+          ${wdDet.length ? lapTable('motion_wd_detail', ['VENDOR','USER','REF','BANK','REKENING','A/N','NOMINAL','CREATED','PAYOUT'], wdDet,
+            r => `<tr>${td(r.vendor,'text-[10px]')}${td(r.user,'font-bold text-cyan-300')}${td(r.refNo,'text-[9px]')}${td(r.bank,'text-[10px]')}${td(r.rekNo,'text-[10px]')}${td(r.rekName,'text-[10px]')}${td(lapFmt(r.amount),'text-right text-purple-300')}${td(r.createdAt)}${td(r.payout,'text-[10px]')}</tr>`,
+            r => [r.user, r.amount].join('\t'), ['vendor','user','refNo','bank','rekNo','rekName'],
+            {title:'Detail Withdraw PGA', footer: lapMozFooter('TOTAL WD PGA', wdDet.length, vsum(wdDet,'amount'))}) : ''}
+          ${(hasOld || !hasNew) ? lapTable('motion_dp_pga', ['CREATED','PAID','USER','REF','WEBSITE','VENDOR','NOMINAL','FEE','STATUS'], dp,
             r => `<tr>${td(r.createdAt)}${td(r.paidAt,'text-emerald-400')}${td(r.user,'font-bold text-cyan-300')}${td(r.refNo,'text-[10px]')}${td(r.game)}${td(r.vendor,'text-[10px]')}${td(lapFmt(r.amount),'text-right')}${td(lapFmt(r.fee),'text-right text-amber-400')}${td(r.status,'text-center text-emerald-400')}</tr>`,
-            r => [r.createdAt,r.paidAt,r.user,r.refNo,r.game,r.vendor,r.amount,r.fee,r.status].join('\t'), ['user','refNo','game','vendor'], {title:'Motion DP PGA', open:true})}
-          ${lapTable('pga_pending_error', ['CREATED','PAID','USER','REF','WEBSITE','VENDOR','NOMINAL','KETERANGAN'], pe,
+            r => [r.createdAt,r.paidAt,r.user,r.refNo,r.game,r.vendor,r.amount,r.fee,r.status].join('\t'), ['user','refNo','game','vendor'], {title:'Motion DP PGA', open:true}) : ''}
+          ${(hasOld || !hasNew) ? lapTable('pga_pending_error', ['CREATED','PAID','USER','REF','WEBSITE','VENDOR','NOMINAL','KETERANGAN'], pe,
             r => `<tr class="bg-rose-950/10">${td(r.createdAt)}${td(r.paidAt)}${td(r.user,'font-bold text-rose-300')}${td(r.refNo,'text-[10px]')}${td(r.game)}${td(r.vendor,'text-[10px]')}${td(lapFmt(r.amount),'text-right')}${td(r.status,'text-center text-rose-300')}</tr>`,
             r => {
               // COPY khusus PGA PENDING/ERROR:
@@ -2704,11 +2980,11 @@
               const d1 = String(r.createdAt || '').match(/^(\d{4})-(\d{2})-(\d{2})/)?.[3] || '-';
               const d2 = String(r.paidAt || '').match(/^(\d{4})-(\d{2})-(\d{2})/)?.[3] || '-';
               return [r.user || '-', 'PGA ' + type + ' DATE ' + d1 + ' - PRO DATE ' + d2, lapFmt(r.amount)].join('\t');
-            }, ['user','refNo','game','status'], {title:'PGA Pending / Error'})}
-          ${lapTable('pga_withdraw', ['PAYOUT','CREATED','USER','BANK','REKENING','REF','NOMINAL','STATUS','ADMIN'], wd,
+            }, ['user','refNo','game','status'], {title:'PGA Pending / Error'}) : ''}
+          ${(hasOld || !hasNew) ? lapTable('pga_withdraw', ['PAYOUT','CREATED','USER','BANK','REKENING','REF','NOMINAL','STATUS','ADMIN'], wd,
             r => `<tr>${td(r.payoutAt,'text-purple-300')}${td(r.createdAt)}${td(r.user,'font-bold text-cyan-300')}${td(r.bank,'text-[10px]')}${td(r.accountNumber,'text-[10px]')}${td(r.refNo,'text-[9px]')}${td(lapFmt(r.amount),'text-right text-purple-300')}${td(r.status,'text-center')}${td(r.adminName,'text-[10px]')}</tr>`,
             r => [r.user,r.amount].join('\t'), ['user','bank','accountNumber','refNo'],
-            {title:'PGA Withdraw', footer: lapMozFooter('TOTAL WD PGA', wdCnt, wdSum)})}
+            {title:'PGA Withdraw', footer: lapMozFooter('TOTAL WD PGA', wdCnt, wdSum)}) : ''}
         </div>`);
     }
 
@@ -3434,6 +3710,8 @@
       if (it.key === 'md_shio_pool') return `<textarea class="md-ta" data-f="lines" placeholder="ANJING - KUDA">${mdEsc(v.join('\n'))}</textarea>`;
       if (it.key === 'md_market_panel') return `<textarea class="md-ta" data-f="lines" style="min-height:260px" placeholder="HK SIANG = hk-siang">${mdEsc(Object.keys(v).map(k => k + ' = ' + v[k]).join('\n'))}</textarea>
         <div class="md-hint">Format tiap baris: <code>NAMA PASARAN = slug</code>. Nama dicocokkan tanpa peka huruf besar/kecil.</div>`;
+      if (it.key === 'md_motion_vendors') return `<textarea class="md-ta" data-f="lines" style="min-height:260px" placeholder="6b2487e0c2e720a7e1f62db1 = Cash 1">${mdEsc(v.map(r => r[0] + ' = ' + r[1]).join('\n'))}</textarea>
+        <div class="md-hint">Format tiap baris: <code>vendor_id = Nama</code>. Ini hanya daftar BAWAAN untuk Setting > Motion; operator tetap bisa menambah/menghapus di Setting.</div>`;
       if (it.key === 'md_invest_pasaran') return `<textarea class="md-ta" data-f="lines" style="min-height:260px" placeholder="p6680 = BULLSEYE">${mdEsc(v.map(r => r[0] + ' = ' + r[1]).join('\n'))}</textarea>
         <div class="md-hint">Format tiap baris: <code>kode = NAMA</code> (kode dari panel agen, mis. p6680).</div>`;
       return '';

@@ -43,10 +43,10 @@ describe("Lap Admin otomatis untuk setiap website akun", () => {
 	it("2 website: Setting otomatis per website (link admin bawaan, cookie Auto Prediksi dipakai bila Setting kosong) tanpa membocorkan cookie", async () => {
 		const tok = await login(["HUGO", "FOLA"]);
 		await saveSession(env, "Op", "HUGO", "https://ag.suksesbogil.com/", "PHPSESSID=hugoauto00000000aaaa; lastuser=vldaacs3");
-		const cfg = (await lapGetConfig(env, tok)) as { config: { adminSites: Record<string, string>[] } };
+		const cfg = (await lapGetConfig(env, tok)) as { config: { adminSites: Record<string, unknown>[] } };
 		expect(cfg.config.adminSites).toEqual([
-			{ website: "HUGO", brand: "HUGOTOGEL", linkAdmin: "https://ag.suksesbogil.com", cookieAdmin: "", source: "auto-prediksi", autoHint: "••••aaaa", vendorIdMotion: "", linkMotion: "", tokenMotion: "" },
-			{ website: "FOLA", brand: "FOLATOTO", linkAdmin: "https://agwl12.suksesbogil.com", cookieAdmin: "", source: "", autoHint: "", vendorIdMotion: "", linkMotion: "", tokenMotion: "" },
+			{ website: "HUGO", brand: "HUGOTOGEL", linkAdmin: "https://ag.suksesbogil.com", cookieAdmin: "", source: "auto-prediksi", autoHint: "••••aaaa", vendorIdMotion: "", linkMotion: "", tokenMotion: "", motionCfg: { gameId: "", vendors: [] } },
+			{ website: "FOLA", brand: "FOLATOTO", linkAdmin: "https://agwl12.suksesbogil.com", cookieAdmin: "", source: "", autoHint: "", vendorIdMotion: "", linkMotion: "", tokenMotion: "", motionCfg: { gameId: "", vendors: [] } },
 		]);
 		expect(JSON.stringify(cfg)).not.toContain("hugoauto00000000aaaa");
 		// Setting per website: hanya website milik akun yang disimpan
