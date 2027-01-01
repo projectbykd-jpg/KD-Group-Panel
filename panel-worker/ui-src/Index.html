@@ -1904,9 +1904,12 @@
     <button type="button" class="bc-btn" id="bcPopOpen">BACA</button>
   </div>
   <div id="kdUpdBar" class="kd-upd" role="status" hidden>
-    <i class="fa-solid fa-arrows-rotate"></i>
-    <span><b>Versi baru panel tersedia.</b> <span id="kdUpdText"></span></span>
-    <button type="button" class="bc-btn" id="kdUpdNow">MUAT SEKARANG</button>
+    <div class="kd-upd-row">
+      <span class="kd-upd-ic"><i class="fa-solid fa-rocket"></i></span>
+      <div class="kd-upd-body"><b>UPDATE PANEL</b><p>Ada tampilan &amp; fitur baru. Ini bukan maintenance: panel tetap bisa dipakai dan Anda tidak perlu login lagi.</p></div>
+      <span class="kd-upd-num" id="kdUpdNum" aria-hidden="true"></span>
+    </div>
+    <div class="kd-upd-foot"><span id="kdUpdText"></span><button type="button" class="bc-btn" id="kdUpdNow">MUAT SEKARANG</button></div>
   </div>
   <div id="kd-assistant" data-state="fab" data-tab="ai" hidden>
     <section class="kda-panel" role="dialog" aria-label="Asisten KD" aria-modal="false">

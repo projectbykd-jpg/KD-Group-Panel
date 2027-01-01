@@ -544,7 +544,7 @@
   if (!/^[0-9a-f]{12}$/.test(cur)) return;
   var want = '', due = 0, over = 0, timer = null, lastKey = 0; // waktu dihitung dari jam, bukan jumlah detak: timer tab tersembunyi diperlambat browser
   function mem() { try { return JSON.parse(sessionStorage.getItem(KEY) || 'null') || {}; } catch (e) { return {}; } }
-  if (mem().v === cur) { try { sessionStorage.removeItem(KEY); } catch (e) {} setTimeout(function () { toast('Panel sudah memakai versi terbaru.'); }, 1200); }
+  if (mem().v === cur) { try { sessionStorage.removeItem(KEY); } catch (e) {} setTimeout(function () { toast('Update selesai. Panel sudah memakai versi terbaru.'); }, 1200); }
   document.addEventListener('input', function (e) { if (e.isTrusted) lastKey = Date.now(); }, true);
 
   function check() {
@@ -568,7 +568,8 @@
   }
   function tick() {
     var left = Math.ceil((due - Date.now()) / 1000); over = -left;
-    if (left > 0) { $('kdUpdText').textContent = 'Memuat ulang otomatis dalam ' + left + ' dtk. Simpan isian Anda.'; return; }
+    $('kdUpdNum').textContent = left > 0 ? left : '';
+    if (left > 0) { $('kdUpdText').textContent = 'Dimuat ulang otomatis dalam ' + left + ' detik. Simpan dulu isian Anda.'; return; }
     var w = busy(); if (w) { $('kdUpdText').textContent = w; return; }
     go();
   }

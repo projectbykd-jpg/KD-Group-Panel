@@ -1973,6 +1973,13 @@ html.kd-resume .fade-in, html.kd-resume .admin-panel.active { animation-duration
 .bc-pop-head b { flex: 1; min-width: 0; }
 .bc-pop-head button { width: 26px; height: 26px; border: 0; background: transparent; color: var(--ui-text-2); font-size: 18px; cursor: pointer; }
 .bc-pop-text { margin: 6px 0 10px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.kd-upd { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 1000001; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 20px); padding: 10px 12px 10px 14px; border-radius: 12px; background: var(--ui-surface); color: var(--ui-text); border: 1px solid rgba(var(--ui-accent-rgb), .6); box-shadow: 0 14px 34px rgba(0,0,0,.6); font-size: 13px; line-height: 1.4; }
-.kd-upd > i { color: var(--ui-accent); }
+.kd-upd { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 1000001; width: min(460px, calc(100vw - 20px)); padding: 14px; border-radius: 14px; background: var(--ui-surface); color: var(--ui-text); border: 1px solid #2f9e6e; border-top: 3px solid #34d399; box-shadow: 0 14px 34px rgba(0,0,0,.6); font-size: 13px; line-height: 1.45; }
+.kd-upd-row { display: flex; align-items: flex-start; gap: 12px; }
+.kd-upd-ic { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: rgba(52, 211, 153, .14); color: #34d399; font-size: 18px; }
+.kd-upd-body { flex: 1; min-width: 0; }
+.kd-upd-body b { color: #6ee7b7; font-size: 14px; letter-spacing: .03em; }
+.kd-upd-body p { margin: 2px 0 0; color: var(--ui-text-2); }
+.kd-upd-num { flex: none; min-width: 34px; text-align: right; font-size: 26px; font-weight: 800; line-height: 40px; color: #34d399; font-variant-numeric: tabular-nums; }
+.kd-upd-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--ui-line); font-size: 12px; }
+.kd-upd .bc-btn { background: #34d399; color: #04130c; }
 @media (prefers-reduced-motion: reduce) { .bc-pop { animation: none; } }
