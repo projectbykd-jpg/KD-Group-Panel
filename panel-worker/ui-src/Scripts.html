@@ -4549,6 +4549,7 @@
             setMaintenanceLock(true, res.message);
           }
           if (res && res.success) {
+            if (Object.prototype.hasOwnProperty.call(res, 'menus')) setUserMenusState(res.menus);
             if (res.summary) {
               renderHeaderSummary(document.getElementById('headerSummary'), res.summary);
               headerSummaryLoadedOnce = true;
@@ -6527,6 +6528,20 @@
         switchPage('home');
       }
     }
+    // Akses Menu per user (Admin > Users / AKSES MASSAL) ikut tiap live-poll -> sidebar berubah tanpa login ulang.
+    function setUserMenusState(menus) {
+      if (!currentProfile) return;
+      const next = Array.isArray(menus) ? menus.map(String) : null;
+      const prev = Array.isArray(currentProfile.menus) ? currentProfile.menus : null;
+      if (JSON.stringify(next) === JSON.stringify(prev)) return;
+      currentProfile.menus = next;
+      applyMenuAccess();
+      if (currentPage && currentPage !== 'home' && currentPage !== 'admin' && !menuAllowed(currentPage)) {
+        const it = MENU_ACCESS_ITEMS.find(x => x.key === currentPage);
+        toast('Akses menu ' + (it ? it.label : currentPage) + ' untuk akun Anda baru saja dicabut admin.');
+        switchPage('home');
+      }
+    }
     // Penanda untuk ADMIN: bukti di layar bahwa penutupan AKTIF di server (dari jawaban server, bukan dari centang di form).
     function closedUntilText(ms) {
       if (!ms) return '';
@@ -7473,6 +7488,91 @@
       if (u.role === 'ADMIN') return 'Semua';
       if (!Array.isArray(u.menus)) return 'Semua';
       return u.menus.length + '/' + MENU_ACCESS_ITEMS.length;
+    }
+
+    // ===== Akses Menu massal (Admin > Users > AKSES MASSAL) =====
+    const bulkMenuPicked = new Set();
+    function bulkMenuEligible() { return (adminUsersData || []).filter(u => u.role !== 'ADMIN' && u.role !== 'BOT'); }
+    function openBulkMenuModal() {
+      bulkMenuPicked.clear();
+      document.getElementById('bulkMenuSearch').value = '';
+      document.getElementById('bulkMenuStatus').value = '';
+      document.getElementById('bulkMenuError').classList.add('hidden');
+      const add = document.querySelector('input[name=bulkMenuMode][value=add]'); if (add) add.checked = true;
+      const groups = [];
+      MENU_ACCESS_ITEMS.forEach(m => { let g = groups.find(x => x.name === m.group); if (!g) groups.push(g = { name: m.group, items: [] }); g.items.push(m); });
+      document.getElementById('bulkMenuList').innerHTML = groups.map(g => '<div class="menu-access-group"><div class="menu-access-group-name">' + escapeHtml(g.name) + '</div>' +
+        g.items.map(m => '<label class="menu-access-item"><input type="checkbox" value="' + escapeHtml(m.key) + '" onchange="syncBulkMenuSummary()"><span>' + escapeHtml(m.label) + '</span></label>').join('') + '</div>').join('');
+      renderBulkMenuUsers();
+      syncBulkMenuMode();
+      document.getElementById('bulkMenuModal').style.display = 'flex';
+      document.body.classList.add('modal-open');
+    }
+    function closeBulkMenuModal() { document.getElementById('bulkMenuModal').style.display = 'none'; document.body.classList.remove('modal-open'); }
+    function bulkMenuVisible() {
+      const q = String(document.getElementById('bulkMenuSearch').value || '').trim().toLowerCase();
+      const st = document.getElementById('bulkMenuStatus').value;
+      return bulkMenuEligible().filter(u => (!st || u.status === st) && (!q || [u.username, u.displayName, u.websites].join(' ').toLowerCase().includes(q)));
+    }
+    function renderBulkMenuUsers() {
+      const box = document.getElementById('bulkMenuUsers'); if (!box) return;
+      const all = bulkMenuEligible(), rows = bulkMenuVisible();
+      box.innerHTML = !all.length ? '<div class="bulk-menu-empty">Belum ada user OPERATOR/VIEWER. ADMIN dan BOT tidak diatur di sini.</div>'
+        : !rows.length ? '<div class="bulk-menu-empty">Tidak ada user yang cocok.</div>'
+        : rows.map(u => '<label class="bulk-menu-user"><input type="checkbox" value="' + escapeHtml(u.username) + '"' + (bulkMenuPicked.has(u.username) ? ' checked' : '') +
+          ' onchange="bulkMenuToggleUser(this)"><span class="bulk-menu-user-name"><b>' + escapeHtml(u.username) + '</b><small>' + escapeHtml(u.role) + (u.status !== 'AKTIF' ? ' · ' + escapeHtml(u.status) : '') +
+          (u.websites ? ' · ' + escapeHtml(String(u.websites).replace(/,\s*/g, ', ')) : '') + '</small></span><span class="bulk-menu-user-menus" title="Menu yang boleh dibuka sekarang">Menu ' + escapeHtml(userMenuSummary(u)) + '</span></label>').join('');
+      syncBulkMenuSummary();
+    }
+    function bulkMenuToggleUser(cb) { if (cb.checked) bulkMenuPicked.add(cb.value); else bulkMenuPicked.delete(cb.value); syncBulkMenuSummary(); }
+    function bulkMenuPickVisible(on) {
+      if (on) bulkMenuVisible().forEach(u => bulkMenuPicked.add(u.username)); else bulkMenuPicked.clear();
+      renderBulkMenuUsers();
+    }
+    function bulkMenuPickMenus(on) { document.querySelectorAll('#bulkMenuList input[type=checkbox]').forEach(cb => { cb.checked = on; }); syncBulkMenuSummary(); }
+    function bulkMenuMode() { const r = document.querySelector('input[name=bulkMenuMode]:checked'); return r ? r.value : 'add'; }
+    function bulkMenuKeys() { return Array.from(document.querySelectorAll('#bulkMenuList input[type=checkbox]:checked')).map(cb => cb.value); }
+    function syncBulkMenuMode() {
+      const box = document.getElementById('bulkMenuAccess');
+      const locked = bulkMenuMode() === 'all';
+      if (box) box.classList.toggle('is-locked', locked);
+      document.querySelectorAll('#bulkMenuList input[type=checkbox]').forEach(cb => { cb.disabled = locked; });
+      syncBulkMenuSummary();
+    }
+    function syncBulkMenuSummary() {
+      const n = bulkMenuPicked.size, mode = bulkMenuMode(), keys = bulkMenuKeys();
+      const cnt = document.getElementById('bulkMenuCount'); if (cnt) cnt.textContent = n + ' dipilih';
+      const labels = keys.map(k => (MENU_ACCESS_ITEMS.find(m => m.key === k) || {}).label || k);
+      const list = labels.length ? labels.join(', ') : '-';
+      const text = !n ? 'Belum ada user dipilih.'
+        : mode === 'all' ? n + ' user akan kembali ke Semua menu.'
+        : mode === 'add' ? (keys.length ? n + ' user akan DITAMBAH akses: ' + list + '.' : 'Centang menu yang mau ditambahkan.')
+        : mode === 'remove' ? (keys.length ? n + ' user akan DICABUT aksesnya dari: ' + list + '.' : 'Centang menu yang mau dicabut.')
+        : n + ' user hanya bisa membuka: ' + (keys.length ? list : 'Dashboard saja (tidak ada menu dicentang)') + '.';
+      const sum = document.getElementById('bulkMenuSummary'); if (sum) sum.textContent = text;
+      const btn = document.getElementById('bulkMenuApplyBtn');
+      if (btn) btn.disabled = !n || ((mode === 'add' || mode === 'remove') && !keys.length);
+    }
+    function applyBulkMenus() {
+      const btn = document.getElementById('bulkMenuApplyBtn'), err = document.getElementById('bulkMenuError');
+      err.classList.add('hidden');
+      const users = Array.from(bulkMenuPicked), mode = bulkMenuMode(), keys = bulkMenuKeys();
+      if (!users.length) return;
+      if (mode === 'set' && !keys.length && !confirm('Tidak ada menu dicentang: ' + users.length + ' user hanya bisa membuka Dashboard. Lanjutkan?')) return;
+      btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i>MENERAPKAN...';
+      const done = () => { btn.innerHTML = '<i class="fa-solid fa-check mr-2"></i>TERAPKAN'; syncBulkMenuSummary(); };
+      google.script.run.withSuccessHandler(res => {
+        done();
+        if (apiFailed(res)) { err.textContent = apiMessage(res, 'Gagal menerapkan.'); err.classList.remove('hidden'); return; }
+        const skip = (res.skipped || []).map(x => x.username + ' (' + x.reason + ')').join(', ');
+        closeBulkMenuModal();
+        loadUsers(true);
+        const status = document.getElementById('userManageStatus');
+        if (status) setTimeout(() => { status.textContent = res.message + (skip ? ' Dilewati: ' + skip + '.' : '') + ' Sidebar user ikut berubah dalam ±1-3 menit tanpa login ulang.'; }, 900);
+        toast(res.message);
+        pageFetchedAt.activity = 0;
+      }).withFailureHandler(e => { done(); err.textContent = (e && e.message) || String(e); err.classList.remove('hidden'); })
+        .adminBulkSetMenus(currentSessionToken, users, keys, mode);
     }
 
     function closeUserModal(){document.getElementById('userEditModal').style.display='none';document.body.classList.remove('modal-open');}

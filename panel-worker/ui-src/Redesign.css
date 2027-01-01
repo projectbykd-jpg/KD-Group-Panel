@@ -1863,3 +1863,29 @@ html.kd-resume .fade-in, html.kd-resume .admin-panel.active { animation-duration
 @media (min-width: 1024px) { .music-side { height: 0; min-height: 100%; } .music-side .music-list { flex: 1 1 auto; min-height: 0; max-height: none; } }
 .music-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px; max-height: 460px; }
 @media (max-width: 1023px) { .music-layout { grid-template-columns: 1fr; } .music-side .music-list { max-height: 300px; } }
+
+/* ===== Akses Menu massal (Admin > Users > AKSES MASSAL) ===== */
+.bulk-menu-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; }
+.bulk-menu-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.bulk-menu-col-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ui-text); flex-wrap: wrap; }
+.bulk-menu-count { font-size: 11px; font-weight: 700; color: var(--ui-accent, #22d3ee); }
+.bulk-menu-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; padding: 5px 10px; border-radius: 8px; background: var(--ui-surface-2); border: 1px solid var(--ui-line); color: var(--ui-text); }
+.bulk-menu-chip:hover { border-color: var(--ui-accent, #22d3ee); }
+.bulk-menu-users { display: flex; flex-direction: column; gap: 4px; max-height: 340px; overflow-y: auto; padding: 6px; border-radius: 10px; background: var(--ui-surface-2); border: 1px solid var(--ui-line); }
+.bulk-menu-user { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; min-width: 0; }
+.bulk-menu-user:hover { background: rgba(148, 163, 184, .08); }
+.bulk-menu-user input { width: 15px; height: 15px; accent-color: #22d3ee; flex: none; }
+.bulk-menu-user-name { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.bulk-menu-user-name b { font-size: 12px; color: var(--ui-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bulk-menu-user-name small { font-size: 10px; color: var(--ui-muted, #94a3b8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bulk-menu-user-menus { flex: none; font-size: 10px; font-weight: 700; color: var(--ui-muted, #94a3b8); padding: 2px 7px; border-radius: 999px; border: 1px solid var(--ui-line); }
+.bulk-menu-empty { font-size: 12px; color: var(--ui-muted, #94a3b8); padding: 14px 8px; text-align: center; }
+.bulk-menu-modes { display: flex; flex-direction: column; gap: 6px; }
+.bulk-menu-modes label { display: flex; align-items: flex-start; gap: 9px; font-size: 12px; color: var(--ui-text); padding: 8px 10px; border-radius: 8px; background: var(--ui-surface-2); border: 1px solid var(--ui-line); cursor: pointer; }
+.bulk-menu-modes label:has(input:checked) { border-color: var(--ui-accent, #22d3ee); }
+.bulk-menu-modes input { margin-top: 2px; accent-color: #22d3ee; flex: none; }
+#bulkMenuAccess { padding: 10px; }
+#bulkMenuAccess .menu-access-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.bulk-menu-summary { font-size: 12px; font-weight: 600; color: var(--ui-text); padding: 10px 12px; border-radius: 10px; background: var(--ui-surface-2); border: 1px solid var(--ui-line); }
+#bulkMenuApplyBtn:disabled { opacity: .45; cursor: not-allowed; }
+@media (max-width: 767px) { .bulk-menu-cols { grid-template-columns: 1fr; } .bulk-menu-users { max-height: 260px; } }

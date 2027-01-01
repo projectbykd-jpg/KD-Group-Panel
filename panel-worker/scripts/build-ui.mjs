@@ -38,6 +38,7 @@ const ARG_MAP = {
 	sendToPanelZOnly: ["market", "angka", "token"],
 	adminListUsers: ["token"],
 	adminSaveUser: ["token", "data"],
+	adminBulkSetMenus: ["token", "usernames", "menus", "mode"],
 	adminDeleteUser: ["token", "targetUsername"],
 	adminResetUserLock: ["token", "targetUsername"],
 	adminListActiveSessions: ["token"],
