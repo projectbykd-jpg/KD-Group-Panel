@@ -1,15 +1,23 @@
-// Menu Musik: daftar putar SoundCloud yang diatur admin (Admin > Data Master > Musik).
-// Hanya link soundcloud.com yang diterima; pemutar selalu dimuat dari w.soundcloud.com oleh browser,
-// jadi server tidak pernah mengambil apa pun dari link ini (tidak ada SSRF) dan tidak menyimpan audio.
+// Menu Musik: YouTube (Cari Judul lewat YouTube Data API v3 resmi + Daftar Putar admin).
+// Pemutar selalu embed resmi youtube-nocookie.com yang TETAP TERLIHAT (pemutar mini melayang, >= 200x200 px) sesuai
+// kebijakan YouTube API: tidak boleh disembunyikan / diambil suaranya saja. Server hanya memanggil www.googleapis.com;
+// input pengguna hanya menjadi parameter q yang di-encode. API key tidak pernah dikirim ke browser.
 
-/** Daftar [nama, link] yang berlaku (diisi dari Data Master lewat replaceArray). Bawaan: kosong -- admin yang mengisi. */
+/** Daftar [nama, link baku] yang berlaku (diisi dari Data Master lewat replaceArray). Bawaan: kosong. */
 export const MUSIC_LIST: [string, string][] = [];
 export const MUSIC_SEED: [string, string][] = [];
 
-const HOSTS = new Set(["soundcloud.com", "www.soundcloud.com", "m.soundcloud.com"]);
+const VID = /^[A-Za-z0-9_-]{11}$/;
+const LIST = /^[A-Za-z0-9_-]{10,64}$/;
+const HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be"]);
 
-/** Link SoundCloud lengkap -> bentuk baku `https://soundcloud.com/<path>` (tanpa query/hash pelacak). null = tidak valid. */
-export function normalizeSoundcloud(raw: unknown): string | null {
+/**
+ * Link YouTube / YouTube Music -> bentuk baku:
+ *   video    -> https://www.youtube.com/watch?v=ID
+ *   playlist -> https://www.youtube.com/playlist?list=LIST
+ * null = tidak valid. Query lain (si, t, feature, ...) dibuang.
+ */
+export function normalizeYoutube(raw: unknown): string | null {
 	const s = String(raw ?? "").trim();
 	if (!s || s.length > 300 || /\s/.test(s)) return null;
 	let u: URL;
@@ -19,85 +27,95 @@ export function normalizeSoundcloud(raw: unknown): string | null {
 		return null;
 	}
 	if (u.protocol !== "https:" || u.username || u.password || u.port) return null;
-	if (!HOSTS.has(u.hostname.toLowerCase())) return null;
+	const host = u.hostname.toLowerCase();
+	if (!HOSTS.has(host)) return null;
 	const parts = u.pathname.split("/").filter(Boolean);
-	if (parts.length < 1 || parts.length > 5) return null;
-	if (!parts.every((p) => /^[A-Za-z0-9_-]{1,120}$/.test(p))) return null;
-	return "https://soundcloud.com/" + parts.join("/");
+	let v = "";
+	if (host.endsWith("youtu.be")) v = parts.length === 1 ? parts[0] : "";
+	else if (parts[0] === "watch" && parts.length === 1) v = u.searchParams.get("v") ?? "";
+	else if ((parts[0] === "shorts" || parts[0] === "embed" || parts[0] === "live") && parts.length === 2) v = parts[1];
+	else if (parts[0] === "playlist" && parts.length === 1) {
+		const l = u.searchParams.get("list") ?? "";
+		return LIST.test(l) ? "https://www.youtube.com/playlist?list=" + l : null;
+	} else return null;
+	return VID.test(v) ? "https://www.youtube.com/watch?v=" + v : null;
 }
 
-// ---- Cari Judul lewat API RESMI SoundCloud (client credentials milik app pemilik panel) ----------------------------------
-// Token dipakai bersama semua isolate lewat tabel settings (SoundCloud membatasi jumlah token per app), dan di memori.
-// Server hanya memanggil dua host tetap di bawah; input pengguna hanya menjadi parameter q yang di-encode.
-const SC_TOKEN_URL = "https://secure.soundcloud.com/oauth/token";
-const SC_API = "https://api.soundcloud.com";
-const TOKEN_KEY = "sc_token_cache";
-let memTok: { id: string; t: string; exp: number } | null = null;
+// ---- Cari Judul (YouTube Data API v3) -------------------------------------------------------------------------------
+const API = "https://www.googleapis.com/youtube/v3";
 
-export type MusicHit = { title: string; artist: string; url: string; artwork: string; duration: number };
+export type MusicHit = { title: string; artist: string; url: string; thumb: string; duration: number };
 
-function b64(s: string): string {
-	return btoa(String.fromCharCode(...new TextEncoder().encode(s)));
-}
-
-export function resetSoundcloudToken(): void {
-	memTok = null;
-}
-
-async function scToken(env: Env, clientId: string, clientSecret: string, fresh = false): Promise<string> {
-	const now = Date.now();
-	if (!fresh && memTok && memTok.id === clientId && memTok.exp - 60_000 > now) return memTok.t;
-	if (!fresh) {
-		const row = await env.DB.prepare(`SELECT value FROM settings WHERE key = ?`).bind(TOKEN_KEY).first<{ value: string }>();
-		try {
-			const c = row ? (JSON.parse(row.value) as { id: string; t: string; exp: number }) : null;
-			if (c && c.id === clientId && c.exp - 60_000 > now && typeof c.t === "string") return (memTok = c).t;
-		} catch { /* cache rusak -> minta token baru */ }
-	}
-	const r = await fetch(SC_TOKEN_URL, {
-		method: "POST",
-		headers: { Authorization: "Basic " + b64(clientId + ":" + clientSecret), "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json; charset=utf-8" },
-		body: "grant_type=client_credentials",
-		signal: AbortSignal.timeout(10_000),
+const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'", "#039": "'" };
+/** Judul dari API YouTube berisi entitas HTML (&amp; &#39;) -> teks biasa (browser tetap meng-escape saat menampilkan). */
+export function decodeEntities(s: string): string {
+	return s.replace(/&(#\d{1,6}|#x[0-9a-f]{1,6}|[a-z]{2,6});/gi, (m, e: string) => {
+		const k = e.toLowerCase();
+		if (ENT[k]) return ENT[k];
+		if (k.startsWith("#x")) return String.fromCodePoint(parseInt(k.slice(2), 16) || 32);
+		if (k.startsWith("#")) return String.fromCodePoint(parseInt(k.slice(1), 10) || 32);
+		return m;
 	});
-	if (r.status === 400 || r.status === 401) throw new Error("SoundCloud menolak Client ID/Secret. Periksa di Admin > Integrasi.");
-	if (r.status === 429) throw new Error("SoundCloud membatasi permintaan token saat ini. Coba lagi beberapa menit lagi.");
-	if (!r.ok) throw new Error("SoundCloud sedang tidak bisa dihubungi (HTTP " + r.status + "). Coba lagi nanti.");
-	const j = (await r.json()) as { access_token?: string; expires_in?: number };
-	if (!j.access_token) throw new Error("Jawaban token SoundCloud tidak valid.");
-	memTok = { id: clientId, t: j.access_token, exp: now + Math.max(300, Number(j.expires_in) || 3600) * 1000 };
-	await env.DB.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(TOKEN_KEY, JSON.stringify(memTok)).run();
-	return memTok.t;
 }
 
-type ScTrack = { title?: unknown; permalink_url?: unknown; artwork_url?: unknown; duration?: unknown; user?: { username?: unknown } };
+/** ISO-8601 PT#H#M#S -> detik. */
+export function isoDur(s: unknown): number {
+	const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(String(s ?? ""));
+	return m ? (Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0)) : 0;
+}
 
-/** Cari lagu di SoundCloud. Hanya hasil yang link-nya lolos normalizeSoundcloud yang dikembalikan. */
-export async function soundcloudSearch(env: Env, cfg: { clientId: string; clientSecret: string }, q: string, limit: number): Promise<MusicHit[]> {
-	const url = `${SC_API}/tracks?q=${encodeURIComponent(q)}&limit=${limit}&access=playable&linked_partitioning=true`;
-	let tok = await scToken(env, cfg.clientId, cfg.clientSecret);
-	let r = await fetch(url, { headers: { Authorization: "OAuth " + tok, Accept: "application/json; charset=utf-8" }, signal: AbortSignal.timeout(10_000) });
-	if (r.status === 401) {
-		tok = await scToken(env, cfg.clientId, cfg.clientSecret, true);
-		r = await fetch(url, { headers: { Authorization: "OAuth " + tok, Accept: "application/json; charset=utf-8" }, signal: AbortSignal.timeout(10_000) });
-	}
-	if (r.status === 429) throw new Error("Batas pencarian SoundCloud tercapai. Coba lagi beberapa menit lagi.");
-	if (!r.ok) throw new Error("Pencarian SoundCloud gagal (HTTP " + r.status + "). Coba lagi nanti.");
-	const j = (await r.json()) as { collection?: ScTrack[] } | ScTrack[];
-	const list = Array.isArray(j) ? j : Array.isArray(j.collection) ? j.collection : [];
-	const out: MusicHit[] = [];
-	for (const t of list) {
-		const u = normalizeSoundcloud(t.permalink_url);
-		if (!u) continue;
-		const art = String(t.artwork_url ?? "");
-		out.push({
-			title: String(t.title ?? "").slice(0, 120) || u.replace("https://soundcloud.com/", ""),
-			artist: String(t.user?.username ?? "").slice(0, 80),
-			url: u,
-			artwork: /^https:\/\/i\d*\.sndcdn\.com\/[A-Za-z0-9._/-]{1,200}$/.test(art) ? art : "",
-			duration: Math.max(0, Math.round(Number(t.duration) || 0)),
-		});
-		if (out.length >= limit) break;
+type ApiErr = { error?: { code?: number; message?: string; errors?: { reason?: string }[] } };
+
+async function ytErr(r: Response): Promise<Error> {
+	let reason = "";
+	try {
+		reason = String(((await r.json()) as ApiErr).error?.errors?.[0]?.reason ?? "");
+	} catch { /* bukan JSON */ }
+	if (/quotaExceeded|dailyLimitExceeded|rateLimitExceeded/i.test(reason)) return new Error("Kuota harian pencarian YouTube habis. Kuota pulih otomatis sekitar pukul 14:00-15:00 WIB (tengah malam waktu Pasifik). Sementara itu pakai Daftar Putar.");
+	if (/keyInvalid|badRequest|API_KEY/i.test(reason) || r.status === 400) return new Error("YouTube menolak API key. Periksa di Admin > Integrasi (grup YouTube).");
+	if (r.status === 403) return new Error("API key YouTube ditolak (YouTube Data API v3 belum diaktifkan di Google Cloud, atau key dibatasi). Periksa di Admin > Integrasi.");
+	return new Error("Pencarian YouTube gagal (HTTP " + r.status + "). Coba lagi nanti.");
+}
+
+type SearchItem = { id?: { videoId?: unknown }; snippet?: { title?: unknown; channelTitle?: unknown; liveBroadcastContent?: unknown; thumbnails?: Record<string, { url?: unknown }> } };
+type VideoItem = { id?: unknown; contentDetails?: { duration?: unknown }; status?: { embeddable?: unknown } };
+
+/**
+ * Cari video musik yang BISA DITANAM. Memakai 100 unit kuota (search) + 1 unit (videos: durasi & cek embeddable).
+ * Gagal mengambil durasi tidak menggagalkan pencarian.
+ */
+export async function youtubeSearch(cfg: { apiKey: string; region: string }, q: string, limit: number): Promise<MusicHit[]> {
+	const headers = { "X-Goog-Api-Key": cfg.apiKey, Accept: "application/json" };
+	const p = new URLSearchParams({ part: "snippet", type: "video", videoCategoryId: "10", videoEmbeddable: "true", videoSyndicated: "true", maxResults: String(limit), q, safeSearch: "moderate" });
+	if (cfg.region) p.set("regionCode", cfg.region);
+	const r = await fetch(`${API}/search?${p}`, { headers, signal: AbortSignal.timeout(10_000) });
+	if (!r.ok) throw await ytErr(r);
+	const items = (((await r.json()) as { items?: SearchItem[] }).items ?? []).filter((it) => VID.test(String(it.id?.videoId ?? "")) && it.snippet?.liveBroadcastContent !== "live");
+	const out: MusicHit[] = items.map((it) => {
+		const id = String(it.id!.videoId);
+		const th = it.snippet?.thumbnails ?? {};
+		const t = String(th.medium?.url ?? th.default?.url ?? "");
+		return {
+			title: decodeEntities(String(it.snippet?.title ?? "")).slice(0, 140) || id,
+			artist: decodeEntities(String(it.snippet?.channelTitle ?? "")).slice(0, 80),
+			url: "https://www.youtube.com/watch?v=" + id,
+			thumb: /^https:\/\/i\d?\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/[A-Za-z0-9_.-]{1,40}$/.test(t) ? t : `https://i.ytimg.com/vi/${id}/mqdefault.jpg`,
+			duration: 0,
+		};
+	});
+	if (out.length) {
+		try {
+			const ids = out.map((h) => h.url.slice(-11)).join(",");
+			const v = await fetch(`${API}/videos?part=contentDetails,status&id=${ids}`, { headers, signal: AbortSignal.timeout(8_000) });
+			if (v.ok) {
+				const byId = new Map((((await v.json()) as { items?: VideoItem[] }).items ?? []).map((x) => [String(x.id), x]));
+				for (const h of out) {
+					const x = byId.get(h.url.slice(-11));
+					if (x) h.duration = isoDur(x.contentDetails?.duration);
+				}
+				return out.filter((h) => byId.get(h.url.slice(-11))?.status?.embeddable !== false);
+			}
+		} catch { /* durasi opsional */ }
 	}
 	return out;
 }

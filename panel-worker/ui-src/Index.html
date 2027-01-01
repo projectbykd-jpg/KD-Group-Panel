@@ -638,16 +638,15 @@
           <div class="page-head tone-cyan">
             <div class="page-head-icon"><i class="fa-solid fa-music"></i></div>
             <div class="page-head-text">
-              <div class="page-eyebrow">SoundCloud</div>
+              <div class="page-eyebrow">YouTube</div>
               <h2 class="page-title">Putar Musik</h2>
-              <p class="page-sub">Cari judul lalu klik untuk memutar. Musik tetap berjalan saat Anda pindah menu. Berhenti saat logout, refresh, atau bila menu ini ditutup admin.</p>
+              <p class="page-sub">Cari judul lalu klik untuk memutar. Pemutar mini muncul di pojok layar dan tetap jalan saat Anda pindah menu.</p>
             </div>
             <div class="page-head-actions">
               <button id="musicStopBtn" onclick="musicStop()" class="glass-inner px-4 py-3 rounded-2xl text-xs font-bold" disabled><i class="fa-solid fa-stop mr-2"></i>HENTIKAN</button>
             </div>
           </div>
           <div id="musicNow" class="music-now">Belum ada yang diputar. Cari judul atau pilih dari Daftar Putar.</div>
-          <div id="musicPlayerBox" class="music-player" hidden></div>
           <div class="music-grid">
             <div class="music-col">
               <div class="music-col-title">Cari Judul</div>
@@ -655,12 +654,13 @@
                 <input id="musicQuery" class="md-input" type="search" maxlength="80" placeholder="Ketik judul lagu atau nama artis" aria-label="Cari judul lagu" autocomplete="off">
                 <button type="submit" id="musicSearchBtn" class="bg-gradient-to-r from-cyan-400 to-blue-600 text-slate-950 px-4 py-2 rounded-xl text-xs font-extrabold"><i class="fa-solid fa-magnifying-glass mr-2"></i>CARI</button>
               </form>
+              <div id="musicQuota" class="md-hint" hidden></div>
               <div id="musicResults" class="music-list music-results"><div class="music-empty">Ketik judul lalu tekan CARI atau Enter. Klik hasil untuk memutar.</div></div>
             </div>
             <div class="music-col">
               <div class="music-col-title">Daftar Putar</div>
               <div id="musicList" class="music-list"><div class="music-empty">Memuat…</div></div>
-              <div class="md-hint" id="musicAdminHint" hidden>Admin: tambah lagu di Admin &rsaquo; Data Master &rsaquo; Daftar Putar Musik (satu baris: <code>Nama = link soundcloud.com</code>).</div>
+              <div class="md-hint" id="musicAdminHint" hidden>Admin: tambah lagu di Admin &rsaquo; Data Master &rsaquo; Daftar Putar Musik (satu baris: <code>Nama = link YouTube</code>).</div>
             </div>
           </div>
         </div>
@@ -1846,6 +1846,17 @@
   </div>
 
   <!-- ASISTEN KD: chat bantuan melayang (tampil setelah login, bukan untuk role BOT) -->
+  <!-- Pemutar mini Musik (YouTube): selalu terlihat, tetap jalan saat pindah menu. -->
+  <div id="musicDock" class="music-dock" hidden>
+    <div class="music-dock-bar">
+      <i class="fa-brands fa-youtube music-dock-yt"></i>
+      <span id="musicDockTitle" class="music-dock-title">Musik</span>
+      <button type="button" onclick="switchPage('music')" title="Buka menu Musik" aria-label="Buka menu Musik"><i class="fa-solid fa-list"></i></button>
+      <button type="button" class="music-dock-side" onclick="musicDockSide()" title="Pindah ke sisi lain" aria-label="Pindah ke sisi lain"><i class="fa-solid fa-arrows-left-right"></i></button>
+      <button type="button" onclick="musicStop()" title="Hentikan musik" aria-label="Hentikan musik"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div id="musicDockFrame" class="music-dock-frame"></div>
+  </div>
   <div id="kd-assistant" data-state="fab" hidden>
     <section class="kda-panel" role="dialog" aria-label="Asisten KD" aria-modal="false">
       <header class="kda-head">

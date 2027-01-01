@@ -57,10 +57,10 @@ export const INT_DEFS: IntDef[] = [
 		hint: "Dipakai untuk backlink, caption Facebook, dan alamat artikel di sitemap. Tanpa garis miring di akhir.", check: HTTPS },
 	{ key: "int_struk_base_url", group: "Web Berita & Struk", label: "Alamat dasar struk disbursement", def: "https://dbb2b.q2checkout.com/struk/disbursement/",
 		hint: "Dipakai WD Listed untuk mengambil struk. Harus berakhir dengan garis miring.", check: (v) => HTTPS(v) || (v.endsWith("/") ? "" : "Harus berakhir dengan garis miring (/).") },
-	{ key: "int_sc_client_id", group: "SoundCloud (menu Musik)", label: "SoundCloud Client ID", def: "",
-		hint: "Dari app SoundCloud milik Anda (soundcloud.com/you/apps). Bersama Client Secret, mengaktifkan kolom 'Cari Judul' di menu Musik (pencarian lewat API resmi SoundCloud). Kosong = pencarian mati; Daftar Putar admin tetap jalan.", check: (v) => (v === "" ? "" : KEY(v)) },
-	{ key: "int_sc_client_secret", group: "SoundCloud (menu Musik)", label: "SoundCloud Client Secret", secret: true, def: "",
-		hint: "Pasangan Client ID di atas. Disimpan di server, tidak pernah dikirim ke browser dan tidak ditampilkan ulang.", check: (v) => (v === "" ? "" : KEY(v)) },
+	{ key: "int_yt_api_key", group: "YouTube (menu Musik)", label: "YouTube API key", secret: true, def: "",
+		hint: "API key Google Cloud dengan 'YouTube Data API v3' diaktifkan (gratis). Mengaktifkan kolom 'Cari Judul' di menu Musik. Disimpan di server, tidak pernah dikirim ke browser dan tidak ditampilkan ulang. Kosong = pencarian mati; Daftar Putar admin tetap jalan.", check: (v) => (v === "" ? "" : /^[A-Za-z0-9_-]{30,60}$/.test(v) ? "" : "Format API key Google: 30-60 karakter huruf/angka/_/- (biasanya diawali AIza).") },
+	{ key: "int_yt_region", group: "YouTube (menu Musik)", label: "Kode negara hasil pencarian", def: "ID",
+		hint: "Kode negara 2 huruf untuk mengutamakan lagu yang tersedia di negara itu (ID = Indonesia). Kosong = kembali ke ID.", check: (v) => (/^[A-Z]{2}$/.test(v) ? "" : "Isi 2 huruf kapital, mis. ID, MY, SG.") },
 	{ key: "int_admin_domain", group: "Keamanan Auto Input", label: "Domain admin yang diizinkan", def: "suksesbogil.com",
 		hint: "Auto Input hanya boleh mengakses domain ini dan sub-domainnya (pagar anti penyalahgunaan). Ubah dengan hati-hati.", check: DOMAIN },
 ];
@@ -127,7 +127,7 @@ export const adminDomain = () => intVal("int_admin_domain").toLowerCase();
 export const alertTgCfg = () => ({ token: intVal("int_alert_tg_token"), chatId: intVal("int_alert_tg_chat") });
 /** Token bot channel: diisi sendiri, atau (bila kosong) memakai token bot Notifikasi Galat. */
 export const tgChannelToken = () => intVal("int_tgch_token") || intVal("int_alert_tg_token");
-export const soundcloudCfg = () => ({ clientId: intVal("int_sc_client_id"), clientSecret: intVal("int_sc_client_secret") });
+export const youtubeCfg = () => ({ apiKey: intVal("int_yt_api_key"), region: intVal("int_yt_region") });
 export const linktreeCfg = () => ({ loginUrl: intVal("int_linktree_login_url"), postUrl: intVal("int_linktree_post_url"), apiKey: intVal("int_linktree_api_key") });
 
 export type IntView = { key: string; group: string; label: string; hint: string; secret: boolean; value: string; mask: string; source: "admin" | "env" | "bawaan"; def: string };
