@@ -82,3 +82,10 @@ export function menuLabel(need: MenuKey | readonly MenuKey[]): string {
 	const list = Array.isArray(need) ? need : [need as MenuKey];
 	return list.map((k) => LABEL[k] || k).join(" / ");
 }
+
+/** "05:00 WIB" (hari yang sama) atau "02/01 05:00 WIB" -- untuk pesan 'dibuka otomatis'. */
+export function fmtOpenAt(ms: number, now = Date.now()): string {
+	const w = new Date(ms + 7 * 3600e3).toISOString(), n = new Date(now + 7 * 3600e3).toISOString();
+	const hm = w.slice(11, 16);
+	return (w.slice(0, 10) === n.slice(0, 10) ? hm : `${w.slice(8, 10)}/${w.slice(5, 7)} ${hm}`) + " WIB";
+}

@@ -220,6 +220,7 @@
           </div>
       </div>
       </div>
+      <button id="closedChipSide" type="button" class="closed-chip-side" hidden onclick="openMenuLockTab()" title="Ada menu yang sedang ditutup untuk semua akun. Klik untuk mengelola."><i class="fa-solid fa-lock"></i><span id="closedChipSideTxt"></span></button>
       <div class="sidebar-credit">Design by KD</div>
     </aside>
 
@@ -310,6 +311,7 @@
               <span id="homeRoleChip" class="dashboard-chip"><i class="fa-solid fa-shield-halved"></i>Role</span>
               <span id="homeNextSlot" class="dashboard-chip"><i class="fa-solid fa-hourglass-half"></i>Sesi berikutnya…</span>
               <span id="homeDashboardSync" class="dashboard-chip"><i class="fa-solid fa-rotate"></i>Sinkronisasi…</span>
+              <button id="closedChipHome" type="button" class="dashboard-chip closed-chip" hidden onclick="openMenuLockTab()" title="Klik untuk mengelola menu yang ditutup"><i class="fa-solid fa-lock"></i><span id="closedChipHomeTxt"></span></button>
             </div>
           </div>
           <div class="dashboard-hero-side">
@@ -840,6 +842,15 @@
               </div>
               <div id="menuLockList" class="menu-access-list"></div>
               <textarea id="menuLockMessage" class="glass-inner rounded-2xl p-3 text-xs" rows="2" maxlength="300" placeholder="Alasan yang dilihat user bila menu dibuka paksa (opsional)"></textarea>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-xs font-bold text-slate-300"><i class="fa-regular fa-clock mr-1"></i>Buka otomatis (WIB)</span>
+                <input id="menuLockUntil" type="datetime-local" class="glass-inner rounded-2xl px-3 py-2 text-xs" aria-label="Buka otomatis pada (WIB)" oninput="menuLockMeta()">
+                <button type="button" onclick="menuLockPreset(60)" class="glass-inner py-2 px-3 rounded-xl text-[11px] font-bold">+1 jam</button>
+                <button type="button" onclick="menuLockPreset(180)" class="glass-inner py-2 px-3 rounded-xl text-[11px] font-bold">+3 jam</button>
+                <button type="button" onclick="menuLockPreset('besok')" class="glass-inner py-2 px-3 rounded-xl text-[11px] font-bold">Besok 08:00</button>
+                <button type="button" onclick="menuLockPreset(0)" class="glass-inner py-2 px-3 rounded-xl text-[11px] font-bold">Tanpa jadwal</button>
+              </div>
+              <div class="text-[10px] text-slate-500 -mt-1">Kosong = tetap tertutup sampai Anda membukanya. Bila diisi, menu terbuka sendiri pada jam itu untuk semua akun (tanpa perlu admin online). Paling jauh <span id="menuLockMax">30</span> hari.</div>
               <div id="menuLockMeta" class="text-[10px] text-slate-500">Memuat status menu…</div>
               <div class="flex flex-wrap gap-2">
                 <button id="menuLockSaveBtn" onclick="menuLockSave()" class="bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-extrabold py-3 px-5 rounded-2xl text-xs">SIMPAN</button>
@@ -1633,7 +1644,7 @@
         <div class="menu-access-head">
           <div>
             <div class="menu-access-title"><i class="fa-solid fa-key"></i>Akses Menu</div>
-            <div id="editMenuAccessHint" class="menu-access-hint">Centang menu yang boleh dibuka user ini. Dashboard selalu tersedia.</div>
+            <div id="editMenuAccessHint" class="menu-access-hint">Centang menu yang boleh dibuka akun ini saja (Admin tidak terpengaruh). Untuk menutup menu bagi SEMUA akun termasuk Admin, pakai tab Tutup Menu.</div>
           </div>
           <label class="menu-access-all"><input id="editMenusAll" type="checkbox" onchange="toggleAllUserMenus(this.checked)"> Semua menu</label>
         </div>

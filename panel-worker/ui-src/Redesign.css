@@ -1819,3 +1819,10 @@ html.kd-resume .fade-in, html.kd-resume .admin-panel.active { animation-duration
   .login-card .login-head, .login-card .login-field, .login-card .login-btn, .login-card .login-help { animation: none !important; }
   .fx-rp, .fx-pk, .fx-pt { display: none !important; }
 }
+
+/* Penanda "menu ditutup" (hanya ADMIN): sidebar + chip Dashboard. Statis, tanpa glow. */
+.closed-chip-side { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; width: calc(100% - 24px); margin: 0 12px 10px; padding: 9px 12px; border-radius: 10px;
+  border: 1px solid rgba(var(--ui-warning-rgb), .35); background: rgba(var(--ui-warning-rgb), .10); color: var(--ui-warning); font-size: 12px; font-weight: 700; text-align: left; cursor: pointer; }
+.closed-chip-side:hover { background: rgba(var(--ui-warning-rgb), .16); }
+.closed-chip-side span { min-width: 0; line-height: 1.35; }
+.closed-chip { border-color: rgba(var(--ui-warning-rgb), .4) !important; color: var(--ui-warning) !important; background: rgba(var(--ui-warning-rgb), .10) !important; cursor: pointer; }

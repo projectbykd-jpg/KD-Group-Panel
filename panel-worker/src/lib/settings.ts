@@ -15,6 +15,7 @@ export type SysSettingDef = {
 };
 
 export const SYS_SETTINGS: SysSettingDef[] = [
+	{ key: "sys_menu_close_max_days", group: "Keamanan Login", label: "Maks. lama Tutup Menu otomatis", hint: "Batas paling jauh waktu 'Buka otomatis' di Admin > Tutup Menu, dihitung dari saat disimpan. Mencegah menu tertutup terlalu lama karena salah ketik tanggal. Tutup Menu tanpa jadwal tetap bisa dibuka kapan saja oleh admin.", unit: "hari", def: 30, min: 1, max: 365 },
 	{ key: "sys_log_retention_days", group: "Log & Retensi", label: "Simpan log aktivitas", hint: "Log lebih lama dari ini dihapus otomatis tiap hari.", unit: "hari", def: 7, min: 1, max: 90 },
 	{ key: "sys_errorlog_days", group: "Log & Retensi", label: "Simpan log Error & Bug", hint: "Catatan di Admin > Error & Bug yang terakhir terjadinya lebih lama dari ini dihapus otomatis tiap hari.", unit: "hari", def: 14, min: 1, max: 60 },
 	{ key: "sys_errorlog_max_rows", group: "Log & Retensi", label: "Batas baris log Error & Bug", hint: "Galat yang sama digabung jadi satu baris (dengan hitungan). Bila baris melebihi batas ini, yang paling lama (dan sudah Selesai/Diabaikan lebih dulu) dibuang.", unit: "baris", def: 500, min: 50, max: 5000 },

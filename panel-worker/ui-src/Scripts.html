@@ -6360,7 +6360,7 @@
     ];
     const MENU_ACCESS_KEYS = MENU_ACCESS_ITEMS.map(m => m.key);
     // ----- Tutup Menu (admin): daftar menu yang ditutup untuk SEMUA akun; datang lewat profil login / live-poll (maintenance.closedMenus). -----
-    let closedMenusState = [], closedMenusMsg = '';
+    let closedMenusState = [], closedMenusMsg = '', closedMenusUntil = 0;
     const LAP_KEYS_CLOSE = ['lap-admin', 'lap-motion', 'lap-mozart'];
     function menuClosedNow(page) {
       if (!closedMenusState.length) return false;
@@ -6370,15 +6370,43 @@
     function setClosedMenusState(m) {
       const list = (m && Array.isArray(m.closedMenus)) ? m.closedMenus : [];
       const msg = (m && m.closedMessage) || '';
-      if (list.join('|') === closedMenusState.join('|') && msg === closedMenusMsg) return;
-      closedMenusState = list; closedMenusMsg = msg;
+      const until = Number(m && m.closedUntil) || 0;
+      if (list.join('|') === closedMenusState.join('|') && msg === closedMenusMsg && until === closedMenusUntil) return;
+      closedMenusState = list; closedMenusMsg = msg; closedMenusUntil = until;
       if (!currentProfile) return;
       applyMenuAccess();
+      paintClosedChips();
       if (currentPage && currentPage !== 'home' && !menuAllowed(currentPage) && currentPage !== 'admin') {
         const it = MENU_ACCESS_ITEMS.find(x => x.key === currentPage); toast('Menu ' + (it ? it.label : currentPage) + ' baru saja ditutup oleh admin.' + (msg ? ' ' + msg : ''));
         switchPage('home');
       }
     }
+    // Penanda untuk ADMIN: bukti di layar bahwa penutupan AKTIF di server (dari jawaban server, bukan dari centang di form).
+    function closedUntilText(ms) {
+      if (!ms) return '';
+      const w = new Date(ms + 7 * 3600e3).toISOString(), n = new Date(Date.now() + 7 * 3600e3).toISOString();
+      return ' · buka otomatis ' + (w.slice(0, 10) === n.slice(0, 10) ? '' : w.slice(8, 10) + '/' + w.slice(5, 7) + ' ') + w.slice(11, 16) + ' WIB';
+    }
+    function paintClosedChips() {
+      const admin = currentProfile && String(currentProfile.role || '').trim().toUpperCase() === 'ADMIN';
+      const n = closedMenusState.length, show = !!admin && n > 0;
+      const txt = n + ' menu ditutup' + closedUntilText(closedMenusUntil);
+      const names = closedMenusState.map(k => { const it = MENU_ACCESS_ITEMS.find(x => x.key === k); return it ? it.label : k; }).join(', ');
+      [['closedChipSide', 'closedChipSideTxt'], ['closedChipHome', 'closedChipHomeTxt']].forEach(([b, t]) => {
+        const be = document.getElementById(b), te = document.getElementById(t);
+        if (!be || !te) return;
+        te.textContent = txt; be.title = (names ? 'Ditutup: ' + names + '. ' : '') + 'Klik untuk mengelola di Admin > Tutup Menu.';
+        setMenuVisible(be, show);
+      });
+    }
+    function openMenuLockTab() { switchPage('admin'); setTimeout(() => { try { switchAdminPanel('menulock'); } catch (e) {} }, 60); }
+    window.paintClosedChips = paintClosedChips;
+    // Server menolak karena menu ditutup (mis. operator mengklik menu yang baru ditutup): sinkronkan sekarang, jangan tunggu poll.
+    let lastClosedSync = 0;
+    window.addEventListener('kd:menu-closed', () => {
+      if (Date.now() - lastClosedSync < 4000) return; lastClosedSync = Date.now();
+      try { pumpLivePoll(true); } catch (e) {}
+    });
     function menuAllowed(page) {
       const role = String((currentProfile && currentProfile.role) || '').trim().toUpperCase();
       if (page === 'home') return true;
@@ -6422,6 +6450,7 @@
         const m = String(el.getAttribute('onclick')).match(/switchPage\('([\w-]+)'\)/);
         if (m) setMenuVisible(el, menuAllowed(m[1]));
       });
+      paintClosedChips();
     }
     window.applyMenuAccess = applyMenuAccess;
     window.menuAllowed = menuAllowed;
@@ -7284,9 +7313,9 @@
       const locked = role === 'ADMIN' || role === 'BOT';
       if (box) box.classList.toggle('is-locked', locked);
       document.querySelectorAll('#editMenuAccess input[type=checkbox]').forEach(cb => { cb.disabled = locked; });
-      if (hint) hint.textContent = role === 'ADMIN' ? 'ADMIN selalu bisa membuka semua menu.'
+      if (hint) hint.textContent = role === 'ADMIN' ? 'ADMIN selalu bisa membuka semua menu di sini. Untuk menutup menu termasuk untuk Admin, pakai tab Tutup Menu.'
         : role === 'BOT' ? 'Akun BOT hanya bisa membuka menu BOT.'
-        : 'Centang menu yang boleh dibuka user ini. Dashboard selalu tersedia.';
+        : 'Centang menu yang boleh dibuka akun ini saja (Admin tidak terpengaruh). Untuk menutup menu bagi SEMUA akun termasuk Admin, pakai tab Tutup Menu.';
     }
     function collectUserMenus() {
       const boxes = Array.from(document.querySelectorAll('#editMenusList input[type=checkbox]'));
@@ -7547,6 +7576,15 @@ Tindakan ini tidak dapat dibatalkan.`,
       meta.className = 'text-[10px] font-bold ' + (n ? 'text-amber-300' : 'text-emerald-400');
       meta.textContent = n ? n + ' menu dicentang untuk ditutup (klik SIMPAN untuk menerapkan ke semua akun).' : 'Tidak ada menu yang ditutup: semua menu terbuka sesuai hak akses masing-masing.';
     }
+    // datetime-local <-> ms epoch, SELALU dibaca sebagai WIB (UTC+7) apa pun zona waktu browser.
+    function menuLockWibToMs(v) { return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v || '') ? Date.parse(v + ':00+07:00') : 0; }
+    function menuLockMsToWib(ms) { return ms ? new Date(ms + 7 * 3600e3).toISOString().slice(0, 16) : ''; }
+    function menuLockPreset(x) {
+      const el = document.getElementById('menuLockUntil'); if (!el) return;
+      if (!x) { el.value = ''; return; }
+      if (x === 'besok') { const d = new Date(Date.now() + 7 * 3600e3 + 864e5); el.value = d.toISOString().slice(0, 10) + 'T08:00'; return; }
+      el.value = menuLockMsToWib(Date.now() + Number(x) * 60e3);
+    }
     function menuLockAll(on) { document.querySelectorAll('#menuLockList input[type=checkbox]').forEach(c => { c.checked = on; }); menuLockMeta(); }
     function menuLockLoad() {
       const meta = document.getElementById('menuLockMeta'); menuLockLoaded = false;
@@ -7555,6 +7593,8 @@ Tindakan ini tidak dapat dibatalkan.`,
         if (apiFailed(r)) { if (meta) { meta.className = 'text-[10px] text-rose-300'; meta.textContent = apiMessage(r, 'Gagal memuat.') + ' Buka ulang tab ini untuk mencoba lagi.'; } return; }
         menuLockLoaded = true; menuLockRender(r.closedMenus || []);
         const msg = document.getElementById('menuLockMessage'); if (msg && document.activeElement !== msg) msg.value = r.message || '';
+        const un = document.getElementById('menuLockUntil'); if (un) un.value = menuLockMsToWib(r.until || 0);
+        const mx = document.getElementById('menuLockMax'); if (mx && r.maxDays) mx.textContent = r.maxDays;
       }).withFailureHandler(e => { if (meta) { meta.className = 'text-[10px] text-rose-300'; meta.textContent = ((e && e.message) || 'Gagal memuat.') + ' Buka ulang tab ini untuk mencoba lagi.'; } }).getClosedMenus(currentSessionToken);
     }
     function menuLockSave() {
@@ -7566,10 +7606,11 @@ Tindakan ini tidak dapat dibatalkan.`,
         if (apiFailed(r)) { toast(apiMessage(r, 'Gagal menyimpan')); return; }
         menuLockRender(r.closedMenus || []);
         { const mt = document.getElementById('menuLockMessage'); if (mt) mt.value = r.message || ''; }
-        { const meta = document.getElementById('menuLockMeta'); if (meta) { meta.className = 'text-[10px] font-bold text-emerald-400'; meta.textContent = (r.closedMenus || []).length ? 'Tersimpan: ' + r.closedMenus.length + ' menu ditutup untuk semua akun. Di akun lain, menu hilang dari sidebar dalam 1-3 menit (polling); server langsung menolak aksinya.' : 'Tersimpan: semua menu terbuka.'; } }
-        setClosedMenusState({ closedMenus: r.closedMenus || [], closedMessage: r.message || '' });
+        { const un = document.getElementById('menuLockUntil'); if (un) un.value = menuLockMsToWib(r.until || 0); }
+        { const meta = document.getElementById('menuLockMeta'); if (meta) { meta.className = 'text-[10px] font-bold text-emerald-400'; meta.textContent = (r.closedMenus || []).length ? 'Terverifikasi dari server: ' + r.closedMenus.length + ' menu ditutup untuk semua akun' + closedUntilText(r.until) + '. Di akun lain, menu hilang dari sidebar dalam 1-3 menit (atau seketika saat menu itu diklik); server langsung menolak aksinya.' : 'Terverifikasi dari server: semua menu terbuka.'; } }
+        setClosedMenusState({ closedMenus: r.closedMenus || [], closedMessage: r.message || '', closedUntil: r.until || 0 });
         toast((r.closedMenus || []).length ? (r.closedMenus.length + ' menu ditutup untuk semua akun') : 'Semua menu dibuka');
-      }).withFailureHandler(e => { done(); toast((e && e.message) || 'Gagal menyimpan'); }).setClosedMenus(currentSessionToken, menuLockPicked(), (document.getElementById('menuLockMessage') || {}).value || '');
+      }).withFailureHandler(e => { done(); toast((e && e.message) || 'Gagal menyimpan'); }).setClosedMenus(currentSessionToken, menuLockPicked(), (document.getElementById('menuLockMessage') || {}).value || '', menuLockWibToMs((document.getElementById('menuLockUntil') || {}).value || ''));
     }
     function toggleMaintenance(){
       if (!maintenanceLoaded) { toast('Tunggu status maintenance selesai dimuat'); return; }

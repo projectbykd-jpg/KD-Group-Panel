@@ -244,7 +244,7 @@ const ROUTES: Record<string, Handler> = {
 	adminTestIntegrations: (env, b) => adminTestIntegrations(env, s(b.token)),
 	setMaintenance: (env, b) => setMaintenance(env, s(b.token), !!b.enabled, s(b.message)),
 	getClosedMenus: (env, b) => getClosedMenus(env, s(b.token)),
-	setClosedMenus: (env, b) => setClosedMenus(env, s(b.token), b.menus, s(b.message)),
+	setClosedMenus: (env, b) => setClosedMenus(env, s(b.token), b.menus, s(b.message), b.until),
 
 	// kelola website (site_accounts)
 	adminListSites: (env, b) => adminListSites(env, s(b.token)),
