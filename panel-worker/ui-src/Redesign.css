@@ -1772,3 +1772,50 @@ html.kd-resume .fade-in, html.kd-resume .admin-panel.active { animation-duration
   .login-card { flex: none; padding: 18px 22px 26px; }
   .login-title { font-size: 22px; }
 }
+
+/* ============================================================
+   LOGIN LIVE: latar hidup (lampu simpul berkedip, cincin denyut, paket cahaya di jalur sirkuit,
+   partikel naik pelan) + animasi masuk kartu. Aturan desain: TANPA blur/box-shadow/filter glow
+   (kilau dibuat dari opacity + skala saja), hanya opacity/transform. Semua berhenti begitu login
+   (#login-bg jadi display:none) dan dimatikan bila perangkat meminta gerakan dikurangi.
+   ============================================================ */
+#login-bg { overflow: hidden; }
+#login-bg .fx-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.fx-nd { animation: fxBlink var(--t, 3s) ease-in-out var(--dl, 0s) infinite; }
+@keyframes fxBlink { 0%, 100% { opacity: .22; } 50% { opacity: 1; } }
+.fx-rp { fill: none; stroke-width: 1.4; vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: center;
+  opacity: 0; animation: fxRing var(--t, 5s) ease-out var(--dl, 0s) infinite; }
+@keyframes fxRing { 0% { transform: scale(1); opacity: .85; } 70%, 100% { transform: scale(3.4); opacity: 0; } }
+.fx-pt { position: absolute; left: var(--x); bottom: -12px; width: var(--s); height: var(--s); border-radius: 50%; background: var(--c);
+  opacity: 0; will-change: transform, opacity; animation: fxRise var(--d) linear var(--dl) infinite; }
+@keyframes fxRise { 0% { transform: translate3d(0, 0, 0); opacity: 0; } 12% { opacity: .65; } 88% { opacity: .4; } 100% { transform: translate3d(14px, -112vh, 0); opacity: 0; } }
+
+/* kartu: masuk bertahap (sekali) + ornamen halus yang bergerak */
+@keyframes loginRise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+.login-brand, .login-hero, .login-hero-sub, .login-points li, .login-aside-foot,
+.login-card .login-head, .login-card .login-field, .login-card .login-btn, .login-card .login-help { animation: loginRise .55s cubic-bezier(.2,.7,.2,1) both; }
+.login-brand { animation-delay: .05s; } .login-hero { animation-delay: .12s; } .login-hero-sub { animation-delay: .2s; }
+.login-points li:nth-child(1) { animation-delay: .3s; } .login-points li:nth-child(2) { animation-delay: .4s; } .login-points li:nth-child(3) { animation-delay: .5s; }
+.login-aside-foot { animation-delay: .6s; }
+.login-card .login-head { animation-delay: .12s; } .login-card .login-field:nth-of-type(1) { animation-delay: .22s; }
+.login-card .login-field:nth-of-type(2) { animation-delay: .3s; } .login-card .login-btn { animation-delay: .38s; } .login-card .login-help { animation-delay: .46s; }
+.login-logo img { animation: fxFloat 6s ease-in-out infinite; }
+@keyframes fxFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+.login-points li > i { animation: fxIcon 3.6s ease-in-out infinite; }
+.login-points li:nth-child(2) > i { animation-delay: 1.2s; } .login-points li:nth-child(3) > i { animation-delay: 2.4s; }
+@keyframes fxIcon { 0%, 70%, 100% { transform: scale(1); } 85% { transform: scale(1.12); } }
+.login-dot { position: relative; }
+.login-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--ui-success); animation: fxLive 1.8s ease-out infinite; }
+@keyframes fxLive { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(3.2); opacity: 0; } }
+.login-card .login-btn { position: relative; overflow: hidden; }
+.login-card .login-btn:not(:disabled)::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 38%; background: rgba(255,255,255,.22);
+  transform: translateX(-140%) skewX(-18deg); animation: fxSheen 5.5s ease-in-out 1.6s infinite; pointer-events: none; }
+@keyframes fxSheen { 0% { transform: translateX(-140%) skewX(-18deg); } 22%, 100% { transform: translateX(380%) skewX(-18deg); } }
+
+@media (max-width: 860px) { .fx-pk { display: none; } .fx-pt:nth-of-type(n+9) { display: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .fx-nd, .fx-rp, .login-logo img, .login-points li > i, .login-dot::after, .login-card .login-btn::before,
+  .login-brand, .login-hero, .login-hero-sub, .login-points li, .login-aside-foot,
+  .login-card .login-head, .login-card .login-field, .login-card .login-btn, .login-card .login-help { animation: none !important; }
+  .fx-rp, .fx-pk, .fx-pt { display: none !important; }
+}
