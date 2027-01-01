@@ -719,7 +719,9 @@ export async function autoInputRun(env: Env, token: string, jobId: number, fetch
 export async function autoInputTotals(env: Env, token: string) {
 	const s = await gate(env, token);
 	const mine = new Set(s.profile.websites);
-	return { success: true, websites: s.profile.websites, rows: (await listTotals(env, s.username)).filter((r) => mine.has(r.website)) };
+	// `enabled` = saklar Auto Prediksi: OFF -> kartu Total Omset di menu Result disembunyikan browser (perintah pemilik 1 Jan 2027).
+	const [enabled, all] = await Promise.all([getEnabled(env, s.username), listTotals(env, s.username)]);
+	return { success: true, enabled, websites: s.profile.websites, rows: all.filter((r) => mine.has(r.website)) };
 }
 
 /** Tombol "Ambil ulang" di tabel Result: baca lagi menu Prediksi untuk satu baris yang gagal terbaca. Tidak menyentuh Kirim/Hitung. */
