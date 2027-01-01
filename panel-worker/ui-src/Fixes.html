@@ -305,8 +305,20 @@
   function setState(s) {
     state = s; root.setAttribute('data-state', s);
     try { localStorage.setItem(KEY, s === 'docked' ? 'docked' : 'fab'); } catch (e) {}
-    if (s === 'open') { render(); setTimeout(function () { try { input.focus(); } catch (e) {} }, 60); }
+    if (s === 'open') { if (!enabled) tab = 'bc'; setTab(tab); }
   }
+  // Tab AI | Broadcast. `auto` = dibuka panel sendiri (broadcast penting): TIDAK dianggap sudah dibaca sampai user menekan tombolnya.
+  var tab = 'ai';
+  function setTab(t, auto) {
+    tab = (t === 'bc' || !enabled) ? 'bc' : 'ai';
+    root.setAttribute('data-tab', tab);
+    document.getElementById('kdaTabAi').hidden = !enabled;
+    document.getElementById('kdaTabAi').setAttribute('aria-selected', tab === 'ai'); document.getElementById('kdaTabBc').setAttribute('aria-selected', tab === 'bc');
+    if (tab === 'ai') { render(); setTimeout(function () { try { input.focus(); } catch (e) {} }, 60); }
+    else if (window.KDBroadcast) window.KDBroadcast.shown(!!auto);
+  }
+  window.KDAssistant = { isOpen: function () { return state === 'open' && tab === 'bc'; }, openBroadcast: function (auto) { tab = 'bc'; if (state !== 'open') { state = 'open'; root.setAttribute('data-state', 'open'); } setTab('bc', auto); } };
+  root.querySelector('.kda-tabs').addEventListener('click', function (e) { var b = e.target.closest('[data-kda-tab]'); if (b) setTab(b.getAttribute('data-kda-tab')); });
   function esc(t) { return (typeof escapeHtml === 'function') ? escapeHtml(t) : String(t).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
   // Markdown ringan yang aman: escape dulu, baru **tebal**, `kode`, daftar.
   function md(text) {
@@ -383,7 +395,7 @@
   document.getElementById('kdaAttachX').addEventListener('click', function () { setImg(''); });
   function autosize() { input.style.height = 'auto'; input.style.height = Math.min(110, input.scrollHeight) + 'px'; }
 
-  document.getElementById('kdaOpen').addEventListener('click', function () { setState('open'); });
+  document.getElementById('kdaOpen').addEventListener('click', function () { if (window.KDBroadcast && window.KDBroadcast.unread()) tab = 'bc'; setState('open'); });
   document.getElementById('kdaHide').addEventListener('click', function (e) { e.stopPropagation(); setState('docked'); });
   document.getElementById('kdaDock').addEventListener('click', function () { setState('fab'); });
   document.getElementById('kdaMin').addEventListener('click', function () { setState('docked'); });
@@ -405,9 +417,172 @@
       google.script.run.withSuccessHandler(function (r) { enabled = !(r && r.success && r.enabled === false); kbVer = (r && r.kbVersion) || kbVer; var sub = document.getElementById('kdaSub'); if (sub && kbVer) sub.textContent = 'Paham panel · v' + kbVer; sync(); })
         .withFailureHandler(function () {}).assistantStatus(currentSessionToken);
     }
-    root.hidden = !enabled;
+    root.hidden = false; // AI nonaktif (atau akun BOT): gelembung tetap ada untuk tab Broadcast
+    if (!enabled && state === 'open' && tab === 'ai') setTab('bc');
   }
   root.setAttribute('data-state', state);
   setInterval(sync, 1200); sync();
+})();
+</script>
+
+<script>
+/* BROADCAST ADMIN + SAMBUNGAN REAL-TIME. Server hanya mengirim sinyal lewat WebSocket (/ws); isi diambil lewat /api (getBroadcasts).
+   WebSocket putus/diblokir jaringan -> dicek tiap 45 dtk sampai tersambung lagi. */
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var items = [], canSend = false, token = '', ws = null, wsOk = false, retry = 0, retryT = null, pongT = null, lastFetch = 0, fetching = false, again = false;
+  function esc(t) { return escapeHtml(String(t)); }
+  function link(t) { return esc(t).replace(/https:\/\/[^\s<>"']+/g, function (u) { return '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + u + '</a>'; }); }
+  function when(ms) { var w = new Date(ms + 7 * 3600e3).toISOString(), n = new Date(Date.now() + 7 * 3600e3).toISOString(); return (w.slice(0, 10) === n.slice(0, 10) ? 'Hari ini' : w.slice(8, 10) + '/' + w.slice(5, 7)) + ' ' + w.slice(11, 16) + ' WIB'; }
+  function unread() { return items.filter(function (b) { return !b.read; }).length; }
+  function notifKey() { return 'kd_bc_notif_' + String(currentUser || '').toLowerCase(); }
+
+  function paint() {
+    var n = unread();
+    document.querySelectorAll('[data-bc-badge]').forEach(function (b) { b.hidden = !n; b.textContent = n > 9 ? '9+' : n; });
+    $('bcTabN').hidden = !n; $('bcTabN').textContent = n;
+    $('bcReadAll').hidden = !n; $('bcForm').hidden = !canSend;
+    var t = document.title.replace(/^\(\d+\) /, ''); document.title = (n ? '(' + n + ') ' : '') + t;
+    var list = $('bcList'), open = {};
+    list.querySelectorAll('details[open]').forEach(function (d) { open[d.getAttribute('data-id')] = 1; });
+    list.innerHTML = items.length ? items.map(function (b) {
+      return '<article class="bc-item' + (b.read ? '' : ' is-new') + (b.important ? ' is-imp' : '') + '"><div class="bc-meta"><b>' + esc(b.by) + '</b><span>' + when(b.at) + '</span>'
+        + (b.important ? '<em>PENTING</em>' : '') + (b.read ? '' : '<em class="new">BARU</em>')
+        + (canSend ? '<button type="button" data-bc-del="' + b.id + '" title="Hapus broadcast" aria-label="Hapus broadcast"><i class="fa-regular fa-trash-can"></i></button>' : '') + '</div>'
+        + '<div class="bc-text">' + link(b.text) + '</div>'
+        + (b.readBy ? '<details data-id="' + b.id + '"' + (open[b.id] ? ' open' : '') + '><summary>Dibaca ' + b.readBy.length + ' dari ' + (b.readBy.length + b.unreadBy.length) + ' akun</summary><p><b>Sudah:</b> ' + (esc(b.readBy.join(', ')) || '-') + '</p><p><b>Belum:</b> ' + (esc(b.unreadBy.join(', ')) || '-') + '</p></details>' : '')
+        + '</article>';
+    }).join('') : '<div class="bc-empty">Belum ada broadcast dari admin.</div>';
+  }
+  function markRead() {
+    var ids = items.filter(function (b) { return !b.read; }).map(function (b) { return b.id; }); if (!ids.length) return;
+    var t = token;
+    items.forEach(function (b) { b.read = true; }); paint(); $('bcPop').hidden = true;
+    google.script.run.withSuccessHandler(function () {}).withFailureHandler(function () { if (t === token) load(); }).markBroadcastsRead(t, Math.max.apply(null, ids));
+  }
+  function announce() {
+    var seen = 0; try { seen = Number(localStorage.getItem(notifKey())) || 0; } catch (e) {}
+    var fresh = items.filter(function (b) { return !b.read && b.id > seen; }); if (!fresh.length) return;
+    try { localStorage.setItem(notifKey(), fresh[0].id); } catch (e) {}
+    if (window.KDAssistant && window.KDAssistant.isOpen()) return; // sedang dibuka: sudah terlihat di daftar
+    if (fresh.some(function (b) { return b.important; }) && window.KDAssistant) { $('bcPop').hidden = true; window.KDAssistant.openBroadcast(true); return; }
+    $('bcPopBy').textContent = 'Broadcast dari ' + fresh[0].by + (fresh.length > 1 ? ' (+' + (fresh.length - 1) + ' lagi)' : '');
+    $('bcPopText').textContent = fresh[0].text; $('bcPop').hidden = false;
+  }
+  function load() {
+    if (!token) return;
+    if (fetching) { again = true; return; }
+    fetching = true; lastFetch = Date.now(); var t = token;
+    var done = function () { fetching = false; if (again) { again = false; load(); } };
+    google.script.run.withSuccessHandler(function (r) {
+      if (t === token && r && r.success) {
+        items = r.items || []; canSend = !!r.canSend; $('bcText').maxLength = r.maxLen || 1000;
+        try { localStorage.setItem('kd_upd_sec', r.updateSec); } catch (e) {}
+        if (!unread()) $('bcPop').hidden = true;
+        paint(); announce();
+      }
+      done();
+    }).withFailureHandler(done).getBroadcasts(t);
+  }
+
+  function drop() { clearTimeout(retryT); clearTimeout(pongT); wsOk = false; var w = ws; ws = null; if (w) { w.onclose = w.onmessage = w.onopen = null; try { w.close(); } catch (e) {} } }
+  function lost() {
+    var was = wsOk; drop();
+    if (was && window.KDUpdate) window.KDUpdate.soon(); // deploy baru memutus semua socket -> cek versi sekarang
+    if (!token) return;
+    retry++; retryT = setTimeout(connect, Math.min(60000, 1500 * Math.pow(2, Math.min(retry, 6))) * (0.6 + Math.random() * 0.8));
+  }
+  function connect() {
+    drop(); if (!token || !('WebSocket' in window)) return;
+    try { ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/ws', ['kd', 't.' + token]); } catch (e) { lost(); return; }
+    ws.onopen = function () { wsOk = true; retry = 0; load(); }; // susul broadcast yang terkirim selama putus
+    ws.onmessage = function (e) { clearTimeout(pongT); pongT = null; if (e.data === 'pong') return; var d = {}; try { d = JSON.parse(e.data); } catch (x) {} if (d.t === 'bc') load(); };
+    ws.onclose = lost;
+  }
+  function ping() { if (!wsOk || !ws) return; try { ws.send('ping'); } catch (e) { lost(); return; } clearTimeout(pongT); pongT = setTimeout(lost, 10000); }
+  setInterval(ping, 45000);
+  window.addEventListener('online', function () { retry = 0; if (token) connect(); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden || !token) return; if (wsOk) ping(); else { retry = 0; connect(); load(); } });
+
+  function reset() { token = ''; drop(); items = []; canSend = false; retry = 0; $('bcText').value = ''; $('bcPop').hidden = true; paint(); }
+  setInterval(function () {
+    var app = $('app-container');
+    var t = (app && !app.hidden && app.style.display !== 'none' && typeof currentProfile !== 'undefined' && currentProfile) ? currentSessionToken : '';
+    if (t !== token) { reset(); token = t; if (t) { load(); connect(); } return; }
+    // Admin yang sedang membuka tab Broadcast: daftar pembaca ikut segar.
+    var watching = canSend && window.KDAssistant && window.KDAssistant.isOpen();
+    if (token && !document.hidden && Date.now() - lastFetch > (watching ? 15000 : wsOk ? Infinity : 45000)) load();
+  }, 1000);
+  window.addEventListener('kd:user-reset', reset);
+
+  $('bcReadAll').addEventListener('click', markRead);
+  $('bcPopX').addEventListener('click', function () { $('bcPop').hidden = true; });
+  $('bcPopOpen').addEventListener('click', function () { $('bcPop').hidden = true; if (window.KDAssistant) window.KDAssistant.openBroadcast(false); });
+  $('bcList').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-bc-del]'); if (!b || !confirm('Hapus broadcast ini dari semua akun?')) return;
+    b.disabled = true;
+    google.script.run.withSuccessHandler(function (r) { toast((r && r.message) || 'Gagal menghapus.'); load(); }).withFailureHandler(function (x) { b.disabled = false; toast('Gagal: ' + ((x && x.message) || x)); }).adminDeleteBroadcast(token, Number(b.getAttribute('data-bc-del')));
+  });
+  $('bcForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var text = $('bcText').value.trim(), btn = $('bcSend'); if (!text) { toast('Isi broadcast masih kosong.'); return; }
+    btn.disabled = true;
+    google.script.run.withSuccessHandler(function (r) { btn.disabled = false; toast((r && r.message) || 'Gagal mengirim.'); if (r && r.success) { $('bcText').value = ''; $('bcImportant').checked = false; load(); } })
+      .withFailureHandler(function (x) { btn.disabled = false; toast('Gagal: ' + ((x && x.message) || x)); }).adminSendBroadcast(token, text, $('bcImportant').checked);
+  });
+  window.KDBroadcast = { unread: unread, live: function () { return wsOk; }, shown: function (auto) { $('bcPop').hidden = true; paint(); if (canSend) load(); if (!auto) setTimeout(markRead, 1500); } };
+  paint();
+})();
+</script>
+
+<script>
+/* UPDATE OTOMATIS: bandingkan versi halaman ini dengan /version.json (file statis, tanpa kuota Worker). Beda -> hitung mundur -> muat ulang.
+   Menunggu (dibatasi) bila user sedang mengetik, ada popup terbuka, atau permintaan ke server belum selesai. */
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var KEY = 'kd_upd', cur = (document.querySelector('meta[name="kd-build"]') || {}).content || '';
+  if (!/^[0-9a-f]{12}$/.test(cur)) return;
+  var want = '', due = 0, over = 0, timer = null, lastKey = 0; // waktu dihitung dari jam, bukan jumlah detak: timer tab tersembunyi diperlambat browser
+  function mem() { try { return JSON.parse(sessionStorage.getItem(KEY) || 'null') || {}; } catch (e) { return {}; } }
+  if (mem().v === cur) { try { sessionStorage.removeItem(KEY); } catch (e) {} setTimeout(function () { toast('Panel sudah memakai versi terbaru.'); }, 1200); }
+  document.addEventListener('input', function (e) { if (e.isTrusted) lastKey = Date.now(); }, true);
+
+  function check() {
+    if (timer) return;
+    fetch('/version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+      var v = j && j.v; if (!/^[0-9a-f]{12}$/.test(v || '') || v === cur || timer) return;
+      var m = mem(); if (m.v === v && m.n >= 3 && Date.now() - m.at < 300000) return; // sudah dicoba 3x (server belum merata): tunggu 5 menit, jangan berputar
+      want = v;
+      var sec = 15; try { sec = Number(localStorage.getItem('kd_upd_sec')) || 15; } catch (e) {}
+      due = Date.now() + (Math.min(120, Math.max(3, sec)) + Math.random() * 4) * 1000; // sebar sedikit supaya semua user tidak memuat bersamaan
+      $('kdUpdBar').hidden = false; tick(); timer = setInterval(tick, 1000);
+    }).catch(function () {});
+  }
+  function busy() {
+    // 3 dtk tenang setelah kiriman terakhir: pengiriman beruntun (banyak website/batch) punya jeda di antara permintaannya.
+    if ((window.__kdInflight > 0 || Date.now() - (window.__kdLastWrite || 0) < 3000) && over < 180) return 'Menunggu proses yang sedang berjalan selesai…';
+    if (over >= 60) return '';
+    if (Date.now() - lastKey < 5000) return 'Menunggu Anda selesai mengetik…';
+    if (document.querySelector('.modal-shell.open:not(#maintenanceModal)')) return 'Simpan dulu isian yang terbuka. Memuat ulang paling lama ' + (60 - over) + ' dtk lagi.';
+    return '';
+  }
+  function tick() {
+    var left = Math.ceil((due - Date.now()) / 1000); over = -left;
+    if (left > 0) { $('kdUpdText').textContent = 'Memuat ulang otomatis dalam ' + left + ' dtk. Simpan isian Anda.'; return; }
+    var w = busy(); if (w) { $('kdUpdText').textContent = w; return; }
+    go();
+  }
+  function go() {
+    clearInterval(timer); $('kdUpdText').textContent = 'Memuat versi baru…'; $('kdUpdNow').disabled = true;
+    var m = mem(); try { sessionStorage.setItem(KEY, JSON.stringify({ v: want, n: m.v === want ? (m.n || 0) + 1 : 1, at: Date.now() })); } catch (e) {}
+    try { window.dispatchEvent(new CustomEvent('kd:before-update')); } catch (e) {}
+    var done = false, reload = function () { if (!done) { done = true; location.reload(); } };
+    // cache:'reload' = setara Ctrl+F5: halaman (semua CSS & JS ada di dalamnya) diambil ulang dari server dan menimpa cache browser.
+    fetch(location.pathname, { cache: 'reload' }).then(function (r) { return r.text(); }).then(reload, reload); setTimeout(reload, 8000);
+  }
+  $('kdUpdNow').addEventListener('click', go);
+  setInterval(check, 60000); setTimeout(check, 5000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) check(); });
+  window.KDUpdate = { soon: function () { [2000, 10000, 25000].forEach(function (ms) { setTimeout(check, ms + Math.random() * 1500); }); } };
 })();
 </script>

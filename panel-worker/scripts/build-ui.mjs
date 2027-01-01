@@ -4,6 +4,7 @@
 // - Scripts.html: <script>...</script>  (uses google.script.run)
 //
 // We inline Styles + Scripts and prepend a google.script.run -> fetch('/api') shim.
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
@@ -38,6 +39,10 @@ const ARG_MAP = {
 	sendToPanelZOnly: ["market", "angka", "token"],
 	adminListUsers: ["token"],
 	adminSaveUser: ["token", "data"],
+	getBroadcasts: ["token"],
+	markBroadcastsRead: ["token", "upTo"],
+	adminSendBroadcast: ["token", "text", "important"],
+	adminDeleteBroadcast: ["token", "id"],
 	adminBulkSetMenus: ["token", "usernames", "menus", "mode"],
 	adminDeleteUser: ["token", "targetUsername"],
 	adminResetUserLock: ["token", "targetUsername"],
@@ -173,7 +178,7 @@ const ARG_MAP = {
 
 // Aksi BACA murni (tidak mengubah data, tidak memicu kerja latar) -> aman diulang otomatis oleh shim bila gagal sesaat.
 const RETRY_READ_ACTIONS = Object.fromEntries([
-	"getBootstrapData", "getDashboardData", "homeInsights", "getLivePanelData", "getCurrentUserProfile",
+	"getBroadcasts", "getBootstrapData", "getDashboardData", "homeInsights", "getLivePanelData", "getCurrentUserProfile",
 	"adminListUsers", "adminListActiveSessions", "adminGetSystemSettings", "adminErrorList", "adminGetMasterData", "shioMapGet",
 	"adminGetIntegrations", "adminListSites", "autoInputGetState", "autoInputTotals", "autoInputAlerts", "autoInputTotoLog",
 	"autoInputJobStatus", "getPredictionStatusData", "investGetConfig", "investGetWarnings", "pgaPendingStatus", "wdListedGetList",
@@ -224,6 +229,8 @@ const shim = `<script>
       var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 180000) : null;
       var canRetry = !!RETRY_OK[fn] && n < RETRY_DELAYS.length;
       var again = function () { setTimeout(function () { go(n + 1); }, RETRY_DELAYS[n]); };
+      var settled = function () { window.__kdInflight--; if (!RETRY_OK[fn]) window.__kdLastWrite = Date.now(); };
+      window.__kdInflight = (window.__kdInflight || 0) + 1; // update otomatis menunggu permintaan yang sedang jalan
       fetch(API, {
         method: "POST",
         credentials: "same-origin",
@@ -232,6 +239,7 @@ const shim = `<script>
         signal: ctrl ? ctrl.signal : undefined,
       })
         .then(function (r) { return r.text().then(function (t) { return { status: r.status, text: t }; }); })
+        .then(function (x) { settled(); return x; }, function (e) { settled(); throw e; })
         .then(function (res) {
           if (timer) clearTimeout(timer);
           var t = res.text, data, parsed = true;
@@ -431,7 +439,7 @@ copyFileSync(resolve(root, "node_modules/animejs/lib/anime.min.js"), resolve(out
 // Cache aset statis (dulu: validasi ulang tiap kunjungan). Logo/ikon jarang berubah -> 1 hari; skrip bot Live Chat selalu segar.
 writeFileSync(
 	resolve(outDir, "_headers"),
-	["/vendor/*", "  Cache-Control: public, max-age=2592000, immutable", "/*.svg", "  Cache-Control: public, max-age=86400", "/logo.png", "  Cache-Control: public, max-age=86400", "/favicon.png", "  Cache-Control: public, max-age=86400", "/daylivechat-autobot.js", "  Cache-Control: no-cache", ""].join("\n"),
+	["/vendor/*", "  Cache-Control: public, max-age=2592000, immutable", "/*.svg", "  Cache-Control: public, max-age=86400", "/logo.png", "  Cache-Control: public, max-age=86400", "/favicon.png", "  Cache-Control: public, max-age=86400", "/version.json", "  Cache-Control: no-store", "/daylivechat-autobot.js", "  Cache-Control: no-cache", ""].join("\n"),
 	"utf8",
 );
 // Bot Live Chat untuk BOOKMARKLET (tanpa Tampermonkey, tanpa file di laptop): kode yang sama dengan userscript,
@@ -443,5 +451,14 @@ writeFileSync(
 	const wrapped = `(function(){var f=document.getElementById("dgb-fab");if(window.__dgbLoaded||f){if(f)f.click();return;}window.__dgbLoaded=1;\n${shim}\n${body}\n})();`;
 	writeFileSync(resolve(outDir, "daylivechat-autobot.js"), wrapped, "utf8");
 }
+// Sidik jari versi: panel yang terbuka membandingkan miliknya dengan /version.json (file statis, tidak memakai kuota Worker) lalu memuat
+// ulang sendiri bila beda. Dihitung dari ISI halaman: deploy yang hanya mengubah server tidak memaksa refresh (logika server langsung berlaku).
+if (!out.includes('content="__KD_BUILD__"')) {
+	console.error('ERROR: <meta name="kd-build" content="__KD_BUILD__"> hilang dari Index.html (dipakai update otomatis).');
+	process.exit(1);
+}
+const build = createHash("sha256").update(out).digest("hex").slice(0, 12);
+out = out.replace('content="__KD_BUILD__"', `content="${build}"`);
+writeFileSync(resolve(outDir, "version.json"), JSON.stringify({ v: build }), "utf8");
 writeFileSync(resolve(outDir, "index.html"), out, "utf8");
 console.log("OK -> public/index.html (" + out.length + " bytes)");

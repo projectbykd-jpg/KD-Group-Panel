@@ -41,8 +41,16 @@
 		{
 			"tag": "v2",
 			"deleted_classes": ["LivechatBotDO"]
+		},
+		{
+			"tag": "v3",
+			"new_sqlite_classes": ["LiveHub"]
 		}
 	],
+	// LiveHub: WebSocket real-time untuk Broadcast (src/lib/hub.ts). Kelas sqlite = tersedia di paket gratis.
+	"durable_objects": {
+		"bindings": [{ "name": "HUB", "class_name": "LiveHub" }]
+	},
 	// CRON_KEY BUKAN di sini lagi -- disimpan sebagai secret Cloudflare (lihat
 	// src/secrets.d.ts & langkah "Sinkron secret" di .github/workflows/deploy.yml).
 	"vars": {
@@ -54,7 +62,7 @@
 		"directory": "./public/",
 		"binding": "ASSETS",
 		"not_found_handling": "single-page-application",
-		"run_worker_first": ["/api", "/health", "/__cron", "/__scheduled", "/img", "/public/news", "/public/news-sitemap.xml", "/public/news-feed.xml", "/public/news-export"]
+		"run_worker_first": ["/api", "/ws", "/health", "/__cron", "/__scheduled", "/img", "/public/news", "/public/news-sitemap.xml", "/public/news-feed.xml", "/public/news-export"]
 	},
 	"triggers": {
 		"crons": ["*/5 * * * *", "* * * * *"]

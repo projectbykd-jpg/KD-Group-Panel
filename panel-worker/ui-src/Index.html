@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>KD-Agent</title>
+  <meta name="kd-build" content="__KD_BUILD__">
   <!-- Critical boot guard: cegah FOUC/raw HTML berkedip sebelum CSS + session UI siap. -->
   <style id="kd-boot-guard">
     html.kd-booting body { visibility: hidden !important; }
@@ -1897,7 +1898,17 @@
   </div>
 
   <!-- ASISTEN KD: chat bantuan melayang (tampil setelah login, bukan untuk role BOT) -->
-  <div id="kd-assistant" data-state="fab" hidden>
+  <div id="bcPop" class="bc-pop" role="status" hidden>
+    <div class="bc-pop-head"><i class="fa-solid fa-bullhorn"></i><b id="bcPopBy"></b><button type="button" id="bcPopX" aria-label="Tutup">&times;</button></div>
+    <div class="bc-pop-text" id="bcPopText"></div>
+    <button type="button" class="bc-btn" id="bcPopOpen">BACA</button>
+  </div>
+  <div id="kdUpdBar" class="kd-upd" role="status" hidden>
+    <i class="fa-solid fa-arrows-rotate"></i>
+    <span><b>Versi baru panel tersedia.</b> <span id="kdUpdText"></span></span>
+    <button type="button" class="bc-btn" id="kdUpdNow">MUAT SEKARANG</button>
+  </div>
+  <div id="kd-assistant" data-state="fab" data-tab="ai" hidden>
     <section class="kda-panel" role="dialog" aria-label="Asisten KD" aria-modal="false">
       <header class="kda-head">
         <img src="/ASSIST.svg" width="38" height="38" alt="" decoding="async">
@@ -1905,6 +1916,19 @@
         <button type="button" class="kda-iconbtn" id="kdaClear" title="Hapus percakapan" aria-label="Hapus percakapan"><i class="fa-regular fa-trash-can"></i></button>
         <button type="button" class="kda-iconbtn kda-min" id="kdaMin" title="Sembunyikan" aria-label="Sembunyikan Asisten KD">&minus;</button>
       </header>
+      <div class="kda-tabs" role="tablist">
+        <button type="button" role="tab" id="kdaTabAi" data-kda-tab="ai"><i class="fa-solid fa-robot"></i> AI</button>
+        <button type="button" role="tab" id="kdaTabBc" data-kda-tab="bc"><i class="fa-solid fa-bullhorn"></i> Broadcast <span class="kda-tab-n" id="bcTabN" hidden></span></button>
+      </div>
+      <form class="bc-form" id="bcForm" hidden>
+        <textarea id="bcText" rows="3" placeholder="Tulis informasi untuk semua user…" aria-label="Isi broadcast"></textarea>
+        <div class="bc-form-row">
+          <label><input type="checkbox" id="bcImportant"> Penting (langsung terbuka di layar user)</label>
+          <button type="submit" id="bcSend" class="bc-btn"><i class="fa-solid fa-paper-plane"></i> KIRIM</button>
+        </div>
+      </form>
+      <div class="bc-list" id="bcList" aria-live="polite"></div>
+      <button type="button" class="bc-btn bc-readall" id="bcReadAll" hidden><i class="fa-solid fa-check"></i> SAYA SUDAH BACA</button>
       <div class="kda-msgs" id="kdaMsgs" aria-live="polite"></div>
       <div class="kda-chips" id="kdaChips"></div>
       <div class="kda-attach" id="kdaAttach" hidden><img id="kdaAttachImg" alt="Screenshot terlampir"><span>Screenshot terlampir</span><button type="button" id="kdaAttachX" aria-label="Hapus screenshot">&times;</button></div>
@@ -1918,9 +1942,10 @@
     </section>
     <div class="kda-fab">
       <button type="button" class="kda-fab-main" id="kdaOpen" aria-label="Buka Asisten KD" title="Tanya Asisten KD"><img src="/ASSIST.svg" width="60" height="60" alt="" decoding="async"></button>
+      <span class="kda-badge" data-bc-badge hidden></span>
       <button type="button" class="kda-fab-min" id="kdaHide" aria-label="Sembunyikan ke tepi kanan" title="Sembunyikan">&minus;</button>
     </div>
-    <button type="button" class="kda-dock" id="kdaDock" aria-label="Tampilkan Asisten KD" title="Tampilkan Asisten KD"><i class="fa-solid fa-chevron-left"></i><img src="/ASSIST.svg" width="26" height="26" alt="" decoding="async"></button>
+    <button type="button" class="kda-dock" id="kdaDock" aria-label="Tampilkan Asisten KD" title="Tampilkan Asisten KD"><i class="fa-solid fa-chevron-left"></i><img src="/ASSIST.svg" width="26" height="26" alt="" decoding="async"><span class="kda-badge" data-bc-badge hidden></span></button>
   </div>
 
   <?!= include('Scripts'); ?>

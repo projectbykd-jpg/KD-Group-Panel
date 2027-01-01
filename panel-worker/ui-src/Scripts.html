@@ -985,6 +985,7 @@
         document.documentElement.classList.add('kd-resume'); setTimeout(() => document.documentElement.classList.remove('kd-resume'), 800);   // refresh: tanpa fade awal
         applyAuthenticatedSession(cachedProfile, currentSessionToken);
         window.__sessionCacheShown = true;
+        setTimeout(musicAfterUpdate, 1000);
       }
 
       const verifyBootstrap = (attempt) => {
@@ -6379,12 +6380,12 @@
       else return '';
       return /^[A-Za-z0-9_-]{11}$/.test(v) ? 'https://www.youtube.com/watch?v=' + v : '';
     }
-    function musicSrc(url) {
+    function musicSrc(url, start) {
       // enablejsapi: supaya panel bisa menjeda/melanjutkan lewat postMessage saat pindah menu (tanpa skrip luar).
       const q = 'autoplay=1&rel=0&playsinline=1&enablejsapi=1&origin=' + encodeURIComponent(location.origin);
       const l = /[?&]list=([A-Za-z0-9_-]+)/.exec(url);
       if (url.indexOf('/playlist?') > 0 && l) return 'https://www.youtube-nocookie.com/embed/videoseries?list=' + l[1] + '&' + q;
-      return 'https://www.youtube-nocookie.com/embed/' + url.slice(-11) + '?' + q;
+      return 'https://www.youtube-nocookie.com/embed/' + url.slice(-11) + '?' + q + (start > 0 ? '&start=' + Math.floor(start) : '');
     }
     function musicFmtDur(sec) { const t = Math.round(Number(sec) || 0); if (!t) return ''; const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), d = String(t % 60).padStart(2, '0'); return h ? h + ':' + String(m).padStart(2, '0') + ':' + d : m + ':' + d; }
     function musicIsAdmin() { return String((currentProfile && currentProfile.role) || '').toUpperCase() === 'ADMIN'; }
@@ -6516,7 +6517,15 @@
         musicPaintInfo();
       }).withFailureHandler(e => { done(); musicPaintHits('Pencarian gagal: ' + escapeHtml((e && e.message) || e)); }).searchMusic(currentSessionToken, q);
     }
-    function musicStart(url, name, auto) {
+    // Update otomatis memuat ulang panel: lagu yang sedang jalan dilanjutkan dari detik yang sama (browser bisa meminta klik play sekali).
+    let musicSec = 0;
+    window.addEventListener('kd:before-update', () => { if (!musicNowUrl) return; try { sessionStorage.setItem('kd_music_resume', JSON.stringify({ u: musicNowUrl, n: musicNowName, s: musicSec, by: currentUser, at: Date.now() })); } catch (e) {} });
+    function musicAfterUpdate() {
+      let r = null; try { r = JSON.parse(sessionStorage.getItem('kd_music_resume') || 'null'); sessionStorage.removeItem('kd_music_resume'); } catch (e) {}
+      if (!r || Date.now() - r.at > 60000 || r.by !== currentUser || !menuAllowed('music') || musicNowUrl) return;
+      const url = musicNormalize(r.u); if (url) musicStart(url, r.n, true, Number(r.s) || 0);
+    }
+    function musicStart(url, name, auto, startSec) {
       const stage = document.getElementById('musicStage'); if (!stage) return;
       const host = musicHost();
       let f = document.getElementById('musicFrame');
@@ -6529,7 +6538,8 @@
         f.addEventListener('load', musicListen);
         document.getElementById('musicFloatVid').appendChild(f);
       }
-      f.src = musicSrc(url);
+      musicSec = startSec || 0;
+      f.src = musicSrc(url, startSec);
       musicEndTimer && clearTimeout(musicEndTimer); musicEndTimer = null; musicEndedUrl = '';
       musicRecent = [url].concat(musicRecent.filter(x => x !== url)).slice(0, 30);
       stage.classList.add('is-playing');
@@ -6637,6 +6647,7 @@
       const f = document.getElementById('musicFrame'); if (!f || e.source !== f.contentWindow) return;
       let d; try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch (x) { return; }
       if (!d || typeof d !== 'object') return;
+      if (d.info && typeof d.info.currentTime === 'number') musicSec = d.info.currentTime;
       let st = null;
       if (d.event === 'onStateChange') st = Number(d.info);
       else if (d.event === 'infoDelivery' && d.info && typeof d.info.playerState === 'number') st = d.info.playerState;
