@@ -45,11 +45,15 @@
 		{
 			"tag": "v3",
 			"new_sqlite_classes": ["LiveHub"]
+		},
+		{
+			"tag": "v4",
+			"new_sqlite_classes": ["MediaVault"]
 		}
 	],
-	// LiveHub: WebSocket real-time untuk Broadcast (src/lib/hub.ts). Kelas sqlite = tersedia di paket gratis.
+	// LiveHub: WebSocket real-time Broadcast & KD Chat (src/lib/hub.ts). MediaVault: byte foto/video chat (src/lib/media-vault.ts). Kelas sqlite = tersedia di paket gratis.
 	"durable_objects": {
-		"bindings": [{ "name": "HUB", "class_name": "LiveHub" }]
+		"bindings": [{ "name": "HUB", "class_name": "LiveHub" }, { "name": "MEDIA", "class_name": "MediaVault" }]
 	},
 	// CRON_KEY BUKAN di sini lagi -- disimpan sebagai secret Cloudflare (lihat
 	// src/secrets.d.ts & langkah "Sinkron secret" di .github/workflows/deploy.yml).
@@ -62,7 +66,7 @@
 		"directory": "./public/",
 		"binding": "ASSETS",
 		"not_found_handling": "single-page-application",
-		"run_worker_first": ["/api", "/ws", "/health", "/__cron", "/__scheduled", "/img", "/public/news", "/public/news-sitemap.xml", "/public/news-feed.xml", "/public/news-export"]
+		"run_worker_first": ["/api", "/ws", "/chat/*", "/health", "/__cron", "/__scheduled", "/img", "/public/news", "/public/news-sitemap.xml", "/public/news-feed.xml", "/public/news-export"]
 	},
 	"triggers": {
 		"crons": ["*/5 * * * *", "* * * * *"]

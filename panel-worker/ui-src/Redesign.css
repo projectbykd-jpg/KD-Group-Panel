@@ -1940,8 +1940,6 @@ html.kd-resume .fade-in, html.kd-resume .admin-panel.active { animation-duration
 .kda-tab-n[hidden], .kda-badge[hidden] { display: none; }
 .kda-fab .kda-badge { position: absolute; top: -4px; right: -4px; min-width: 22px; height: 22px; border: 2px solid var(--ui-bg); pointer-events: none; }
 .kda-dock .kda-badge { position: absolute; top: -8px; left: -8px; }
-#kd-assistant[data-tab="bc"] :is(.kda-msgs, .kda-chips, .kda-attach, .kda-form, .kda-foot, #kdaClear) { display: none !important; }
-#kd-assistant[data-tab="ai"] :is(.bc-form, .bc-list, .bc-readall) { display: none !important; }
 .bc-form { padding: 10px 12px; border-bottom: 1px solid var(--ui-line); display: flex; flex-direction: column; gap: 8px; }
 .bc-form[hidden], .bc-readall[hidden] { display: none !important; }
 .bc-form textarea { width: 100%; resize: vertical; min-height: 64px; max-height: 180px; padding: 8px 10px; background: var(--ui-surface-2) !important; border: 1px solid var(--ui-line-strong) !important; border-radius: 10px !important; color: var(--ui-text) !important; font-size: 13px !important; }

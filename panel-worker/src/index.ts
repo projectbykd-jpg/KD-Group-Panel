@@ -10,7 +10,9 @@ import { adminGetMasterData, adminSaveMasterData, shioMapGet, adminGetIntegratio
 import { assistantAsk, assistantClearGaps, assistantGetConfig, assistantModels, assistantSaveConfig, assistantStatus, assistantTest } from "./api/assistant";
 import { CORS_HEADERS, json } from "./lib/respond";
 import { adminDeleteBroadcast, adminSendBroadcast, getBroadcasts, markBroadcastsRead } from "./api/broadcast";
+import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatGroupUpdate, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPrune, chatRead, chatSend, chatUploadStart } from "./api/chat";
 import { openLiveSocket } from "./lib/hub";
+export { MediaVault } from "./lib/media-vault"; // Durable Object (binding MEDIA)
 export { LiveHub } from "./lib/hub"; // Durable Object (binding HUB di wrangler.jsonc)
 import { loadSession, migrateKvSessionsOnce, pruneExpiredSessions } from "./lib/session";
 import { getTurso } from "./lib/turso";
@@ -197,6 +199,7 @@ async function dailyPrune(env: Env): Promise<number | "skip"> {
 	await pruneAutoPrediksiHistory(env).catch(cronFail(env, "prune auto prediksi")); // job & catatan Toto Macau: simpan N hari (bawaan 7)
 	await pruneErrorLog(env).catch(() => {}); // log Error & Bug: simpan N hari (sys_errorlog_days)
 	await pruneAdminNotify(env).catch(() => {}); // antrean notifikasi admin: buang yang terkirim > 14 hari
+	await chatPrune(env).catch(cronFail(env, "prune KD Chat")); // pesan & foto/video chat lewat masa simpan
 	return pruneActivityLogCron(env).catch(() => 0);
 }
 
@@ -222,6 +225,17 @@ const ROUTES: Record<string, Handler> = {
 	sendToPanelZOnly: (env, b) => sendToPanelZOnly(env, s(b.token), s(b.market), s(b.angka)),
 
 	// live / profil
+	// KD Chat
+	chatList: (env, b) => chatList(env, s(b.token), b.all),
+	chatMessages: (env, b) => chatMessages(env, s(b.token), b.conv, b.before),
+	chatRead: (env, b) => chatRead(env, s(b.token), b.conv, b.upTo),
+	chatSend: (env, b) => chatSend(env, s(b.token), b.conv, b.body),
+	chatUploadStart: (env, b) => chatUploadStart(env, s(b.token), b.conv, b.mime, b.size),
+	chatOpenDm: (env, b) => chatOpenDm(env, s(b.token), b.user),
+	chatCreateGroup: (env, b) => chatCreateGroup(env, s(b.token), b.name, b.users),
+	chatGroupUpdate: (env, b) => chatGroupUpdate(env, s(b.token), b.conv, b.op, b.value),
+	chatDeleteMessage: (env, b) => chatDeleteMessage(env, s(b.token), b.id),
+	chatDeleteConv: (env, b) => chatDeleteConv(env, s(b.token), b.conv),
 	getBroadcasts: (env, b) => getBroadcasts(env, s(b.token)),
 	markBroadcastsRead: (env, b) => markBroadcastsRead(env, s(b.token), b.upTo),
 	adminSendBroadcast: (env, b) => adminSendBroadcast(env, s(b.token), b.text, b.important),
@@ -435,6 +449,7 @@ export default {
 	async fetch(request, rawEnv, ctx): Promise<Response> {
 		const env = withD1ReadRetry(rawEnv); // galat sementara D1 pada query baca diulang otomatis (lib/d1-retry.ts)
 		const url = new URL(request.url);
+		if (url.pathname.startsWith("/chat/")) return chatMediaRequest(request, env);
 		if (url.pathname === "/ws") return openLiveSocket(request, env);
 		// Data master (jadwal, shio, pasaran) & batas jaringan dari Admin > Data Master / Pengaturan Sistem. Cache 15 dtk.
 		await loadMasterData(env);

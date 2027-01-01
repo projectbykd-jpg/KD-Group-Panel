@@ -3,6 +3,7 @@
 // Runtime types generated with workerd@1.20260907.1 2026-09-07 
 interface __BaseEnv_Env {
 	HUB: DurableObjectNamespace;
+	MEDIA: DurableObjectNamespace;
 	SESS: KVNamespace;
 	DB: D1Database;
 	ASSETS: Fetcher;
