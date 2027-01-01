@@ -498,7 +498,7 @@ export async function lapMotionImport(
 // LAP MOTION -- TARIK DATA ALA APPS SCRIPT (skrip Google Sheets pemilik)
 // Skrip Console di tab Motion (browser, karena Motion sering menolak IP server) mengerjakan persis cara Apps Script:
 //   - Ringkasan total Paid / Create / WD dari API (limit 1, dibaca dari data_optional)
-//   - Rekap per vendor (deposit: filter above/below 100k; withdraw: menurut tanggal create atau paid)
+//   - Total Below/Above 100K + Rekap per vendor (deposit: tiap vendor aktif dua baris Below/Above 100K, kolom Paid-Paid & Create-Paid; withdraw: satu baris, kolom menurut paid dan create)
 //   - Detail Error Deposit: transaksi Pending / belum Paid dan Beda Tanggal (create != paid atau di luar periode)
 //   - Detail Withdraw PGA
 // Server hanya memvalidasi + menyimpan (modul motionApiSum / motionVendor / motionErrDp / motionWdDetail per website).
@@ -521,26 +521,27 @@ export async function lapMotionVendorImport(env: Env, token: string, startDate: 
 	if (!kind) return { success: false, message: "Bagian tidak dikenal." };
 	const site = pickSite(s.profile, website);
 	const d = (data && typeof data === "object" ? data : {}) as Rec;
-	const incoming = (Array.isArray(d.vendors) ? d.vendors : []).slice(0, 120) as Rec[];
+	const incoming = (Array.isArray(d.vendors) ? d.vendors : []).slice(0, 250) as Rec[];
 	const load = async (m: string) => ((await lapLoadResultsModules(env, s.username, [m], site))[m] as Rec[] | undefined) ?? [];
 	const sum: Rec = { ...((await load("motionApiSum"))[0] ?? {}), range: startDate + "|" + endDate, gameId: cap(d.gameId, 40) };
 	const tot = (d.total && typeof d.total === "object" ? d.total : {}) as Rec;
 	const failed = Math.max(0, Math.min(9999, Number(d.failedPages) || 0));
-	// Rekap per vendor: satu tabel; bagian Deposit mengisi kolom deposit, bagian Withdraw mengisi kolom withdraw (baris yang sama).
-	const key = (v: Rec) => `${cap(v.vendorId, 40)}|${v.d === "above" ? "above" : v.d === "below" ? "below" : ""}|${v.w === "create" ? "create" : "paid"}`;
-	const rows = new Map<string, Rec>((await load("motionVendor")).map((r) => [key(r), r]));
-	for (const v of incoming) {
-		const k = key(v);
-		const cur = rows.get(k) ?? {};
-		const base = { ...cur, name: cap(v.name, 60), vendorId: cap(v.vendorId, 40), d: v.d === "above" ? "above" : v.d === "below" ? "below" : "", w: v.w === "create" ? "create" : "paid" };
-		rows.set(k, kind === "deposit"
-			? { ...base, paidRec: cell(v.paidRec), paidAmt: cell(v.paidAmt), createRec: cell(v.createRec), createAmt: cell(v.createAmt) }
-			: { ...base, wdRec: cell(v.wdRec), wdAmt: cell(v.wdAmt) });
-	}
+	// Rekap per vendor: satu modul; kategori "below"/"above" = baris deposit, "wd" = baris withdraw.
+	// Tiap bagian MENGGANTI barisnya sendiri (vendor yang sudah dihapus dari Setting tidak tertinggal) dan menjaga baris bagian lain.
+	const isDep = (r: Rec) => r.cat === "below" || r.cat === "above";
+	const mine = kind === "deposit" ? isDep : (r: Rec) => r.cat === "wd";
+	const fresh: Rec[] = incoming
+		.filter((v) => (kind === "deposit" ? v.cat === "below" || v.cat === "above" : v.cat === "wd"))
+		.map((v) => ({
+			name: cap(v.name, 60), vendorId: cap(v.vendorId, 40), cat: cap(v.cat, 5),
+			paidRec: cell(v.paidRec), paidAmt: cell(v.paidAmt), createRec: cell(v.createRec), createAmt: cell(v.createAmt),
+		}));
 	const toSave: Record<string, unknown[]> = {};
 	if (kind === "deposit") {
 		sum.paidRecords = cell(tot.paidRecords); sum.paidAmount = cell(tot.paidAmount);
 		sum.createRecords = cell(tot.createRecords); sum.createAmount = cell(tot.createAmount);
+		sum.belowRecords = cell(tot.belowRecords); sum.belowAmount = cell(tot.belowAmount);
+		sum.aboveRecords = cell(tot.aboveRecords); sum.aboveAmount = cell(tot.aboveAmount);
 		sum.atDp = tsNow();
 		sum.failedDp = failed;
 		toSave.motionErrDp = (Array.isArray(d.errRows) ? (d.errRows as Rec[]) : []).slice(0, DETAIL_MAX).map((r) => ({
@@ -555,15 +556,15 @@ export async function lapMotionVendorImport(env: Env, token: string, startDate: 
 			amount: num(r.amount), createdAt: cap(r.createdAt, 30), payout: cap(r.payout, 80),
 		}));
 	}
-	toSave.motionVendor = [...rows.values()];
+	toSave.motionVendor = [...(await load("motionVendor")).filter((r) => !mine(r)), ...fresh];
 	toSave.motionApiSum = [sum];
 	await lapSaveResults(env, s.username, toSave, site);
 	const detail = (toSave.motionErrDp ?? toSave.motionWdDetail).length;
 	const label = kind === "deposit" ? "deposit" : "withdraw";
 	const where = site ? ` [${siteBrand(site) ?? site}]` : "";
-	await logActivity(env, s.username, "LAP MOTION", `Tarik data ala Apps Script (${label}) ${startDate}..${endDate}${where} — ${incoming.length} vendor, ${detail} baris detail${failed ? `, ${failed} halaman gagal` : ""}`, "BERHASIL", "");
-	await recordLapImport(env, s.username, "motion", startDate, endDate, `Apps Script ${label} · ${incoming.length} vendor · ${detail} detail${failed ? ` · ${failed} halaman gagal` : ""}`, site);
-	return { success: true, vendors: incoming.length, detail, failed, part: kind, website: site };
+	await logActivity(env, s.username, "LAP MOTION", `Tarik data ala Apps Script (${label}) ${startDate}..${endDate}${where} — ${fresh.length} baris vendor, ${detail} baris detail${failed ? `, ${failed} halaman gagal` : ""}`, "BERHASIL", "");
+	await recordLapImport(env, s.username, "motion", startDate, endDate, `Apps Script ${label} · ${fresh.length} baris vendor · ${detail} detail${failed ? ` · ${failed} halaman gagal` : ""}`, site);
+	return { success: true, vendors: fresh.length, detail, failed, part: kind, website: site };
 }
 
 // =========================================================================

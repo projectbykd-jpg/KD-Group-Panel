@@ -35,27 +35,29 @@ beforeEach(async () => {
 });
 
 describe("normMotionCfg", () => {
-	it("membaca vendor {n,i,d,w}, membuang baris rusak/kembar, menormalkan filter", () => {
+	it("hanya menyimpan nama, ID, status; membuang baris rusak dan ID kembar", () => {
 		const { cfg, json } = normMotionCfg({
 			gameId: "682e8b3daa0a12f996e44110",
 			vendors: [
-				{ n: "Vendor A", i: "101", d: "Above 100k", w: "CREATE" },
-				{ n: "Vendor A", i: "101", d: "below", w: "paid" }, // vendor sama, filter lain -> boleh
-				{ n: "Vendor A", i: "101", d: "above", w: "create" }, // kembar persis -> dibuang
-				{ n: "", i: "102" }, { n: "Tanpa id", i: "" }, { n: "Id aneh", i: "a b" },
-				{ n: "Semua", i: "103", d: "apa saja", w: "x" },
+				{ n: "Vendor A", i: "101", a: true },
+				{ n: "Vendor A lagi", i: "101" }, // ID kembar -> dibuang
+				{ n: "Mati", i: "102", a: false },
+				{ n: "Mati2", i: "104", a: "Nonaktif" },
+				{ n: "", i: "105" }, { n: "Tanpa id", i: "" }, { n: "Id aneh", i: "a b" },
+				{ n: "Lama", i: "103", d: "above", w: "create" }, // bentuk lama (d/w) tetap terbaca, d/w diabaikan
 			],
 		});
 		expect(cfg.vendors).toEqual([
-			{ n: "Vendor A", i: "101", d: "above", w: "create" },
-			{ n: "Vendor A", i: "101", d: "below", w: "paid" },
-			{ n: "Semua", i: "103", d: "", w: "paid" },
+			{ n: "Vendor A", i: "101", a: true },
+			{ n: "Mati", i: "102", a: false },
+			{ n: "Mati2", i: "104", a: false },
+			{ n: "Lama", i: "103", a: true },
 		]);
 		expect(JSON.parse(json).gameId).toBe("682e8b3daa0a12f996e44110");
 	});
-	it("Game ID asal-asalan ditolak; semua kosong = string kosong; JSON lama bisa dibaca ulang", () => {
+	it("Game ID asal-asalan ditolak; semua kosong = string kosong; JSON bisa dibaca ulang", () => {
 		expect(normMotionCfg({ gameId: "x;drop table", vendors: [] })).toMatchObject({ json: "", cfg: { gameId: "" } });
-		expect(normMotionCfg(normMotionCfg({ vendors: [{ n: "A", i: "1" }] }).json).cfg.vendors).toEqual([{ n: "A", i: "1", d: "", w: "paid" }]);
+		expect(normMotionCfg(normMotionCfg({ vendors: [{ n: "A", i: "1" }] }).json).cfg.vendors).toEqual([{ n: "A", i: "1", a: true }]);
 	});
 	it("maksimal 120 vendor", () => {
 		const vendors = Array.from({ length: 150 }, (_, i) => ({ n: "V" + i, i: String(i + 1) }));
@@ -66,7 +68,7 @@ describe("normMotionCfg", () => {
 describe("Setting Vendor Motion", () => {
 	it("tersimpan per website, kembali ke browser, tidak menimpa bila tidak dikirim", async () => {
 		const tok = await login(["HUGO", "FOLA"]);
-		const v = [{ n: "A", i: "1", d: "above", w: "paid" }, { n: "B", i: "2", d: "", w: "create" }];
+		const v = [{ n: "A", i: "1", a: true }, { n: "B", i: "2", a: false }];
 		await lapSaveConfig(env, tok, { adminSites: [{ website: "HUGO", motionCfg: { gameId: "", vendors: v } }] });
 		let c = (await lapGetConfig(env, tok)) as { config: { adminSites: { website: string; motionCfg: { vendors: unknown[] } }[]; vendorDefault: unknown[] } };
 		expect(c.config.adminSites.find((x) => x.website === "HUGO")!.motionCfg.vendors).toEqual(v);
@@ -84,35 +86,47 @@ describe("Setting Vendor Motion", () => {
 		const tok = await login(["HUGO"]);
 		await lapSaveConfig(env, tok, { motionCfg: { gameId: "682e8b3daa0a12f996e44110", vendors: [{ n: "A", i: "1" }] } });
 		const c = (await lapGetConfig(env, tok)) as { config: { motionCfg: { gameId: string; vendors: unknown[] } } };
-		expect(c.config.motionCfg).toEqual({ gameId: "682e8b3daa0a12f996e44110", vendors: [{ n: "A", i: "1", d: "", w: "paid" }] });
+		expect(c.config.motionCfg).toEqual({ gameId: "682e8b3daa0a12f996e44110", vendors: [{ n: "A", i: "1", a: true }] });
 	});
 });
 
 describe("lapMotionVendorImport", () => {
-	it("Deposit lalu Withdraw digabung per vendor; detail tersimpan; galat Motion tampil apa adanya (bukan 0); per website terpisah", async () => {
+	const dep = (o: Record<string, unknown> = {}) => ({
+		gameId: "g".repeat(24), failedPages: 2,
+		total: { paidRecords: 10, paidAmount: 500000, createRecords: 12, createAmount: 600000, belowRecords: 6, belowAmount: 100000, aboveRecords: 4, aboveAmount: 400000 },
+		vendors: [
+			{ name: "A", vendorId: "1", cat: "below", paidRec: 4, paidAmt: 300000, createRec: 5, createAmt: 350000 },
+			{ name: "A", vendorId: "1", cat: "above", paidRec: 0, paidAmt: 0, createRec: 0, createAmt: 0 },
+			{ name: "B", vendorId: "2", cat: "below", paidRec: "Err 403", paidAmt: "Err 403", createRec: "Timeout", createAmt: "Timeout" },
+		],
+		errRows: [{ vendor: "A", user: "u1", refNo: "R1", amount: 50000, createdAt: "2026-10-24 01:00:00", paidAt: "2026-10-25 01:00:00", note: "Beda Tanggal (2026-10-24 vs 2026-10-25)" }],
+		...o,
+	});
+	it("Deposit lalu Withdraw: baris vendor dipisah per kategori; detail tersimpan; galat Motion tampil apa adanya (bukan 0); per website terpisah", async () => {
 		const tok = await login(["HUGO", "FOLA"]);
-		const V = { name: "A", vendorId: "1", d: "above", w: "paid" };
-		const dp = await lapMotionVendorImport(env, tok, "2026-10-24", "2026-10-24", "HUGO", "deposit", {
-			gameId: "g".repeat(24), failedPages: 2,
-			total: { paidRecords: 10, paidAmount: 500000, createRecords: 12, createAmount: 600000 },
-			vendors: [{ ...V, paidRec: 4, paidAmt: 300000, createRec: 5, createAmt: 350000 }, { name: "B", vendorId: "2", d: "", w: "create", paidRec: "Err 403", paidAmt: "Err 403", createRec: "Timeout", createAmt: "Timeout" }],
-			errRows: [{ vendor: "A", user: "u1", refNo: "R1", amount: 50000, createdAt: "2026-10-24 01:00:00", paidAt: "2026-10-25 01:00:00", note: "Beda Tanggal (2026-10-24 vs 2026-10-25)" }],
-		});
-		expect(dp).toMatchObject({ success: true, vendors: 2, detail: 1, failed: 2, part: "deposit", website: "HUGO" });
+		const r1 = await lapMotionVendorImport(env, tok, "2026-10-24", "2026-10-24", "HUGO", "deposit", dep());
+		expect(r1).toMatchObject({ success: true, vendors: 3, detail: 1, failed: 2, part: "deposit", website: "HUGO" });
 		await lapMotionVendorImport(env, tok, "2026-10-24", "2026-10-24", "HUGO", "withdraw", {
 			total: { wdRecords: 3, wdAmount: 90000 },
-			vendors: [{ ...V, wdRec: 3, wdAmt: 90000 }],
+			vendors: [{ name: "A", vendorId: "1", cat: "wd", paidRec: 3, paidAmt: 90000, createRec: 2, createAmt: 70000 }],
 			wdRows: [{ vendor: "A", user: "u9", refNo: "W1", bank: "BCA", rekNo: "123", rekName: "Budi", amount: 90000, createdAt: "2026-10-24 02:00:00", payout: "x - SUCCESS" }],
 		});
 		const h = await results(tok, "HUGO");
-		expect(h.motionApiSum[0]).toMatchObject({ paidRecords: 10, paidAmount: 500000, createRecords: 12, wdRecords: 3, wdAmount: 90000, failedDp: 2, range: "2026-10-24|2026-10-24" });
-		expect(h.motionVendor).toEqual([
-			{ name: "A", vendorId: "1", d: "above", w: "paid", paidRec: 4, paidAmt: 300000, createRec: 5, createAmt: 350000, wdRec: 3, wdAmt: 90000 },
-			{ name: "B", vendorId: "2", d: "", w: "create", paidRec: "Err 403", paidAmt: "Err 403", createRec: "Timeout", createAmt: "Timeout" },
-		]);
+		expect(h.motionApiSum[0]).toMatchObject({ paidRecords: 10, paidAmount: 500000, belowAmount: 100000, aboveAmount: 400000, wdRecords: 3, wdAmount: 90000, failedDp: 2, range: "2026-10-24|2026-10-24" });
+		// Withdraw tidak menghapus baris deposit, dan sebaliknya
+		expect((h.motionVendor as { cat: string }[]).map((r) => r.cat)).toEqual(["below", "above", "below", "wd"]);
+		expect(h.motionVendor[2]).toMatchObject({ name: "B", paidRec: "Err 403", createAmt: "Timeout" });
+		expect(h.motionVendor[3]).toMatchObject({ cat: "wd", paidAmt: 90000, createAmt: 70000 });
 		expect(h.motionErrDp).toEqual([{ vendor: "A", user: "u1", refNo: "R1", amount: 50000, createdAt: "2026-10-24 01:00:00", paidAt: "2026-10-25 01:00:00", note: "Beda Tanggal (2026-10-24 vs 2026-10-25)" }]);
 		expect(h.motionWdDetail[0]).toMatchObject({ user: "u9", bank: "BCA", amount: 90000 });
 		expect((await results(tok, "FOLA")).motionVendor).toBeUndefined();
+	});
+	it("tarik ulang Deposit mengganti baris lama (vendor yang dihapus tidak tertinggal)", async () => {
+		const tok = await login(["HUGO"]);
+		await lapMotionVendorImport(env, tok, "2026-10-24", "2026-10-24", "HUGO", "deposit", dep());
+		await lapMotionVendorImport(env, tok, "2026-10-25", "2026-10-25", "HUGO", "deposit", dep({ vendors: [{ name: "C", vendorId: "3", cat: "above", paidRec: 1, paidAmt: 5, createRec: 1, createAmt: 5 }, { name: "X", vendorId: "9", cat: "wd", paidRec: 1, paidAmt: 1, createRec: 1, createAmt: 1 }] }));
+		const h = await results(tok, "HUGO");
+		expect((h.motionVendor as { name: string }[]).map((r) => r.name)).toEqual(["C"]); // baris 'wd' nyasar di bagian deposit diabaikan
 	});
 	it("menolak tanggal/bagian tidak valid, dan butuh sesi sah", async () => {
 		const tok = await login(["HUGO"]);
