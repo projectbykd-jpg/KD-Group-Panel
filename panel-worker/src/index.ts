@@ -2,6 +2,7 @@
 // Semua panggilan frontend lama google.script.run.<fn>(...) dipetakan ke
 // POST /api  body: { "action": "<fn>", ...args }
 import { installFetchGuard } from "./lib/fetch-guard";
+import { withD1ReadRetry } from "./lib/d1-retry";
 import { getSys, getSysCached } from "./lib/settings";
 import { loadMasterData } from "./lib/master-data";
 import { adminGetMasterData, adminSaveMasterData, shioMapGet, adminGetIntegrations, adminSaveIntegrations, adminTestIntegrations } from "./api/master-data";
@@ -409,7 +410,8 @@ const INVEST_PUMP_ACTIONS = new Set(["investStartScan", "investContinueScan", "i
 
 installFetchGuard();
 export default {
-	async fetch(request, env, ctx): Promise<Response> {
+	async fetch(request, rawEnv, ctx): Promise<Response> {
+		const env = withD1ReadRetry(rawEnv); // galat sementara D1 pada query baca diulang otomatis (lib/d1-retry.ts)
 		const url = new URL(request.url);
 		// Data master (jadwal, shio, pasaran) & batas jaringan dari Admin > Data Master / Pengaturan Sistem. Cache 15 dtk.
 		await loadMasterData(env);
@@ -856,7 +858,8 @@ export default {
 	// Cron Triggers:
 	//   "*/5 * * * *" -> router auto-post prediksi
 	//   "* * * * *"   -> pump scan INVEST (lanjutkan user yang state-nya 'running')
-	async scheduled(event, env, _ctx): Promise<void> {
+	async scheduled(event, rawEnv, _ctx): Promise<void> {
+		const env = withD1ReadRetry(rawEnv);
 		await loadMasterData(env);
 		try {
 			await env.DB.prepare(

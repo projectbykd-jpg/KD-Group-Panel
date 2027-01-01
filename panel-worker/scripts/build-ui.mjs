@@ -160,6 +160,16 @@ const ARG_MAP = {
 	livechatRecentLogs: ["token"],
 };
 
+// Aksi BACA murni (tidak mengubah data, tidak memicu kerja latar) -> aman diulang otomatis oleh shim bila gagal sesaat.
+const RETRY_READ_ACTIONS = Object.fromEntries([
+	"getBootstrapData", "getDashboardData", "homeInsights", "getLivePanelData", "getCurrentUserProfile",
+	"adminListUsers", "adminListActiveSessions", "adminGetSystemSettings", "adminErrorList", "adminGetMasterData", "shioMapGet",
+	"adminGetIntegrations", "adminListSites", "autoInputGetState", "autoInputTotals", "autoInputAlerts", "autoInputTotoLog",
+	"autoInputJobStatus", "getPredictionStatusData", "investGetConfig", "investGetWarnings", "pgaPendingStatus", "wdListedGetList",
+	"lapGetConfig", "lapGetSpecialOps", "lapAdminStatus", "lapJobs", "lapGetResults", "assistantGetConfig", "assistantStatus",
+	"botNewsStatus", "botAiList", "livechatListSessions", "livechatListTemplates", "livechatRecentLogs",
+].map((k) => [k, 1]));
+
 const shim = `<script>
 /* ==== google.script.run -> fetch('/api') shim (panel-worker) ==== */
 (function () {
@@ -192,56 +202,72 @@ const shim = `<script>
     // Batas waktu: tanpa ini request yang menggantung (jaringan HP putus di
     // tengah jalan) membuat tombol "MENYIMPAN..." berputar selamanya.
     // 180 dtk sengaja longgar -- tarik laporan / proses BOT bisa puluhan detik.
-    var ctrl = typeof AbortController === "function" ? new AbortController() : null;
-    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 180000) : null;
-    fetch(API, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-      signal: ctrl ? ctrl.signal : undefined,
-    })
-      .then(function (r) { return r.text().then(function (t) { return { status: r.status, text: t }; }); })
-      .then(function (res) {
-        if (timer) clearTimeout(timer);
-        var t = res.text, data, parsed = true;
-        try { data = t ? JSON.parse(t) : null; } catch (e) { parsed = false; data = t; }
-        // Jawaban BUKAN JSON (halaman galat Cloudflare: kuota habis / Worker crash / 5xx) dulu diteruskan ke
-        // fungsi tampilan sebagai teks -> dashboard tampil "0" seolah normal. Sekarang dihitung GAGAL, jujur.
-        if (!parsed || (data === null && res.status >= 400)) {
-          var why = describeHttp(res.status, t);
-          reportHealth(false, why);
-          (onErr || function () {})(new Error(why));
-          return;
-        }
-        reportHealth(true, "");
-        // Sesi ditolak server -> beri tahu panel sekali (lihat listener
-        // 'kd:session-expired' di Scripts.html). Endpoint login/bootstrap
-        // punya penanganan sendiri, jadi dikecualikan.
-        if (data && data.success === false && !SESSION_EXEMPT[fn] &&
-            /sesi tidak valid|telah berakhir|akun tidak ditemukan|akun sedang|akun terkunci/i.test(String(data.message || ""))) {
-          // Sertakan token yang DIPAKAI permintaan ini: jawaban untuk token lama (poller sisa sesi sebelumnya) tidak boleh menendang sesi baru yang sah.
-          try { window.dispatchEvent(new CustomEvent("kd:session-expired", { detail: { message: String(data.message), token: String(body.token == null ? "" : body.token) } })); } catch (e) {}
-        }
-        try {
-          (onOk || function () {})(data);
-        } catch (renderErr) {
-          // Galat di fungsi tampilan (bukan jaringan): dulu ikut ditangkap .catch di bawah dan tampil sebagai
-          // "Tidak dapat menghubungi server" sehingga bug render tidak bisa dilacak. Sekarang jujur + tercatat di console.
-          try { console.error("[panel] galat saat memproses jawaban " + fn, renderErr); } catch (e) {}
-          // Masuk Admin > Error & Bug (bug tampilan nyata, bukan jaringan).
-          try { window.dispatchEvent(new CustomEvent("kd:client-error", { detail: { message: "Galat tampilan (" + fn + "): " + ((renderErr && renderErr.message) || renderErr), stack: renderErr && renderErr.stack, loc: "render:" + fn } })); } catch (e) {}
-          (onErr || function () {})(new Error("Galat tampilan (" + fn + "): " + ((renderErr && renderErr.message) || renderErr)));
-        }
+    // Aksi BACA (RETRY_OK) diulang otomatis (maks 2x) bila gagal karena jaringan putus sesaat / 5xx Cloudflare / galat
+    // sementara database -- operator tidak perlu klik ulang dan tidak melihat "server error" untuk gangguan sekejap.
+    // Aksi tulis TIDAK pernah diulang (bisa sudah tereksekusi di server).
+    var RETRY_OK = ${JSON.stringify(RETRY_READ_ACTIONS)};
+    var RETRY_DELAYS = [600, 1600];
+    var TRANSIENT_MSG = /network connection lost|overloaded|timed? ?out|temporar|unavailable|please retry|object to be reset|capacity|too many requests|error code: ?(?:1015|1102|1101|502|503|504|52[0-9])/i;
+    function go(n) {
+      var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 180000) : null;
+      var canRetry = !!RETRY_OK[fn] && n < RETRY_DELAYS.length;
+      var again = function () { setTimeout(function () { go(n + 1); }, RETRY_DELAYS[n]); };
+      fetch(API, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: ctrl ? ctrl.signal : undefined,
       })
-      .catch(function (e) {
-        if (timer) clearTimeout(timer);
-        var msg = e && e.name === "AbortError"
-          ? "Server tidak merespons (lebih dari 3 menit). Coba lagi."
-          : (navigator.onLine === false ? "Tidak ada koneksi internet." : "Tidak dapat menghubungi server. Periksa koneksi lalu coba lagi.");
-        reportHealth(false, msg);
-        (onErr || function () {})(new Error(msg));
-      });
+        .then(function (r) { return r.text().then(function (t) { return { status: r.status, text: t }; }); })
+        .then(function (res) {
+          if (timer) clearTimeout(timer);
+          var t = res.text, data, parsed = true;
+          try { data = t ? JSON.parse(t) : null; } catch (e) { parsed = false; data = t; }
+          // Jawaban BUKAN JSON (halaman galat Cloudflare: kuota habis / Worker crash / 5xx) dulu diteruskan ke
+          // fungsi tampilan sebagai teks -> dashboard tampil "0" seolah normal. Sekarang dihitung GAGAL, jujur.
+          if (!parsed || (data === null && res.status >= 400)) {
+            if (canRetry && navigator.onLine !== false && (res.status >= 500 || res.status === 429 || res.status === 408)) { again(); return; }
+            var why = describeHttp(res.status, t);
+            reportHealth(false, why);
+            (onErr || function () {})(new Error(why));
+            return;
+          }
+          // Galat server yang terbukti sementara (JSON berisi pesan database/jaringan putus) pada aksi baca -> ulang diam-diam.
+          if (canRetry && res.status >= 500 && data && data.success === false && (res.status === 504 || TRANSIENT_MSG.test(String(data.message || "")))) { again(); return; }
+          reportHealth(true, "");
+          // Sesi ditolak server -> beri tahu panel sekali (lihat listener
+          // 'kd:session-expired' di Scripts.html). Endpoint login/bootstrap
+          // punya penanganan sendiri, jadi dikecualikan.
+          if (data && data.success === false && !SESSION_EXEMPT[fn] &&
+              /sesi tidak valid|telah berakhir|akun tidak ditemukan|akun sedang|akun terkunci/i.test(String(data.message || ""))) {
+            // Sertakan token yang DIPAKAI permintaan ini: jawaban untuk token lama (poller sisa sesi sebelumnya) tidak boleh menendang sesi baru yang sah.
+            try { window.dispatchEvent(new CustomEvent("kd:session-expired", { detail: { message: String(data.message), token: String(body.token == null ? "" : body.token) } })); } catch (e) {}
+          }
+          try {
+            (onOk || function () {})(data);
+          } catch (renderErr) {
+            // Galat di fungsi tampilan (bukan jaringan): dulu ikut ditangkap .catch di bawah dan tampil sebagai
+            // "Tidak dapat menghubungi server" sehingga bug render tidak bisa dilacak. Sekarang jujur + tercatat di console.
+            try { console.error("[panel] galat saat memproses jawaban " + fn, renderErr); } catch (e) {}
+            // Masuk Admin > Error & Bug (bug tampilan nyata, bukan jaringan).
+            try { window.dispatchEvent(new CustomEvent("kd:client-error", { detail: { message: "Galat tampilan (" + fn + "): " + ((renderErr && renderErr.message) || renderErr), stack: renderErr && renderErr.stack, loc: "render:" + fn } })); } catch (e) {}
+            (onErr || function () {})(new Error("Galat tampilan (" + fn + "): " + ((renderErr && renderErr.message) || renderErr)));
+          }
+        })
+        .catch(function (e) {
+          if (timer) clearTimeout(timer);
+          var aborted = e && e.name === "AbortError";
+          if (canRetry && !aborted && navigator.onLine !== false) { again(); return; }
+          var msg = aborted
+            ? "Server tidak merespons (lebih dari 3 menit). Coba lagi."
+            : (navigator.onLine === false ? "Tidak ada koneksi internet." : "Tidak dapat menghubungi server. Periksa koneksi lalu coba lagi.");
+          reportHealth(false, msg);
+          (onErr || function () {})(new Error(msg));
+        });
+    }
+    go(0);
   }
   function makeRunner(onOk, onErr) {
     return new Proxy(Object.create(null), {
