@@ -6552,12 +6552,13 @@
       if (h) return h;
       h = document.createElement('div');
       h.id = 'musicFloat'; h.className = 'music-float is-dock'; h.hidden = true;
-      h.innerHTML = '<div class="music-float-bar"><i class="fa-solid fa-music"></i><span id="musicFloatTitle" class="music-float-title"></span>'
+      h.innerHTML = '<div class="music-float-bar" title="Tarik untuk memindahkan. Klik dua kali = kembali ke pojok."><i class="fa-solid fa-grip-vertical"></i><span id="musicFloatTitle" class="music-float-title"></span>'
         + '<button type="button" onclick="switchPage(\'music\')" title="Buka menu Musik"><i class="fa-solid fa-up-right-from-square"></i></button>'
         + '<button type="button" onclick="musicNextRandom(true)" title="Lagu acak berikutnya"><i class="fa-solid fa-forward-step"></i></button>'
         + '<button type="button" onclick="musicStop()" title="Hentikan musik"><i class="fa-solid fa-xmark"></i></button></div>'
         + '<div id="musicFloatVid" class="music-float-vid"></div>';
       document.body.appendChild(h);
+      musicDragInit(h);
       if (!musicPlaceBound) {
         musicPlaceBound = true;
         const q = () => { if (!musicPlaceRaf) musicPlaceRaf = requestAnimationFrame(() => { musicPlaceRaf = 0; musicPlace(); }); };
@@ -6566,6 +6567,41 @@
         setInterval(() => { if (musicNowUrl) q(); }, 700);
       }
       return h;
+    }
+    // Pemutar kecil bisa ditarik lewat bar judulnya; posisi diingat per browser dan selalu dijaga utuh di dalam layar
+    // (di bawah header, di atas menu bawah HP) supaya tidak pernah hilang saat ukuran layar berubah.
+    let musicPos = (() => { try { const p = JSON.parse(localStorage.getItem('kd_music_pos') || 'null'); return p && isFinite(p.x) && isFinite(p.y) ? { x: +p.x, y: +p.y } : null; } catch (e) { return null; } })();
+    function musicClamp(h, x, y) {
+      const g = 8, bar = document.querySelector('.topbar'), nav = document.querySelector('.mobile-nav-bar');
+      const nr = nav && nav.getBoundingClientRect(), floor = nr && nr.height ? nr.top : innerHeight;
+      const top = (bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0) + g;
+      return { x: Math.max(g, Math.min(x, document.documentElement.clientWidth - h.offsetWidth - g)), y: Math.max(top, Math.min(y, floor - h.offsetHeight - g)) };
+    }
+    function musicDockAt(h) {
+      if (!musicPos) { h.style.left = h.style.top = h.style.right = h.style.bottom = ''; return; }
+      const p = musicClamp(h, musicPos.x, musicPos.y);
+      h.style.left = p.x + 'px'; h.style.top = p.y + 'px'; h.style.right = h.style.bottom = 'auto';
+    }
+    function musicDragInit(h) {
+      const bar = h.querySelector('.music-float-bar'); let d = null;
+      bar.addEventListener('pointerdown', (e) => {
+        if (e.button || e.target.closest('button') || !h.classList.contains('is-dock')) return;
+        const r = h.getBoundingClientRect(); d = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top, x: e.clientX, y: e.clientY, moved: false };
+        bar.setPointerCapture(e.pointerId);
+      });
+      bar.addEventListener('pointermove', (e) => {
+        if (!d || e.pointerId !== d.id) return;
+        if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return;
+        d.moved = true; h.classList.add('is-drag');
+        musicPos = musicClamp(h, e.clientX - d.dx, e.clientY - d.dy); musicDockAt(h);
+      });
+      const end = (e) => {
+        if (!d || e.pointerId !== d.id) return;
+        if (d.moved) { try { localStorage.setItem('kd_music_pos', JSON.stringify(musicPos)); } catch (x) {} }
+        d = null; h.classList.remove('is-drag');
+      };
+      bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end); bar.addEventListener('lostpointercapture', end);
+      bar.addEventListener('dblclick', (e) => { if (e.target.closest('button')) return; musicPos = null; try { localStorage.removeItem('kd_music_pos'); } catch (x) {} musicPlace(); });
     }
     function musicPlace() {
       const h = document.getElementById('musicFloat'); if (!h) return;
@@ -6577,8 +6613,8 @@
       document.body.classList.toggle('music-docked', !onStage);
       if (onStage) {
         const r = stage.getBoundingClientRect();
-        h.style.left = r.left + 'px'; h.style.top = r.top + 'px'; h.style.width = r.width + 'px'; h.style.height = r.height + 'px';
-      } else { h.style.left = h.style.top = h.style.width = h.style.height = ''; }
+        h.style.right = h.style.bottom = 'auto'; h.style.left = r.left + 'px'; h.style.top = r.top + 'px'; h.style.width = r.width + 'px'; h.style.height = r.height + 'px';
+      } else { h.style.width = h.style.height = ''; musicDockAt(h); }
       const t = document.getElementById('musicFloatTitle'); if (t) t.textContent = musicNowName || 'Musik';
     }
     function musicCmd(func, args) {
