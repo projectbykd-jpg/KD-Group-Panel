@@ -11,6 +11,7 @@ import { deliverPush } from "./webpush";
 const HUB_NAME = "main";
 
 export class LiveHub {
+	private readonly typed = new WeakMap<WebSocket, number>();
 	constructor(private readonly state: DurableObjectState) {
 		this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 	}
@@ -55,8 +56,21 @@ export class LiveHub {
 		return sent;
 	}
 
-	webSocketMessage(): void {
-		/* klien hanya mengirim "ping" (dijawab otomatis); pesan lain diabaikan */
+	/** "ping" dijawab otomatis. Satu-satunya pesan lain: tanda "sedang mengetik" {t:"ty", c, to, k}. Pengirimnya diambil dari socket (tidak bisa
+	 *  dipalsukan), tidak menyentuh database, dan penerima hanya menampilkannya bila pengirim memang anggota percakapan itu (ui-src/Chat.html). */
+	webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): void {
+		if (typeof data !== "string" || data.length > 4000) return;
+		const uid = Number(ws.deserializeAttachment()) || 0, now = Date.now();
+		if (!uid || now - (this.typed.get(ws) ?? 0) < 1500) return;
+		try {
+			const b = JSON.parse(data) as { t?: unknown; c?: unknown; to?: unknown; k?: unknown };
+			if (b.t !== "ty" || !Array.isArray(b.to) || !Number.isSafeInteger(b.c)) return;
+			this.typed.set(ws, now);
+			const to = new Set(b.to.slice(0, 300).map(Number));
+			this.send(this.state.getWebSockets().filter((x) => { const u = Number(x.deserializeAttachment()); return u !== uid && to.has(u); }), JSON.stringify({ t: "ty", c: b.c, u: uid, k: b.k === 1 ? 1 : 0 }));
+		} catch {
+			/* bukan JSON: abaikan */
+		}
 	}
 
 	webSocketClose(ws: WebSocket): void {

@@ -1926,6 +1926,8 @@
   <div id="kcView" class="kc-view" role="dialog" aria-label="Lihat foto atau video" hidden>
     <div class="kc-view-top"><span id="kcViewBy"></span><button type="button" id="kcViewCopy" title="Salin foto" aria-label="Salin foto"><i class="fa-regular fa-copy"></i></button><a id="kcViewDl" download title="Unduh" aria-label="Unduh"><i class="fa-solid fa-download"></i></a><button type="button" data-x title="Tutup" aria-label="Tutup"><i class="fa-solid fa-xmark"></i></button></div>
     <div class="kc-view-body" id="kcViewBody"></div>
+    <button type="button" class="kc-nav" id="kcPrev" aria-label="Sebelumnya"><i class="fa-solid fa-chevron-left"></i></button><button type="button" class="kc-nav is-next" id="kcNext" aria-label="Berikutnya"><i class="fa-solid fa-chevron-right"></i></button>
+    <p class="kc-cap" id="kcCap"></p>
   </div>
   <div id="kdUpdBar" class="kd-upd" role="status" hidden>
     <div class="kd-upd-row">
@@ -1983,16 +1985,26 @@
           <div class="kc-blank"><i class="fa-regular fa-comments"></i><b>KD Chat</b><span>Pilih percakapan di sebelah kiri.</span></div>
           <div class="kc-room">
             <header class="kc-head" id="kcHead"></header>
-            <div class="kc-msgs" id="kcMsgs"></div>
-            <button type="button" class="kc-down" id="kcDown" data-act="down" hidden><i class="fa-solid fa-arrow-down"></i> Pesan baru</button>
+            <div class="kc-pin" id="kcPin" hidden></div>
+            <div class="kc-find" id="kcFind" hidden><i class="fa-solid fa-magnifying-glass"></i><input type="search" id="kcFindQ" placeholder="Cari pesan di percakapan ini…" aria-label="Cari pesan"><button type="button" class="kda-iconbtn" data-act="nofind" aria-label="Tutup pencarian"><i class="fa-solid fa-xmark"></i></button></div>
+            <div class="kc-scroll">
+              <div class="kc-msgs" id="kcMsgs"></div>
+              <div class="kc-float" id="kcFloat" aria-hidden="true"></div>
+              <button type="button" class="kc-down" id="kcDown" data-act="down" aria-label="Ke pesan terbaru" hidden><i class="fa-solid fa-chevron-down"></i><em id="kcDownN" hidden></em></button>
+              <div class="kc-found" id="kcFound" hidden></div>
+            </div>
             <div class="kc-reply" id="kcReply" hidden></div>
             <div class="kc-tray" id="kcTray" hidden></div>
             <div class="kc-emoji" id="kcEmoji" hidden></div>
             <form class="kc-form" id="kcForm" autocomplete="off">
               <input type="file" id="kcFile" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime" multiple hidden>
-              <button type="button" class="kda-iconbtn" data-act="attach" title="Kirim foto atau video" aria-label="Kirim foto atau video"><i class="fa-solid fa-paperclip"></i></button><button type="button" class="kda-iconbtn" data-act="emoji" title="Emoji" aria-label="Emoji"><i class="fa-solid fa-face-smile"></i></button>
-              <textarea id="kcText" rows="1" placeholder="Tulis pesan…" aria-label="Tulis pesan"></textarea>
-              <button type="submit" class="kda-send" id="kcSend" aria-label="Kirim pesan" disabled><i class="fa-solid fa-paper-plane"></i></button>
+              <div class="kc-pill">
+                <button type="button" class="kda-iconbtn" data-act="emoji" title="Emoji" aria-label="Emoji"><i class="fa-regular fa-face-smile"></i></button>
+                <textarea id="kcText" rows="1" placeholder="Tulis pesan…" aria-label="Tulis pesan"></textarea>
+                <button type="button" class="kda-iconbtn" data-act="attach" title="Kirim foto atau video" aria-label="Kirim foto atau video"><i class="fa-solid fa-paperclip"></i></button>
+              </div>
+              <div class="kc-rec" id="kcRec" hidden><i></i><time id="kcRecT">0:00</time><span id="kcRecS">Merekam suara…</span><button type="button" data-act="norec">Batal</button></div>
+              <button type="submit" class="kda-send" id="kcSend" aria-label="Kirim pesan"><i class="fa-solid fa-paper-plane"></i></button>
             </form>
             <div class="kc-ro" id="kcRO" hidden><i class="fa-solid fa-eye"></i> Anda melihat sebagai admin. Hanya anggota yang bisa mengirim pesan.</div>
           </div>
@@ -2006,6 +2018,7 @@
           </div>
           <div class="kc-info"><div class="kc-top"><button type="button" class="kda-iconbtn" data-act="close" title="Kembali" aria-label="Kembali"><i class="fa-solid fa-arrow-left"></i></button><b>Info percakapan</b></div><div class="kc-body" id="kcInfoBody"></div></div>
         </section>
+        <div class="kc-menu" id="kcMenu" role="menu" hidden></div>
       </div>
       <form class="bc-form" id="bcForm" hidden>
         <textarea id="bcText" rows="3" placeholder="Tulis informasi untuk semua user…" aria-label="Isi broadcast"></textarea>

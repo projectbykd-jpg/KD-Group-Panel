@@ -566,7 +566,7 @@
     google.script.run.withSuccessHandler(function (r) { btn.disabled = false; toast((r && r.message) || 'Gagal mengirim.'); if (r && r.success) { $('bcText').value = ''; $('bcImportant').checked = false; load(); } })
       .withFailureHandler(function (x) { btn.disabled = false; toast('Gagal: ' + ((x && x.message) || x)); }).adminSendBroadcast(token, text, $('bcImportant').checked);
   });
-  window.KDBroadcast = { unread: unread, badge: badge, live: function () { return wsOk; }, shown: function (auto) { $('bcPop').hidden = true; paint(); if (canSend) load(); if (!auto) setTimeout(markRead, 1500); } };
+  window.KDBroadcast = { unread: unread, badge: badge, live: function () { return wsOk; }, send: function (o) { if (wsOk) try { ws.send(JSON.stringify(o)); } catch (e) {} }, shown: function (auto) { $('bcPop').hidden = true; paint(); if (canSend) load(); if (!auto) setTimeout(markRead, 1500); } };
   paint();
 })();
 </script>

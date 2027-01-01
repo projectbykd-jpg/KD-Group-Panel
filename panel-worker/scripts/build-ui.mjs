@@ -48,7 +48,12 @@ const ARG_MAP = {
 	pushUnsubscribe: ["token", "endpoint"],
 	pushTest: ["token", "endpoint"],
 	chatList: ["token", "all"],
-	chatMessages: ["token", "conv", "before"],
+	chatMessages: ["token", "conv", "before", "from"],
+	chatSearch: ["token", "conv", "q", "kind"],
+	chatForward: ["token", "id", "convs", "key"],
+	chatReact: ["token", "id", "emoji"],
+	chatPin: ["token", "conv", "id"],
+	chatPref: ["token", "conv", "key", "on"],
 	chatRead: ["token", "conv", "upTo"],
 	chatSend: ["token", "conv", "body"],
 	chatUploadStart: ["token", "conv", "mime", "size"],
@@ -195,7 +200,7 @@ const ARG_MAP = {
 
 // Aksi BACA murni (tidak mengubah data, tidak memicu kerja latar) -> aman diulang otomatis oleh shim bila gagal sesaat.
 const RETRY_READ_ACTIONS = Object.fromEntries([
-	"getBroadcasts", "pushInfo", "getPhotos", "chatList", "chatMessages", "getBootstrapData", "getDashboardData", "homeInsights", "getLivePanelData", "getCurrentUserProfile",
+	"getBroadcasts", "pushInfo", "getPhotos", "chatList", "chatMessages", "chatSearch", "getBootstrapData", "getDashboardData", "homeInsights", "getLivePanelData", "getCurrentUserProfile",
 	"adminListUsers", "adminListActiveSessions", "adminGetSystemSettings", "adminErrorList", "adminGetMasterData", "shioMapGet",
 	"adminGetIntegrations", "adminListSites", "autoInputGetState", "autoInputTotals", "autoInputAlerts", "autoInputTotoLog",
 	"autoInputJobStatus", "getPredictionStatusData", "investGetConfig", "investGetWarnings", "pgaPendingStatus", "wdListedGetList",

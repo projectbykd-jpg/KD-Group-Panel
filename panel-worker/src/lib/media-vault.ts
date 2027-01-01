@@ -6,6 +6,7 @@ export const MEDIA_CHUNK = 1_800_000;
 export const MEDIA_TYPES: Record<string, string> = {
 	"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
 	"video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov",
+	"audio/mp4": "m4a", "audio/webm": "weba", "audio/ogg": "ogg", // pesan suara
 };
 const ORPHAN_MS = 6 * 3600e3;
 
@@ -16,11 +17,12 @@ export function sniff(b: Uint8Array): string {
 	if (b[0] === 0x89 && s(1, 3) === "PNG") return "image/png";
 	if (s(0, 4) === "GIF8") return "image/gif";
 	if (s(0, 4) === "RIFF" && s(8, 4) === "WEBP") return "image/webp";
+	if (s(0, 4) === "OggS") return "audio/ogg";
 	if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return "video/webm";
 	if (["ftyp", "moov", "mdat", "wide", "free", "skip"].includes(s(4, 4))) return "video/mp4";
 	return "";
 }
-const sameKind = (claimed: string, real: string) => claimed === real || (claimed === "video/quicktime" && real === "video/mp4");
+const sameKind = (claimed: string, real: string) => claimed === real || (["video/quicktime", "audio/mp4"].includes(claimed) && real === "video/mp4") || (claimed === "audio/webm" && real === "video/webm");
 
 /** "bytes=a-b" -> [awal, akhir]; null = tanpa Range; "bad" = di luar ukuran. */
 export function parseRange(h: string | null, size: number): [number, number] | null | "bad" {
@@ -52,18 +54,22 @@ export class MediaVault {
 		this.sql.exec(`DELETE FROM media WHERE ${where}`, ...v);
 	}
 
+	/** Penuh: file paling lama dihapus sampai yang baru muat. */
+	private room(size: number, cap: number): void {
+		for (let i = 0; i < 500 && Number(this.one<{ n: number }>(`SELECT COALESCE(SUM(size), 0) AS n FROM media`)!.n) + size > cap; i++) {
+			const old = this.one<{ id: string }>(`SELECT id FROM media ORDER BY at LIMIT 1`);
+			if (!old) break;
+			this.drop(`id = ?`, old.id);
+		}
+	}
+
 	async fetch(req: Request): Promise<Response> {
 		const url = new URL(req.url), q = url.searchParams, id = q.get("id") ?? "";
 		switch (url.pathname) {
 			case "/start": {
 				const b = (await req.json()) as { id: string; conv: number; mime: string; size: number; cap: number };
 				this.drop(`done = 0 AND at < ?`, Date.now() - ORPHAN_MS);
-				// Penuh: file paling lama dihapus sampai yang baru muat.
-				for (let i = 0; i < 500 && Number(this.one<{ n: number }>(`SELECT COALESCE(SUM(size), 0) AS n FROM media`)!.n) + b.size > b.cap; i++) {
-					const old = this.one<{ id: string }>(`SELECT id FROM media ORDER BY at LIMIT 1`);
-					if (!old) break;
-					this.drop(`id = ?`, old.id);
-				}
+				this.room(b.size, b.cap);
 				this.sql.exec(`INSERT INTO media (id, conv, mime, size, chunks, at) VALUES (?, ?, ?, ?, ?, ?)`, b.id, b.conv, b.mime, b.size, Math.ceil(b.size / MEDIA_CHUNK), Date.now());
 				return Response.json({ ok: true });
 			}
@@ -92,6 +98,17 @@ export class MediaVault {
 				if (Number(this.one<{ n: number }>(`SELECT COUNT(*) AS n FROM chunk WHERE id = ?`, id)!.n) !== m.chunks) return Response.json({ ok: false });
 				this.sql.exec(`UPDATE media SET done = 1 WHERE id = ?`, id);
 				return Response.json({ ok: true, mime: m.mime, size: m.size, thumb: !!m.th });
+			}
+			case "/copy": {
+				// Terusan: salinan sendiri, supaya umur & penghapusannya terpisah dari yang asli.
+				const b = (await req.json()) as { id: string; from: string; conv: number; cap: number };
+				const src = () => this.one<Row>(`SELECT id, size FROM media WHERE id = ? AND done = 1`, b.from);
+				const m = src();
+				if (m) this.room(m.size, b.cap);
+				if (!src()) return Response.json({ ok: false });
+				this.sql.exec(`INSERT INTO chunk (k, id, data) SELECT ? || substr(k, ?), ?, data FROM chunk WHERE id = ?`, b.id, b.from.length + 1, b.id, b.from);
+				this.sql.exec(`INSERT INTO media (id, conv, mime, size, chunks, done, at, thumb) SELECT ?, ?, mime, size, chunks, 1, ?, thumb FROM media WHERE id = ?`, b.id, b.conv, Date.now(), b.from);
+				return Response.json({ ok: true });
 			}
 			case "/get":
 				return this.serve(id, q.get("t") === "1", q.get("dl") === "1", req.headers.get("range"));

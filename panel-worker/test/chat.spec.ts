@@ -5,7 +5,7 @@ const turso = vi.hoisted(() => ({ current: null as null | { d1: unknown; raw: im
 vi.mock("../src/lib/turso", () => ({ getTurso: () => turso.current!.d1, tursoGeneration: () => 0 }));
 
 import { checkLogin } from "../src/api/auth";
-import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatGroupUpdate, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPrune, chatRead, chatSend, chatUploadStart, resetChatFlag } from "../src/api/chat";
+import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatForward, chatGroupUpdate, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPin, chatPref, chatPrune, chatReact, chatRead, chatSearch, chatSend, chatUploadStart, resetChatFlag } from "../src/api/chat";
 import { KB_FAQ, selectKnowledge } from "../src/lib/assistant-kb";
 import { hashPassword } from "../src/lib/crypto";
 import { MEDIA_CHUNK, MediaVault, parseRange, sniff } from "../src/lib/media-vault";
@@ -226,4 +226,99 @@ describe("Asisten KD paham KD Chat", () => {
 		["gimana cara chat pribadi sama operator lain", "kd-chat-mulai"], ["cara bikin grup chat", "kd-chat-grup"], ["video saya tidak bisa diputar di chat", "kd-chat-foto-video"],
 		["admin bisa baca chat pribadi ga", "kd-chat-hapus"], ["bisa copy paste gambar di chat ga", "kd-chat-salin-tempel"], ["bulatan chat mau diperbesar", "gelembung-ukuran"], ["tab chat tidak ada di saya", "kd-chat-masalah"],
 	])("%s", (q, faq) => expect(selectKnowledge(q)).toContain(KB_FAQ.find((f) => f.id === faq)!.a));
+});
+
+describe("fitur lengkap: reaksi, sematan, terusan, cari, bisukan", () => {
+	const dm = async () => (await ok(chatOpenDm(ctx.env, tok.Ani, id.Budi))).id as number;
+	const grup = async () => (await ok(chatCreateGroup(ctx.env, tok.Ani, "Tim", [id.Budi, id.Cici]))).id as number;
+	const isi = async (who: string, c: number, before = 0, from = 0) => (await ok(chatMessages(ctx.env, tok[who], c, before, from)));
+
+	it("reaksi: satu per akun, tekan lagi = dicabut, orang luar & admin bukan anggota ditolak", async () => {
+		const c = await dm(), m = (await ok(say("Ani", c, "halo"))).m.id;
+		expect((await ok(chatReact(ctx.env, tok.Budi, m, "👍"))).re).toEqual([[id.Budi, "👍"]]);
+		expect((await ok(chatReact(ctx.env, tok.Budi, m, "🔥"))).re).toEqual([[id.Budi, "🔥"]]);
+		expect(pushes.at(-1)!.to).toHaveLength(2);
+		expect((await isi("Ani", c)).items.at(-1).re).toEqual([[id.Budi, "🔥"]]);
+		expect((await ok(chatReact(ctx.env, tok.Budi, m, "🔥"))).re).toEqual([]);
+		await no(chatReact(ctx.env, tok.Budi, m, "<b>"));
+		await no(chatReact(ctx.env, tok.Cici, m, "👍"));
+		await no(chatReact(ctx.env, tok.Boss, m, "👍"));
+	});
+
+	it("sematan: grup hanya pembuat/ADMIN; pesan dihapus = sematan hilang; tidak bisa menyematkan pesan percakapan lain", async () => {
+		const g = await grup(), d = await dm(), m = (await ok(say("Budi", g, "jadwal"))).m.id, lain = (await ok(say("Ani", d, "pribadi"))).m.id;
+		await no(chatPin(ctx.env, tok.Budi, g, m));
+		await no(chatPin(ctx.env, tok.Ani, g, lain));
+		await ok(chatPin(ctx.env, tok.Ani, g, m));
+		const pin = async () => (await list("Budi")).convs.find((x: Any) => x.id === g).pin;
+		expect(await pin()).toMatchObject({ id: m, text: "jadwal" });
+		await ok(chatDeleteMessage(ctx.env, tok.Boss, m));
+		expect(await pin()).toBeNull();
+		await no(chatPin(ctx.env, tok.Cici, d, lain));
+	});
+
+	it("terusan: hanya dari percakapan yang boleh dibaca ke percakapan miliknya, kirim ulang tidak dobel", async () => {
+		const d = await dm(), g = await grup(), m = (await ok(say("Budi", d, "info penting"))).m.id;
+		const r = await ok(chatForward(ctx.env, tok.Ani, m, [g], "kunci-terus-1"));
+		expect(r.sent[0]).toMatchObject({ text: "info penting", fwd: "Budi", by: id.Ani });
+		expect((await ok(chatForward(ctx.env, tok.Ani, m, [g], "kunci-terus-1"))).sent[0].id).toBe(r.sent[0].id);
+		await no(chatForward(ctx.env, tok.Cici, m, [g], "kunci-terus-2"));
+		const d2 = (await ok(chatOpenDm(ctx.env, tok.Budi, id.Cici))).id;
+		await no(chatForward(ctx.env, tok.Ani, m, [d2], "kunci-terus-3"));
+		await no(chatForward(ctx.env, tok.Ani, m, [], "kunci-terus-4"));
+	});
+
+	it("cari: huruf %, _ dan \\ harfiah, tidak bocor ke bukan anggota, pesan terhapus tidak ikut", async () => {
+		const c = await dm(); await ok(say("Ani", c, "bonus 50% depo")); const x = (await ok(say("Ani", c, "bonus 500 depo"))).m.id;
+		const cari = async (q: string) => (await ok(chatSearch(ctx.env, tok.Budi, c, q, ""))).items.map((i: Any) => i.text);
+		expect(await cari("50%")).toEqual(["bonus 50% depo"]);
+		expect(await cari("BONUS")).toHaveLength(2);
+		await ok(chatDeleteMessage(ctx.env, tok.Boss, x));
+		expect(await cari("bonus")).toHaveLength(1);
+		await no(chatSearch(ctx.env, tok.Cici, c, "bonus", ""));
+	});
+
+	it("lompat ke pesan lama: satu ambil menutup celah tanpa bolong", async () => {
+		setSys("sys_chat_per_min", 200);
+		const c = await dm(), ids: number[] = [];
+		for (let i = 0; i < 100; i++) ids.push((await ok(say("Ani", c, "p" + i))).m.id);
+		const akhir = await isi("Budi", c), r = await isi("Budi", c, akhir.items[0].id, ids[20]);
+		const semua = [...r.items, ...akhir.items].map((i: Any) => i.id);
+		expect(semua).toEqual(ids.slice(6));
+		expect(r.more).toBe(true);
+	});
+
+	it("bisukan & paling atas hanya untuk akun itu; hapus percakapan membersihkan semua tabel", async () => {
+		const c = await dm(), m = (await ok(say("Ani", c, "x"))).m.id;
+		await ok(chatPref(ctx.env, tok.Budi, c, "mute", true)); await ok(chatPref(ctx.env, tok.Budi, c, "top", true));
+		expect((await list("Budi")).convs[0]).toMatchObject({ mute: true, top: true });
+		expect((await list("Ani")).convs[0]).toMatchObject({ mute: false, top: false });
+		await no(chatPref(ctx.env, tok.Budi, c, "uid", true));
+		await no(chatPref(ctx.env, tok.Cici, c, "mute", true));
+		await ok(chatReact(ctx.env, tok.Budi, m, "👍")); await ok(chatPin(ctx.env, tok.Budi, c, m)); await ok(chatForward(ctx.env, tok.Budi, m, [c], "kunci-terus-9"));
+		await ok(chatDeleteConv(ctx.env, tok.Boss, c));
+		for (const t of ["chat_react", "chat_fwd", "chat_pin", "chat_pref"]) expect(turso.current!.raw.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get(), t).toEqual({ n: 0 });
+	});
+
+	it("pesan suara: isi dicek, label benar, terusan punya salinan sendiri", async () => {
+		const c = await dm(), g = await grup(), data = new Uint8Array(40); data.set([0x1a, 0x45, 0xdf, 0xa3]);
+		const u = await ok(chatUploadStart(ctx.env, tok.Ani, c, "audio/webm", data.length));
+		expect((await chatMediaRequest(new Request("https://x" + u.url + "&i=0", { method: "PUT", body: data, headers: { "content-length": String(data.length) } }), ctx.env)).status).toBe(200);
+		const m = (await ok(say("Ani", c, "", { media: { id: u.id, w: 0, h: 0, dur: 3, wave: "0123456789abcdef" } }))).m;
+		expect(m.media).toMatchObject({ mime: "audio/webm", wave: "0123456789abcdef" });
+		expect((await list("Budi")).convs.find((x: Any) => x.id === c).last.text).toBe("🎤 Pesan suara");
+		const f = (await ok(chatForward(ctx.env, tok.Ani, m.id, [g], "kunci-suara-1"))).sent[0];
+		expect(f.media.id).not.toBe(m.media.id);
+		await ok(chatDeleteMessage(ctx.env, tok.Boss, m.id));
+		vi.stubGlobal("FixedLengthStream", class extends TransformStream { constructor() { super(); } }); // hanya ada di Workers
+		const res = await chatMediaRequest(new Request("https://x" + f.media.url), ctx.env);
+		expect(res.status).toBe(200);
+		expect(new Uint8Array(await res.arrayBuffer())).toEqual(data);
+		vi.unstubAllGlobals();
+		await no(chatUploadStart(ctx.env, tok.Ani, c, "audio/webm", 50_000_000));
+	});
+
+	it("asisten paham fitur baru", () => {
+		for (const [q, f] of [["cara kirim voice note", "kd-chat-suara"], ["bagaimana bisukan grup", "kd-chat-fitur"], ["cara teruskan pesan", "kd-chat-fitur"]]) expect(selectKnowledge(q), q).toContain(KB_FAQ.find((x) => x.id === f)!.a.slice(0, 60));
+	});
 });
