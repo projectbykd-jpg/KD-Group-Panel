@@ -1,5 +1,5 @@
 /*
- * KD GROUP PANEL — Design System v2 ("professional admin console")
+ * KD AGENT PANEL — Design System v2 ("professional admin console")
  *
  * LAPISAN VISUAL SAJA. Tidak ada logika bisnis, API, atau event handler yang
  * disentuh: semua ID, class fungsional, dan atribut on*="" tetap seperti semula.
@@ -1272,7 +1272,7 @@ a.bot-log-title:hover { color: var(--ui-accent); }
 @media (max-width: 900px) { .bot-channels { grid-template-columns: 1fr; } .bot-log-row { grid-template-columns: 1fr; gap: 2px; } }
 @media (prefers-reduced-motion: reduce) { .bot-ch-bar > i, .bot-day-bars > i { transition: none; } }
 
-/* ---- LOGIN: background khas KD-Group (statis, tanpa blur/animasi) ---- */
+/* ---- LOGIN: background khas KD-Agent (statis, tanpa blur/animasi) ---- */
 body { position: relative; }
 
 .login-caps[hidden], [hidden] { display: none !important; }

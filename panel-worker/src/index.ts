@@ -1,4 +1,4 @@
-// KD-Group Panel — Cloudflare Worker (port dari Apps Script).
+// KD-Agent Panel — Cloudflare Worker (port dari Apps Script).
 // Semua panggilan frontend lama google.script.run.<fn>(...) dipetakan ke
 // POST /api  body: { "action": "<fn>", ...args }
 import { installFetchGuard } from "./lib/fetch-guard";

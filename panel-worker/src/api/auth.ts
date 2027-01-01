@@ -83,7 +83,7 @@ export async function checkLogin(env: Env, username: string, password: string, i
 		await clearLoginFailures(env, ip);
 		const maintenance = await getMaintenance(env);
 		const token = await createSession(env, p.username);
-		await logActivity(env, p.username, "LOGIN", "Login berhasil ke KD-Group Panel", "BERHASIL");
+		await logActivity(env, p.username, "LOGIN", "Login berhasil ke KD-Agent Panel", "BERHASIL");
 		if (maintenance.enabled && p.role !== "ADMIN") {
 			await logActivity(
 				env,

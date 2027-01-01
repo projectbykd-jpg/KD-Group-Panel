@@ -31,7 +31,7 @@ export async function adminErrorAlertTest(env: Env, token: string) {
 	await loadIntegrations(env);
 	const c = alertTgCfg();
 	if (!c.token || !c.chatId) return { success: false, message: "Isi Token bot & Chat ID di Admin › Integrasi › Notifikasi Galat (Telegram) dulu." };
-	const { result: r, migratedTo } = await deliverAlert(env, "✅ Tes notifikasi Error & Bug — KD-Group Panel. Bila pesan ini sampai, pemberitahuan galat baru akan dikirim ke sini.", false);
+	const { result: r, migratedTo } = await deliverAlert(env, "✅ Tes notifikasi Error & Bug — KD-Agent Panel. Bila pesan ini sampai, pemberitahuan galat baru akan dikirim ke sini.", false);
 	if (r === "Terkirim") return { success: true, message: migratedTo ? `Grup naik jadi supergroup: Chat ID dipindahkan otomatis ke ${migratedTo} dan pesan uji terkirim.` : "Pesan uji terkirim ke Telegram." };
 	return { success: false, message: "Gagal kirim: " + r.replace(c.token, "***") };
 }

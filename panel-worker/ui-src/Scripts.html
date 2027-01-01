@@ -334,7 +334,7 @@
       const themes = keys.map(k => SITE_THEME_PRESETS[k]).filter(Boolean);
 
       if (!themes.length) {
-        return {keys:[], names:['KD-GROUP'], primary:'#22d3ee', secondary:'#3b82f6', accent:'#f472b6', bg:'#020617', panel:'#0f172a', fusion:false};
+        return {keys:[], names:['KD-AGENT'], primary:'#22d3ee', secondary:'#3b82f6', accent:'#f472b6', bg:'#020617', panel:'#0f172a', fusion:false};
       }
       if (themes.length === 1) {
         const t = themes[0];
@@ -1387,7 +1387,7 @@
       });
 
       const kicker = document.getElementById('headerKicker');
-      if (kicker) kicker.textContent = HEADER_KICKER[page] || 'KD-GROUP PANEL';
+      if (kicker) kicker.textContent = HEADER_KICKER[page] || 'KD-AGENT PANEL';
 
       if (LAP_PAGES.includes(page)) {
         renderLapPage(page);
@@ -7064,7 +7064,7 @@
     }
     // Teks laporan untuk ditempel ke Claude: yang dipilih, kalau tidak ada = semua galat TERBUKA yang tampil.
     function errReportText(rows, openTotal) {
-      const head = ['LAPORAN ERROR & BUG — KD-Group Panel', 'Dibuat: ' + new Date().toLocaleString('id-ID') + ' (waktu browser)', 'Ditampilkan ' + rows.length + ' dari ' + openTotal + ' galat terbuka. Urut prioritas: yang MENGHAMBAT user dulu. Format: [no] dampak (sumber) lokasi — jumlah kejadian — user terdampak', ''];
+      const head = ['LAPORAN ERROR & BUG — KD-Agent Panel', 'Dibuat: ' + new Date().toLocaleString('id-ID') + ' (waktu browser)', 'Ditampilkan ' + rows.length + ' dari ' + openTotal + ' galat terbuka. Urut prioritas: yang MENGHAMBAT user dulu. Format: [no] dampak (sumber) lokasi — jumlah kejadian — user terdampak', ''];
       const body = rows.map((r, i) => [
         `[${i + 1}] ${r.impact === 'blocking' ? 'MENGHAMBAT' : 'LATAR'} (${r.source}) ${r.loc || '-'} — ${r.count}×${r.users ? ' — ' + r.users + ' user terdampak' : ''} — pertama ${r.first_at}, terakhir ${r.last_at}${r.site ? ' — website ' + r.site : ''}${r.username ? ' — user ' + r.username : ''}${r.reopened ? ' — MUNCUL LAGI setelah ditandai selesai ×' + r.reopened : ''}`,
         'Pesan: ' + r.message,

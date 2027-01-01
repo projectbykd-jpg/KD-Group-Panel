@@ -215,7 +215,7 @@ export async function deliverAlert(env: Env, text: string, logFailure = true, ht
 async function sendAlert(env: Env, kind: string, e: { source: string; loc: string; message: string }): Promise<string> {
 	// tanda dulu, baru kirim: dua galat bersamaan tidak jadi dua pesan
 	await env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('errlog_alert_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(String(Date.now())).run();
-	return (await deliverAlert(env, `⚠️ Error ${kind} — KD-Group Panel\n(${e.source}) ${e.loc || "-"}\n${e.message.slice(0, 300)}\n\nBuka Admin › Error & Bug untuk detail.`)).result;
+	return (await deliverAlert(env, `⚠️ Error ${kind} — KD-Agent Panel\n(${e.source}) ${e.loc || "-"}\n${e.message.slice(0, 300)}\n\nBuka Admin › Error & Bug untuk detail.`)).result;
 }
 
 export interface RecordResult {

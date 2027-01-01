@@ -118,7 +118,7 @@ describe("API asisten", () => {
 // --- GERBANG KELENGKAPAN: judul/label di layar yang belum dijelaskan menggagalkan CI ---
 const strip = (t: string) => t.replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim();
 // Judul sambutan/transien yang memang bukan fitur.
-const UI_IGNORE = new Set(["selamat datang di kd-group"]);
+const UI_IGNORE = new Set(["selamat datang di kd-agent"]);
 describe("gerbang kelengkapan: setiap judul & kolom di layar dijelaskan", () => {
 	it("semua h2/h3/h4/summary/label/judul kartu di Index.html tercakup di pengetahuan asisten", () => {
 		const kb = buildKnowledgeText().toLowerCase();

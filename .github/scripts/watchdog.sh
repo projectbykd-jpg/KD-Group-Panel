@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Penjaga panel KD-Group -- dijalankan .github/workflows/watchdog.yml tiap 5 menit, DI LUAR Cloudflare.
+# Penjaga panel KD-Agent -- dijalankan .github/workflows/watchdog.yml tiap 5 menit, DI LUAR Cloudflare.
 # Worker tidak bisa melaporkan kematiannya sendiri; skrip ini memeriksa dari luar lalu mengirim Telegram.
 #
 # Masukan (env): BASE, RAW_TG_TOKEN, RAW_TG_CHAT, CF_TOKEN, CF_ACCOUNT, EVENT, KIRIM_TES, RUN_NUMBER,
@@ -110,7 +110,7 @@ bad=0; [ ${#problems[@]} -gt 0 ] || [ ${#warnings[@]} -gt 0 ] && bad=1
 
 if [ "${EVENT:-}" = "workflow_dispatch" ] && [ "${KIRIM_TES:-false}" = "true" ]; then
   [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT" ] || { echo "::error::Secret TG_ALERT_TOKEN / TG_ALERT_CHAT belum terbaca."; exit 1; }
-  tg "✅ Penjaga KD-Group Panel aktif. Status sekarang:
+  tg "✅ Penjaga KD-Agent Panel aktif. Status sekarang:
 ${summary:-semua sehat}"
   if ! printf '%s' "$TG_RESP" | jq -e '.ok == true' >/dev/null 2>&1; then
     echo "::error::Telegram menolak: $(printf '%s' "$TG_RESP" | head -c 200)"
@@ -122,13 +122,13 @@ ${summary:-semua sehat}"
 elif [ "$bad" = 1 ]; then
   # anti-banjir: kirim saat baru bermasalah, lalu pengingat tiap ±1 jam (tiap 12 run)
   if [ "${PREV:-}" != "failure" ] || [ $(( ${RUN_NUMBER:-1} % 12 )) -eq 0 ]; then
-    tg "🔴 KD-Group Panel BERMASALAH
+    tg "🔴 KD-Agent Panel BERMASALAH
 ${summary}
 Cek: $BASE/health?deep=1
 (Kuota Cloudflare harian reset 07:00 WIB. Detail: Cloudflare Dashboard › Workers › panel-worker.)"
   fi
 elif [ "${PREV:-}" = "failure" ]; then
-  tg "🟢 KD-Group Panel normal kembali — semua pemeriksaan sehat.${db1note:+
+  tg "🟢 KD-Agent Panel normal kembali — semua pemeriksaan sehat.${db1note:+
 ℹ️ $db1note}"
 fi
 
