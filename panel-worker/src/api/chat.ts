@@ -3,6 +3,7 @@
 // Aturan pemilik: semua akun boleh chat & membuat grup; HANYA ADMIN yang bisa menghapus pesan/percakapan; ADMIN bisa melihat semuanya
 // (pengguna diberi tahu di layar chat). ADMIN yang bukan anggota hanya membaca.
 import { requireSession, type Session } from "./auth";
+import { photoIcon } from "./photo";
 import { logActivity } from "../lib/activity";
 import { onlineUsers, pushUsers } from "../lib/hub";
 import { MEDIA_CHUNK, MEDIA_TYPES } from "../lib/media-vault";
@@ -216,7 +217,7 @@ export async function chatSend(env: Env, token: string, conv: unknown, body: unk
 		media = { id, mime: f.mime, size: f.size, thumb: f.thumb, w: Math.min(20000, num(b.media.w)), h: Math.min(20000, num(b.media.h)), dur: Math.min(86400, num(b.media.dur)) };
 	}
 	const m = await post(env, s, c.id, uids, { text, media, reply: num(b.reply), cid });
-	bg(notifyUsers(env, uids, s.uid, { title: c.kind === "group" ? `${s.username} · ${c.name}` : s.username, body: text || (media?.mime.startsWith("video/") ? "🎬 Video" : "📷 Foto"), tag: "c" + c.id, open: "c" + c.id }));
+	bg(photoIcon(env, s.uid).then((icon) => notifyUsers(env, uids, s.uid, { icon, title: c.kind === "group" ? `${s.username} · ${c.name}` : s.username, body: text || (media?.mime.startsWith("video/") ? "🎬 Video" : "📷 Foto"), tag: "c" + c.id, open: "c" + c.id })));
 	return { success: true, m };
 }
 

@@ -46,20 +46,36 @@
       : 'Chrome harus tetap berjalan. Kalau semua jendela Chrome ditutup, nyalakan di Setelan Chrome › Sistem: <b>Terus jalankan aplikasi latar belakang</b>. Tes tidak muncul? Matikan mode <b>Jangan Ganggu</b> di Windows.';
   }
   function paint() {
-    var o = on(), can = enabled && able && !(ios && !app) && Notification.permission !== 'denied', snd = !!(window.KDChat && window.KDChat.sound());
+    var o = on(), can = enabled && able && !(ios && !app) && Notification.permission !== 'denied';
     $('kdaBell').innerHTML = '<i class="fa-solid ' + (o ? 'fa-bell' : 'fa-bell-slash') + '"></i>';
     $('kdnState').textContent = o ? 'Aktif di perangkat ini' : 'Belum aktif di perangkat ini'; $('kdnState').className = o ? 'is-on' : '';
     $('kdnOn').hidden = o || !can; $('kdnTest').hidden = $('kdnOff').hidden = !o; $('kdnOn').disabled = $('kdnTest').disabled = $('kdnOff').disabled = busy; $('kdnOn').textContent = busy ? 'MENUNGGU IZIN…' : 'AKTIFKAN';
     $('kdnMsg').textContent = msg; $('kdnMsg').hidden = !msg; $('kdnGuide').innerHTML = guide();
-    $('kdnSound').setAttribute('aria-checked', String(snd)); $('kdnInstall').hidden = app || !install;
+    paintSound(); $('kdnInstall').hidden = app || !install;
     $('kdaHint').hidden = o || !enabled || get(HINT) === '1' || !$('kdaNotif').hidden || !(can || (ios && !app));
   }
+  function paintSound() {
+    var S = window.KDSound, list = S.list(), f = S.file();
+    $('kdnSound').setAttribute('aria-checked', String(S.on())); $('kdnSndBox').classList.toggle('is-off', !S.on());
+    ['chat', 'bc'].forEach(function (k) { var e = document.querySelector('[data-snd="' + k + '"]'), h = list.map(function (x) { return '<option value="' + x[0] + '">' + escapeHtml(x[1]) + '</option>'; }).join(''); if (e.getAttribute('data-k') !== h) { e.setAttribute('data-k', h); e.innerHTML = h; } e.value = S.pick(k); });
+    $('kdnVol').value = S.vol(); $('kdnVolN').textContent = S.vol() + '%'; $('kdnUpDel').hidden = !f;
+  }
+  function soundMsg(t) { $('kdnSndMsg').textContent = t || ''; $('kdnSndMsg').hidden = !t; }
+  function listen(k) { window.KDSound.play(k, true).then(function (ok) { soundMsg(ok ? (window.KDSound.vol() ? '' : 'Volume sedang 0%.') : 'Browser menahan suara. Klik sekali di mana saja lalu coba lagi.'); }); }
   function show(v) { $('kdaNotif').hidden = !v; $('kdaBell').setAttribute('aria-expanded', String(v)); if (v) msg = ''; paint(); }
 
   $('kdaBell').addEventListener('click', function () { show($('kdaNotif').hidden); });
   $('kdnClose').addEventListener('click', function () { show(false); });
   $('kdnOn').addEventListener('click', turnOn); $('kdnOff').addEventListener('click', turnOff); $('kdnTest').addEventListener('click', test);
-  $('kdnSound').addEventListener('click', function () { window.KDChat.toggleSound(); paint(); });
+  $('kdnSound').addEventListener('click', function () { window.KDSound.toggle(); paint(); });
+  document.querySelectorAll('[data-snd]').forEach(function (e) { e.addEventListener('change', function () { var k = e.getAttribute('data-snd'); window.KDSound.pick(k, e.value); listen(k); }); });
+  document.querySelectorAll('[data-play]').forEach(function (e) { e.addEventListener('click', function () { listen(e.getAttribute('data-play')); }); });
+  $('kdnVol').addEventListener('input', function () { window.KDSound.vol(Number(this.value)); $('kdnVolN').textContent = this.value + '%'; }); $('kdnVol').addEventListener('change', function () { listen('chat'); });
+  $('kdnUp').addEventListener('click', function () { $('kdnFile').click(); });
+  $('kdnFile').addEventListener('change', function () { var f = this.files[0]; this.value = ''; if (!f) return; soundMsg('Memeriksa file…');
+    window.KDSound.setFile(f).then(function (sec) { window.KDSound.pick('chat', 'custom'); paint(); return window.KDSound.play('chat', true).then(function () { soundMsg('Dipakai untuk pesan chat.' + (sec > 10 ? ' Hanya 10 detik pertama yang diputar.' : '') + ' Untuk broadcast, pilih "Suara saya" di daftarnya.'); }); }).catch(function (e) { soundMsg(e.message); }); });
+  $('kdnUpDel').addEventListener('click', function () { window.KDSound.dropFile().then(function () { soundMsg('File suara dihapus. Kembali ke suara bawaan.'); paint(); }); });
+  window.KDSound.ready.then(function () { paint(); });
   $('kdaHintGo').addEventListener('click', function () { show(true); if (able && !(ios && !app)) turnOn(); });
   $('kdaHintX').addEventListener('click', function () { set(HINT, '1'); paint(); });
   $('kdnInstall').addEventListener('click', function () { var p = install; install = null; if (p) p.prompt(); paint(); });
@@ -68,7 +84,7 @@
 
   /* Notifikasi diklik -> buka percakapan / broadcast yang dimaksud. */
   function go(t) { var c = /^c(\d+)$/.exec(t || ''); if (c) window.KDChat.openConv(Number(c[1])); else if (t === 'bc') window.KDAssistant.openBroadcast(); }
-  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.kdOpen) go(e.data.kdOpen); });
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.kdOpen) go(e.data.kdOpen); if (e.data && e.data.kdSound && e.ports[0]) window.KDSound.ask(e.data.kdSound).then(function (ok) { e.ports[0].postMessage(ok); }); });
   var start = new URLSearchParams(location.search).get('kdopen'); if (start) history.replaceState(history.state, '', location.pathname + location.hash);
 
   window.KDNotif = {

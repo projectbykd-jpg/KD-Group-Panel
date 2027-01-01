@@ -1,0 +1,79 @@
+<script>
+/* FOTO PROFIL: klik akun di kanan atas -> pilih foto, geser & perbesar, simpan. Dipakai di header, KD Chat, dan Admin > Users. */
+(function () {
+  var $ = function (id) { return document.getElementById(id); }, OUT = 256, VIEW = 240;
+  var byId = {}, byName = {}, me = 0, can = false, lastLoad = 0, busy = false, img = null, x = 0, y = 0, z = 1, drag = null, pts = {}, pinch = 0;
+  var esc = function (t) { return escapeHtml(String(t == null ? '' : t)); };
+  function api(fn, args) { return new Promise(function (ok, no) { google.script.run.withSuccessHandler(function (r) { if (r && r.success) ok(r); else no(new Error((r && r.message) || 'Gagal.')); }).withFailureHandler(function (e) { no(new Error((e && e.message) || String(e))); })[fn].apply(null, [currentSessionToken].concat(args || [])); }); }
+  var tag = function (u) { return u ? '<img class="kd-ph" src="' + esc(u) + '" alt="" draggable="false">' : ''; };
+  // Foto gagal dimuat (mis. baru dihapus) -> inisial di belakangnya terlihat lagi.
+  document.addEventListener('error', function (e) { var t = e.target; if (t && t.classList && t.classList.contains('kd-ph')) t.remove(); }, true);
+
+  function load(force) {
+    var t = currentSessionToken; if (!t || (!force && Date.now() - lastLoad < 3000)) return; lastLoad = Date.now();
+    api('getPhotos').then(function (r) {
+      if (t !== currentSessionToken) return;
+      me = r.me; can = r.can; byId = {}; byName = {}; r.photos.forEach(function (p) { byId[p.id] = p.url; byName[p.name.toLowerCase()] = p; });
+      paint(); window.dispatchEvent(new CustomEvent('kd:photos'));
+    }, function () {});
+  }
+  var ini = function () { return String(currentUser || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase(); };
+  function head() {
+    var av = $('session-avatar'), i = currentUser ? ini() : '', k = i + '|' + (byId[me] || ''); if (!av || !i || av.getAttribute('data-k') === k) return;
+    av.setAttribute('data-k', k); av.innerHTML = esc(i) + tag(byId[me]);
+  }
+  function users() { document.querySelectorAll('[data-ph-user]').forEach(function (e) { var p = byName[e.getAttribute('data-ph-user').toLowerCase()], h = p ? tag(p.url) : ''; if (e.getAttribute('data-k') !== h) { e.setAttribute('data-k', h); e.innerHTML = h; } }); }
+  function paint() {
+    head(); users(); var has = !!byId[me];
+    $('phView').hidden = !!img; $('phCrop').hidden = !img; if (!img) $('phView').innerHTML = esc(ini()) + tag(byId[me]);
+    $('phPick').hidden = !!img || !can; $('phPick').textContent = has ? 'GANTI FOTO' : 'PILIH FOTO'; $('phDel').hidden = !!img || !has; $('phSave').hidden = $('phBack').hidden = $('phZoomRow').hidden = !img;
+    $('phPick').disabled = $('phDel').disabled = $('phSave').disabled = $('phBack').disabled = busy; $('phSave').textContent = busy ? 'MENYIMPAN…' : 'SIMPAN';
+    $('phHint').textContent = img ? 'Geser foto untuk mengatur posisi. Perbesar dengan penggeser.' : can ? 'Terlihat oleh semua akun di KD Chat. Foto sebaiknya jelas dan pantas.' : 'Ganti foto profil sedang dimatikan admin.';
+  }
+  function say(t) { $('phMsg').textContent = t || ''; $('phMsg').hidden = !t; }
+  function clear() { if (img) URL.revokeObjectURL(img.src); img = null; drag = null; pts = {}; $('phFile').value = ''; }
+
+  function open() { if (!currentSessionToken) return; clear(); say(''); $('phName').textContent = currentUser || ''; paint(); var m = $('photoModal'); m.classList.add('open'); document.body.classList.add('modal-open'); load(true); }
+  window.closePhotoModal = function () { var m = $('photoModal'); if (busy || !m.classList.contains('open')) return; clear(); m.classList.remove('open'); document.body.classList.remove('modal-open'); };
+
+  /* ---------- potong: geser + perbesar ---------- */
+  function draw(cv, size) {
+    var c = cv.getContext('2d'), k = size / VIEW, s = VIEW / Math.min(img.naturalWidth, img.naturalHeight) * z, w = img.naturalWidth * s, h = img.naturalHeight * s;
+    x = Math.min((w - VIEW) / 2, Math.max((VIEW - w) / 2, x)); y = Math.min((h - VIEW) / 2, Math.max((VIEW - h) / 2, y));
+    c.fillStyle = '#fff'; c.fillRect(0, 0, size, size); c.imageSmoothingQuality = 'high'; c.drawImage(img, ((VIEW - w) / 2 + x) * k, ((VIEW - h) / 2 + y) * k, w * k, h * k);
+  }
+  var show = function () { if (img) draw($('phCanvas'), $('phCanvas').width); };
+  function zoom(v) { var n = Math.min(4, Math.max(1, v)); x *= n / z; y *= n / z; z = n; $('phZoom').value = Math.round(z * 100); show(); }
+  function use(f) {
+    say(''); if (!f || busy) return; if (!/^image\//.test(f.type) || f.size > 25 * 1048576) { say(f.size > 25 * 1048576 ? 'Foto terlalu besar (maksimal 25 MB).' : 'File itu bukan gambar.'); return; }
+    var i = new Image(); i.onload = function () { if (!i.naturalWidth) return i.onerror(); clear(); img = i; x = y = 0; z = 1; $('phZoom').value = 100; paint(); show(); };
+    i.onerror = function () { URL.revokeObjectURL(i.src); say('Foto ini tidak bisa dibuka. Pakai JPG, PNG, atau WebP (HEIC dari iPhone belum didukung browser ini).'); }; i.src = URL.createObjectURL(f);
+  }
+  function save() {
+    if (!img || busy) return; busy = true; say(''); paint();
+    var cv = document.createElement('canvas'); cv.width = cv.height = OUT; draw(cv, OUT); var d = cv.toDataURL('image/webp', .88); if (d.indexOf('data:image/webp') !== 0 || d.length > 150000) d = cv.toDataURL('image/jpeg', .85);
+    api('setMyPhoto', [d]).then(function (r) { clear(); byId[me] = r.url; say(r.message); load(true); }, function (e) { say(e.message); }).then(function () { busy = false; paint(); });
+  }
+  function drop(uid) { return api('removePhoto', [uid || 0]).then(function (r) { load(true); return r; }); }
+  function dist() { var k = Object.keys(pts); return k.length === 2 ? Math.hypot(pts[k[0]].x - pts[k[1]].x, pts[k[0]].y - pts[k[1]].y) : 0; }
+
+  var cv = $('phCanvas');
+  cv.addEventListener('pointerdown', function (e) { cv.setPointerCapture(e.pointerId); pts[e.pointerId] = { x: e.clientX, y: e.clientY }; pinch = dist() && { d: dist(), z: z }; });
+  cv.addEventListener('pointermove', function (e) { var p = pts[e.pointerId]; if (!p || !img) return; var k = VIEW / cv.clientWidth, dx = (e.clientX - p.x) * k, dy = (e.clientY - p.y) * k; p.x = e.clientX; p.y = e.clientY; if (pinch) { zoom(pinch.z * dist() / pinch.d); return; } x += dx; y += dy; show(); });
+  ['pointerup', 'pointercancel'].forEach(function (t) { cv.addEventListener(t, function (e) { delete pts[e.pointerId]; pinch = 0; }); });
+  cv.addEventListener('wheel', function (e) { e.preventDefault(); zoom(z * (e.deltaY < 0 ? 1.08 : 1 / 1.08)); }, { passive: false });
+  $('phZoom').addEventListener('input', function () { zoom(Number(this.value) / 100); });
+  $('sessionUserBtn').addEventListener('click', open); $('phPick').addEventListener('click', function () { $('phFile').click(); }); $('phFile').addEventListener('change', function () { use(this.files[0]); });
+  $('phSave').addEventListener('click', save); $('phBack').addEventListener('click', function () { clear(); say(''); paint(); });
+  $('phDel').addEventListener('click', function () { if (busy) return; busy = true; say(''); paint(); drop(0).then(function (r) { delete byId[me]; say(r.message); }, function (e) { say(e.message); }).then(function () { busy = false; paint(); }); });
+  $('photoModal').addEventListener('dragover', function (e) { e.preventDefault(); }); $('photoModal').addEventListener('drop', function (e) { e.preventDefault(); if (can) use(e.dataTransfer.files[0]); });
+
+  window.KDPhoto = {
+    img: function (uid) { return tag(byId[uid]); }, head: head, users: users, sync: load,
+    // Manajemen User: admin menghapus foto akun lain.
+    has: function (name) { return !!byName[String(name || '').toLowerCase()]; },
+    adminRemove: function (name) { var p = byName[String(name || '').toLowerCase()]; return p ? drop(p.id) : Promise.resolve(); }
+  };
+  window.addEventListener('kd:user-reset', function () { byId = {}; byName = {}; me = 0; can = busy = false; lastLoad = 0; window.closePhotoModal(); var av = $('session-avatar'); if (av) { av.removeAttribute('data-k'); av.innerHTML = '<i class="fa-solid fa-user"></i>'; } });
+})();
+</script>

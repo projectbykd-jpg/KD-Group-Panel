@@ -291,13 +291,13 @@
             <div class="topbar-clockrow"><span id="topbar-net" class="topbar-net" role="status" title="Server online" aria-label="Server online"></span><div id="live-clock" class="session-clock-value">00:00:00</div></div>
             <div id="live-date" class="session-clock-date">Memuat…</div>
           </div>
-          <div class="session-user">
+          <button type="button" class="session-user" id="sessionUserBtn" title="Foto profil" aria-haspopup="dialog">
             <span class="session-user-avatar" id="session-avatar"><i class="fa-solid fa-user"></i></span>
             <span class="session-user-text">
               <span class="session-kicker">Sesi aktif</span>
               <span class="session-admin" id="session-admin-name">ADMIN</span>
             </span>
-          </div>
+          </button>
           <button onclick="handleLogout()" class="session-logout-btn" title="Keluar">
             <i class="fa-solid fa-right-from-bracket"></i>
             <span>Keluar</span>
@@ -1680,6 +1680,19 @@
 
 
   <!-- MODAL KELOLA USER -->
+  <!-- FOTO PROFIL -->
+  <div id="photoModal" class="modal-shell" role="dialog" aria-modal="true" aria-labelledby="phTitle">
+    <div class="glass-card popup-card ph-card">
+      <div class="ph-top"><h3 id="phTitle">Foto Profil</h3><button type="button" class="kda-iconbtn" onclick="closePhotoModal()" aria-label="Tutup"><i class="fa-solid fa-xmark"></i></button></div>
+      <div class="ph-stage"><div class="ph-view" id="phView"></div><div id="phCrop" hidden><canvas id="phCanvas" width="480" height="480" aria-label="Atur posisi foto"></canvas></div></div>
+      <b id="phName"></b>
+      <label id="phZoomRow" hidden><i class="fa-solid fa-magnifying-glass-plus"></i><input type="range" id="phZoom" min="100" max="400" value="100" aria-label="Perbesar foto"></label>
+      <p id="phHint"></p><p id="phMsg" role="status" hidden></p>
+      <input type="file" id="phFile" accept="image/*" hidden>
+      <div class="ph-btns"><button type="button" class="bc-btn" id="phPick">PILIH FOTO</button><button type="button" class="bc-btn is-off" id="phDel">HAPUS FOTO</button><button type="button" class="bc-btn is-off" id="phBack">BATAL</button><button type="button" class="bc-btn" id="phSave">SIMPAN</button></div>
+    </div>
+  </div>
+
   <div id="userEditModal" class="modal-shell" style="display:none" role="dialog" aria-modal="true" aria-labelledby="userModalTitle">
     <div class="glass-card popup-card w-full max-w-3xl rounded-[2rem] p-6 flex flex-col gap-5 relative max-h-[92vh] overflow-y-auto">
       <div class="flex items-start justify-between gap-4"><div><div class="text-[10px] text-amber-400 font-bold tracking-widest">ADMIN • USER MANAGEMENT</div><h3 id="userModalTitle" class="text-lg font-extrabold mt-1">Tambah User</h3><p class="text-xs text-slate-400 mt-1">Data akan langsung diperbarui di database panel.</p></div><button onclick="closeUserModal()" class="w-10 h-10 rounded-xl glass-inner" aria-label="Tutup"><i class="fa-solid fa-xmark"></i></button></div>
@@ -1708,6 +1721,7 @@
         </div>
         <div id="editMenusList" class="menu-access-grid"></div>
       </div>
+      <button type="button" id="editPhotoDel" class="glass-inner py-3 rounded-2xl text-xs font-bold" onclick="removeUserPhoto()" hidden><i class="fa-regular fa-trash-can mr-2"></i>HAPUS FOTO PROFIL AKUN INI</button>
       <div id="userModalError" class="text-xs text-rose-300 hidden"></div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3"><button onclick="closeUserModal()" class="glass-inner py-3.5 rounded-2xl text-xs font-bold">BATAL</button><button id="saveUserBtn" onclick="saveUserFromModal()" class="bg-gradient-to-r from-emerald-400 to-teal-500 text-slate-950 py-3.5 rounded-2xl text-xs font-extrabold"><i class="fa-solid fa-floppy-disk mr-2"></i>SIMPAN USER</button></div>
     </div>
@@ -1945,7 +1959,18 @@
           <div class="kdn-btns"><button type="button" class="bc-btn" id="kdnOn">AKTIFKAN</button><button type="button" class="bc-btn" id="kdnTest">KIRIM TES</button><button type="button" class="bc-btn is-off" id="kdnOff">MATIKAN</button></div>
           <p id="kdnMsg" role="status" hidden></p><p id="kdnGuide"></p>
         </div>
-        <button type="button" class="kdn-row" id="kdnSound" role="switch" aria-checked="true"><span>Suara pesan baru di panel</span><em></em></button>
+        <div class="kdn-card">
+          <button type="button" class="kdn-row is-flat" id="kdnSound" role="switch" aria-checked="true"><span>Suara notifikasi</span><em></em></button>
+          <div class="kdn-snd" id="kdnSndBox">
+            <label for="kdnSndChat">Pesan chat</label><select id="kdnSndChat" data-snd="chat"></select><button type="button" class="kda-iconbtn" data-play="chat" title="Dengarkan" aria-label="Dengarkan suara pesan chat"><i class="fa-solid fa-play"></i></button>
+            <label for="kdnSndBc">Broadcast</label><select id="kdnSndBc" data-snd="bc"></select><button type="button" class="kda-iconbtn" data-play="bc" title="Dengarkan" aria-label="Dengarkan suara broadcast"><i class="fa-solid fa-play"></i></button>
+            <label for="kdnVol">Volume</label><input type="range" id="kdnVol" min="0" max="100" step="5"><output id="kdnVolN" for="kdnVol"></output>
+          </div>
+          <div class="kdn-btns"><button type="button" class="bc-btn is-off" id="kdnUp"><i class="fa-solid fa-upload"></i> PAKAI FILE SENDIRI</button><button type="button" class="bc-btn is-off" id="kdnUpDel">HAPUS FILE</button></div>
+          <input type="file" id="kdnFile" accept="audio/*,.mp3,.wav,.m4a,.ogg" hidden>
+          <p id="kdnSndMsg" role="status" hidden></p>
+          <p class="kdn-note">Suara ini dipakai selama tab panel masih terbuka, termasuk saat Anda di aplikasi lain. Kalau panel ditutup, bunyinya mengikuti setelan Windows/HP karena browser tidak mengizinkan web menggantinya.</p>
+        </div>
         <button type="button" class="kdn-row" id="kdnInstall" hidden><span>Pasang panel sebagai aplikasi</span><i class="fa-solid fa-download"></i></button>
       </div>
       <div class="kc" id="kdChat" data-view="list">

@@ -12,6 +12,7 @@ import { CORS_HEADERS, json } from "./lib/respond";
 import { adminDeleteBroadcast, adminSendBroadcast, getBroadcasts, markBroadcastsRead } from "./api/broadcast";
 import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatGroupUpdate, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPrune, chatRead, chatSend, chatUploadStart } from "./api/chat";
 import { openLiveSocket } from "./lib/hub";
+import { getPhotos, photoPrune, photoRequest, removePhoto, setMyPhoto } from "./api/photo";
 import { pushInfo, pushSubscribe, pushTest, pushUnsubscribe, type Bg } from "./lib/webpush";
 export { MediaVault } from "./lib/media-vault"; // Durable Object (binding MEDIA)
 export { LiveHub } from "./lib/hub"; // Durable Object (binding HUB di wrangler.jsonc)
@@ -200,6 +201,7 @@ async function dailyPrune(env: Env): Promise<number | "skip"> {
 	await pruneAutoPrediksiHistory(env).catch(cronFail(env, "prune auto prediksi")); // job & catatan Toto Macau: simpan N hari (bawaan 7)
 	await pruneErrorLog(env).catch(() => {}); // log Error & Bug: simpan N hari (sys_errorlog_days)
 	await pruneAdminNotify(env).catch(() => {}); // antrean notifikasi admin: buang yang terkirim > 14 hari
+	await photoPrune(env).catch(cronFail(env, "prune foto profil"));
 	await chatPrune(env).catch(cronFail(env, "prune KD Chat")); // pesan & foto/video chat lewat masa simpan
 	return pruneActivityLogCron(env).catch(() => 0);
 }
@@ -227,6 +229,9 @@ const ROUTES: Record<string, Handler> = {
 
 	// live / profil
 	// Notifikasi di luar browser (Web Push)
+	getPhotos: (env, b) => getPhotos(env, s(b.token)),
+	setMyPhoto: (env, b) => setMyPhoto(env, s(b.token), b.image),
+	removePhoto: (env, b) => removePhoto(env, s(b.token), b.uid),
 	pushInfo: (env, b) => pushInfo(env, s(b.token)),
 	pushSubscribe: (env, b) => pushSubscribe(env, s(b.token), b.sub),
 	pushUnsubscribe: (env, b) => pushUnsubscribe(env, s(b.token), b.endpoint),
@@ -455,7 +460,7 @@ export default {
 	async fetch(request, rawEnv, ctx): Promise<Response> {
 		const env = withD1ReadRetry(rawEnv); // galat sementara D1 pada query baca diulang otomatis (lib/d1-retry.ts)
 		const url = new URL(request.url);
-		if (url.pathname.startsWith("/chat/")) return chatMediaRequest(request, env);
+		if (url.pathname.startsWith("/chat/")) return url.pathname.endsWith("/av") ? photoRequest(request, env) : chatMediaRequest(request, env);
 		if (url.pathname === "/ws") return openLiveSocket(request, env);
 		// Data master (jadwal, shio, pasaran) & batas jaringan dari Admin > Data Master / Pengaturan Sistem. Cache 15 dtk.
 		await loadMasterData(env);
