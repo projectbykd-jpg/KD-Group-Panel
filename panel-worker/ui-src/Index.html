@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>KD ● Group</title>
+  <title>KD-Agent</title>
   <!-- Critical boot guard: cegah FOUC/raw HTML berkedip sebelum CSS + session UI siap. -->
   <style id="kd-boot-guard">
     html.kd-booting body { visibility: hidden !important; }
@@ -56,8 +56,8 @@
     <aside class="login-aside" aria-label="Tentang panel">
       <div class="login-brand">
         <!-- Logo berlatar TRANSPARAN (PNG alpha): cukup object-contain, tanpa kotak tambahan. -->
-        <span class="login-logo"><img src="/logo.png" width="48" height="48" decoding="async" fetchpriority="high" alt="KD-Group" onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement('span'),{className:'kd-logo-fallback',textContent:'KD'}))"></span>
-        <span class="login-brand-name"><b>KD-Group</b><span>Panel Operasional</span></span>
+        <span class="login-logo"><img src="/logo.png" width="48" height="48" decoding="async" fetchpriority="high" alt="KD-Agent" onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement('span'),{className:'kd-logo-fallback',textContent:'KD'}))"></span>
+        <span class="login-brand-name"><b>KD-Agent</b><span>Panel Operasional</span></span>
       </div>
       <h1 class="login-hero">Semua kerja harian tim, <em>satu panel</em>.</h1>
       <p class="login-hero-sub">Result dan prediksi, laporan harian, serta live chat untuk seluruh operator, rapi dan terpantau.</p>
@@ -106,10 +106,10 @@
       <div class="sidebar-inner">
         <div class="sidebar-brand">
           <div class="sidebar-brand-logo">
-            <img src="/logo.png" width="36" height="36" decoding="async" alt="KD-Group" onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement('span'),{className:'kd-logo-fallback',textContent:'KD'}))">
+            <img src="/logo.png" width="36" height="36" decoding="async" alt="KD-Agent" onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement('span'),{className:'kd-logo-fallback',textContent:'KD'}))">
           </div>
           <div class="sidebar-brand-text">
-            <h3>KD-Group</h3>
+            <h3>KD-Agent</h3>
             <p>Panel operasional</p>
           </div>
         </div>
@@ -262,7 +262,7 @@
         <!-- BLOK 1: JUDUL HALAMAN (diisi otomatis dari menu aktif, lihat Fixes.html) -->
         <span id="topbar-icon" class="topbar-icon" aria-hidden="true"><i class="fa-solid fa-gauge-high"></i></span>
         <div class="topbar-title-box">
-          <div id="topbar-crumb" class="topbar-crumb">KD-Group Panel</div>
+          <div id="topbar-crumb" class="topbar-crumb">KD-Agent Panel</div>
           <h1 id="topbar-title" class="topbar-title">Dashboard</h1>
         </div>
 
@@ -299,7 +299,7 @@
         <section class="dashboard-hero">
           <div class="dashboard-hero-main">
             <div id="homeGreetDate" class="dash-eyebrow">Memuat…</div>
-            <h2 id="homeGreeting" class="dashboard-hero-title">Selamat datang di KD-Group</h2>
+            <h2 id="homeGreeting" class="dashboard-hero-title">Selamat datang di KD-Agent</h2>
             <p class="dashboard-hero-sub">Ringkasan aktivitas panel, status pengiriman, dan akses cepat ke modul operasional.</p>
             <div class="dashboard-chips">
               <span id="homeDashboardUser" class="dashboard-chip"><i class="fa-solid fa-user"></i>Memuat user…</span>

@@ -130,7 +130,7 @@ interface Pending { id: number; kind: NotifyKind; text: string; tries: number }
 export function buildDigest(items: Pending[], nowMs = Date.now()): { text: string; ids: number[] } {
 	const ids: number[] = [];
 	const hhmm = new Date(nowMs + 7 * 3600_000).toISOString().slice(11, 16);
-	let out = `🔔 <b>KD-Group Panel</b> · ${hhmm} WIB`;
+	let out = `🔔 <b>KD-Agent Panel</b> · ${hhmm} WIB`;
 	let full = false;
 	for (const kind of ORDER) {
 		if (full) break;

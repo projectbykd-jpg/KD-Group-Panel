@@ -190,7 +190,7 @@ export async function tgChannelTest(env: Env, chatIdInput = ""): Promise<{ ok: b
 	if (!chatId) return { ok: false, message: "Isi Chat ID channel dulu (angka diawali -100…)." };
 	if (!TG_CHAT_RE.test(chatId)) return { ok: false, message: "Format Chat ID tidak valid. Contoh: -1001234567890 atau @namakanal." };
 	if (!token) return { ok: false, message: "Token bot belum diisi di Admin > Integrasi > Channel Telegram (atau token Notifikasi Galat)." };
-	const r = await sendTelegram("✅ Tes dari panel KD-Group: bot terhubung ke channel ini dan siap memposting berita otomatis.", { token, chatId });
+	const r = await sendTelegram("✅ Tes dari panel KD-Agent: bot terhubung ke channel ini dan siap memposting berita otomatis.", { token, chatId });
 	if (r === "Terkirim") return { ok: true, message: "Pesan uji terkirim ke channel. Cek channel Anda." };
 	return { ok: false, message: explainTgError(r.split(token).join("***")) };
 }

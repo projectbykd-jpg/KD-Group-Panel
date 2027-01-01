@@ -1,5 +1,5 @@
 <script>
-/* KD-Group UI stability/performance layer.
+/* KD-Agent UI stability/performance layer.
    Business handlers, API calls, roles and permissions remain owned by Scripts.html. */
 (function () {
   function profileSnapshot() {
@@ -216,8 +216,8 @@
       if (av && u) { var ini = u.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase(); if (ini && av.textContent !== ini) av.textContent = ini; }
       var role = (typeof currentProfile !== 'undefined' && currentProfile && currentProfile.role) ? String(currentProfile.role).toUpperCase() : '';
       if (kick && role && kick.textContent !== role) { kick.textContent = role; kick.setAttribute('data-role', role); }
-      if (crumb) crumb.textContent = group ? 'KD-Group · ' + group : 'KD-Group Panel';
-      var t = (label || 'Dashboard') + ' — KD-Group Panel';
+      if (crumb) crumb.textContent = group ? 'KD-Agent · ' + group : 'KD-Agent Panel';
+      var t = (label || 'Dashboard') + ' — KD-Agent Panel';
       if (document.title !== t) document.title = t;
     } catch (e) { /* tampilan saja */ }
   }
