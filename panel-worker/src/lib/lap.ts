@@ -127,13 +127,11 @@ export async function lapSaveCreds(env: Env, username: string, data: Partial<Omi
 
 // -------------------------------------------------------------------------
 // Rekap Vendor Motion (port skrip Google Sheets pemilik): Game ID + daftar vendor.
-// Disimpan sebagai JSON {gameId, vendors:[{n,i,d,w}]}:
-//   n = nama vendor, i = vendor_id Motion,
-//   d = filter deposit: "" (semua) | "above" (di atas 100k) | "below" (di bawah 100k)   -> filter_transaction di API Motion
-//   w = hitung withdraw: "paid" (menurut tanggal paid) | "create" (menurut tanggal create) -> filter_by di API Motion
-// Vendor yang sama boleh muncul dua kali (mis. above dan below), seperti dua baris di tabel Sheet.
+// Disimpan sebagai JSON {gameId, vendors:[{n,i,a}]} -- Setting HANYA menyimpan vendor (seperti sheet VENDOR_LIST):
+//   n = nama vendor, i = vendor_id Motion, a = aktif (false = dilewati saat tarik data).
+// Kategori Below/Above 100K TIDAK disimpan: tabel Rekap Vendor otomatis memecah tiap vendor aktif jadi dua baris (seperti tabel VENDOR DEPOSIT di sheet).
 // -------------------------------------------------------------------------
-export interface MotionVendor { n: string; i: string; d: "" | "above" | "below"; w: "paid" | "create" }
+export interface MotionVendor { n: string; i: string; a: boolean }
 export interface MotionCfg { gameId: string; vendors: MotionVendor[] }
 export const MOTION_VENDOR_MAX = 120;
 
@@ -147,10 +145,9 @@ function parseMotionVendors(raw: unknown): MotionVendor[] {
 		const n = String(o.n ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
 		const i = String(o.i ?? "").trim();
 		if (!n || !/^[A-Za-z0-9_-]{1,40}$/.test(i)) continue;
-		const d = /above/i.test(String(o.d ?? "")) ? "above" : /below/i.test(String(o.d ?? "")) ? "below" : "";
-		const w = /create/i.test(String(o.w ?? "")) ? "create" : "paid";
-		if (out.some((x) => x.i === i && x.d === d && x.w === w)) continue;
-		out.push({ n, i, d, w });
+		if (out.some((x) => x.i === i)) continue; // satu vendor_id = satu baris (ID kembar dibuang)
+		const off = o.a === false || o.a === 0 || /^(0|false|nonaktif|inactive|off)$/i.test(String(o.a ?? ""));
+		out.push({ n, i, a: !off });
 		if (out.length >= MOTION_VENDOR_MAX) break;
 	}
 	return out;
