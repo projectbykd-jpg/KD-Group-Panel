@@ -121,6 +121,7 @@ const ARG_MAP = {
 	lapSaveSpecialOps: ["token", "operators"],
 	lapRunAdmin: ["token", "startDate", "endDate", "website"],
 	lapMotionVendorImport: ["token", "startDate", "endDate", "website", "part", "data"],
+	lapMotionServerTest: ["token", "website"],
 	lapMotionImport: ["token", "startDate", "endDate", "depoPaidRows", "depoCreateRows", "wdRows", "website"],
 	lapMozartImport: ["token", "startDate", "endDate", "depositRows", "withdrawRows", "accountsRaw", "panelsRaw"],
 	lapAdminStatus: ["token", "jobId"],

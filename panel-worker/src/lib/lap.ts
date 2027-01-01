@@ -167,6 +167,30 @@ export function normMotionCfg(raw: unknown): { json: string; cfg: MotionCfg } {
 	const cfg: MotionCfg = { gameId: /^[A-Za-z0-9_-]{12,40}$/.test(gid) ? gid : "", vendors: parseMotionVendors(o.vendors) };
 	return { cfg, json: cfg.gameId || cfg.vendors.length ? JSON.stringify(cfg) : "" };
 }
+/**
+ * Vendor baru yang ditemukan di data Motion (vendor_id + nama) ditambahkan OTOMATIS ke daftar Setting, sebagai vendor aktif.
+ * Daftar tujuan = milik website itu bila sudah punya vendor (atau "Semua website" masih kosong); selain itu isian "Semua website".
+ * Bila daftar tujuan masih kosong (belum pernah disimpan), dimulai dari daftar bawaan Data Master supaya tidak hilang.
+ * Vendor yang sudah ada (aktif ataupun Nonaktif) TIDAK diubah. Mengembalikan vendor yang benar-benar ditambahkan.
+ */
+export async function lapAddMotionVendors(env: Env, username: string, site: string, found: { i: string; n: string }[]): Promise<MotionVendor[]> {
+	const cand = parseMotionVendors(found.map((f) => ({ n: f.n, i: f.i, a: true })));
+	if (!cand.length) return [];
+	const creds = await lapLoadCreds(env, username);
+	const globalCfg = normMotionCfg(creds.motionCfg).cfg;
+	const siteRow = site ? (await lapAdminSites(env, username, [site]))[0] : undefined;
+	const siteCfg = normMotionCfg(siteRow?.motionCfg ?? "").cfg;
+	const useSite = !!site && (siteCfg.vendors.length > 0 || globalCfg.vendors.length === 0);
+	const base = useSite ? siteCfg : globalCfg;
+	const seed: MotionVendor[] = base.vendors.length ? base.vendors : MOTION_VENDOR_DEFAULT.map(([i, n]) => ({ n, i, a: true }));
+	const have = new Set(seed.map((v) => v.i));
+	const added = cand.filter((v) => !have.has(v.i)).slice(0, Math.max(0, MOTION_VENDOR_MAX - seed.length));
+	if (!added.length) return [];
+	const next = { gameId: base.gameId, vendors: [...seed, ...added] };
+	if (useSite) await lapSaveAdminSite(env, username, site, { motionCfg: next });
+	else await lapSaveCreds(env, username, { motionCfg: next });
+	return added;
+}
 /** Bentuk yang dikirim ke browser. */
 export function motionCfgForClient(json: string): MotionCfg {
 	return normMotionCfg(json).cfg;
