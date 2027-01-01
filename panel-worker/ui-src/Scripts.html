@@ -3044,10 +3044,7 @@
             <tr><td>Above 100K</td><td>${vfmt(api.aboveAmount)}</td></tr>
             ${lapBelowAboveNet(api, errDp)}
           </table>
-          <div class="lap-kv-h mt-3">Setting Tanggal</div><table>
-            <tr><td>Tanggal Mulai</td><td>${escapeHtml(String(api.range || '').split('|')[0] || '—')}</td></tr>
-            <tr><td>Tanggal Akhir</td><td>${escapeHtml(String(api.range || '').split('|')[1] || '—')}</td></tr>
-          </table>${api.gameId ? '<div class="lap-field-hint mt-2">Game ' + escapeHtml(String(api.gameId).slice(-6)) + '</div>' : ''}</div>
+</div>
         </div>`}
         <div id="lapMotionTables">
           ${vDep.length ? lapTable('motion_vendor_dep', ['VENDOR','KATEGORI','VENDOR ID','PAID - PAID','CREATE - PAID'], vDep,
