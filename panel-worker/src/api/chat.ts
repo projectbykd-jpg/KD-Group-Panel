@@ -9,6 +9,7 @@ import { MEDIA_CHUNK, MEDIA_TYPES } from "../lib/media-vault";
 import { getSys } from "../lib/settings";
 import { sharedOnce } from "../lib/shared-once";
 import { getTurso, tursoGeneration } from "../lib/turso";
+import { notifyUsers, type Bg } from "../lib/webpush";
 
 async function ensureOnce(env: Env): Promise<void> {
 	const db = getTurso(env);
@@ -186,7 +187,7 @@ export async function chatRead(env: Env, token: string, conv: unknown, upTo: unk
 }
 
 // ---- Kirim ----
-export async function chatSend(env: Env, token: string, conv: unknown, body: unknown) {
+export async function chatSend(env: Env, token: string, conv: unknown, body: unknown, bg: Bg = () => {}) {
 	const s = await open(env, token);
 	const b = (body ?? {}) as { text?: unknown; cid?: unknown; reply?: unknown; media?: { id?: unknown; w?: unknown; h?: unknown; dur?: unknown } };
 	const { c, me, uids } = await access(env, s, conv);
@@ -214,7 +215,9 @@ export async function chatSend(env: Env, token: string, conv: unknown, body: unk
 		if (!f.ok) return fail("Unggahan foto/video belum lengkap. Kirim ulang.");
 		media = { id, mime: f.mime, size: f.size, thumb: f.thumb, w: Math.min(20000, num(b.media.w)), h: Math.min(20000, num(b.media.h)), dur: Math.min(86400, num(b.media.dur)) };
 	}
-	return { success: true, m: await post(env, s, c.id, uids, { text, media, reply: num(b.reply), cid }) };
+	const m = await post(env, s, c.id, uids, { text, media, reply: num(b.reply), cid });
+	bg(notifyUsers(env, uids, s.uid, { title: c.kind === "group" ? `${s.username} · ${c.name}` : s.username, body: text || (media?.mime.startsWith("video/") ? "🎬 Video" : "📷 Foto"), tag: "c" + c.id, open: "c" + c.id }));
+	return { success: true, m };
 }
 
 export async function chatUploadStart(env: Env, token: string, conv: unknown, mime: unknown, size: unknown) {

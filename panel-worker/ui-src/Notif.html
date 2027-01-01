@@ -1,0 +1,86 @@
+<script>
+/* NOTIFIKASI DI LUAR BROWSER (Web Push). Izin HANYA diminta setelah user menekan AKTIFKAN, tidak pernah muncul sendiri. */
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var KEY = 'kd_push', HINT = 'kd_push_hint', enabled = false, busy = false, sub = null, install = null, msg = '';
+  var get = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set = function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} };
+  var ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), android = /Android/.test(ua);
+  var app = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  var able = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  var on = function () { return !!sub && able && Notification.permission === 'granted'; };
+  function api(fn, args) { return new Promise(function (ok, no) { google.script.run.withSuccessHandler(function (r) { if (r && r.success) ok(r); else no(new Error((r && r.message) || 'Gagal.')); }).withFailureHandler(function (e) { no(new Error((e && e.message) || String(e))); })[fn].apply(null, [currentSessionToken].concat(args || [])); }); }
+  function bytes(s) { var b = atob(s.replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+  function same(a, b) { a = new Uint8Array(a || []); return a.length === b.length && a.every(function (x, i) { return x === b[i]; }); }
+
+  async function subscribe() {
+    var info = await api('pushInfo'); enabled = info.enabled; if (!enabled) { sub = null; throw new Error('Notifikasi sedang dimatikan admin.'); }
+    await navigator.serviceWorker.register('/sw.js'); var reg = await navigator.serviceWorker.ready, key = bytes(info.key), s = await reg.pushManager.getSubscription();
+    if (s && !same(s.options.applicationServerKey, key)) { await s.unsubscribe(); s = null; }
+    if (!s) s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    await api('pushSubscribe', [s.toJSON()]); sub = s; set(KEY, '1');
+  }
+  async function turnOn() {
+    if (busy) return; busy = true; msg = ''; paint();
+    try {
+      var p = await Notification.requestPermission();
+      if (p === 'granted') { await subscribe(); msg = 'Aktif. Tekan KIRIM TES untuk memastikan.'; } else if (p !== 'denied') msg = 'Izin belum diberikan. Tekan AKTIFKAN lagi lalu pilih Izinkan.';
+    } catch (e) { msg = /push service|AbortError|registration failed/i.test(e.name + e.message) ? 'Browser tidak bisa menghubungi layanan notifikasinya. Jangan pakai mode penyamaran, dan cek jaringan atau VPN.' : e.message; }
+    busy = false; set(HINT, '1'); paint();
+  }
+  async function turnOff() {
+    if (busy) return; busy = true; paint(); set(KEY, '0');
+    try { await api('pushUnsubscribe', [sub.endpoint]); } catch (e) {}
+    try { await sub.unsubscribe(); } catch (e) {}
+    sub = null; busy = false; msg = 'Notifikasi di perangkat ini dimatikan.'; paint();
+  }
+  async function test() { if (busy) return; busy = true; msg = ''; paint(); try { msg = (await api('pushTest', [sub.endpoint])).message; } catch (e) { msg = e.message; } busy = false; paint(); }
+  function each(fn) { if (sub) navigator.serviceWorker.ready.then(function (r) { return r.getNotifications(); }).then(function (l) { l.forEach(fn); }).catch(function () {}); }
+
+  function guide() {
+    if (!enabled) return 'Fitur ini sedang dimatikan admin.';
+    if (ios && !app) return '<b>iPhone/iPad:</b> buka panel di Safari, tekan tombol Bagikan, pilih <b>Tambah ke Layar Utama</b>. Buka panel dari ikon itu, lalu aktifkan notifikasi di sini. Perlu iOS 16.4 ke atas.';
+    if (!able) return 'Browser ini tidak mendukung notifikasi. Pakai Chrome, Edge, atau Firefox terbaru, dan jangan mode penyamaran.';
+    if (Notification.permission === 'denied') return 'Notifikasi panel ini <b>diblokir di browser</b>. Klik ikon di kiri alamat web, buka Notifikasi, pilih <b>Izinkan</b>, lalu muat ulang panel.';
+    if (!on()) return 'Pesan chat dan broadcast akan muncul ' + (android || ios ? 'di bar notifikasi HP' : 'di pojok layar Windows') + ', walau tab panel ditutup.';
+    return android || ios ? 'Tidak muncul? Pastikan notifikasi browser diizinkan di Setelan HP, dan browser tidak dibatasi penghemat baterai.'
+      : 'Chrome harus tetap berjalan. Kalau semua jendela Chrome ditutup, nyalakan di Setelan Chrome › Sistem: <b>Terus jalankan aplikasi latar belakang</b>. Tes tidak muncul? Matikan mode <b>Jangan Ganggu</b> di Windows.';
+  }
+  function paint() {
+    var o = on(), can = enabled && able && !(ios && !app) && Notification.permission !== 'denied', snd = !!(window.KDChat && window.KDChat.sound());
+    $('kdaBell').innerHTML = '<i class="fa-solid ' + (o ? 'fa-bell' : 'fa-bell-slash') + '"></i>';
+    $('kdnState').textContent = o ? 'Aktif di perangkat ini' : 'Belum aktif di perangkat ini'; $('kdnState').className = o ? 'is-on' : '';
+    $('kdnOn').hidden = o || !can; $('kdnTest').hidden = $('kdnOff').hidden = !o; $('kdnOn').disabled = $('kdnTest').disabled = $('kdnOff').disabled = busy; $('kdnOn').textContent = busy ? 'MENUNGGU IZIN…' : 'AKTIFKAN';
+    $('kdnMsg').textContent = msg; $('kdnMsg').hidden = !msg; $('kdnGuide').innerHTML = guide();
+    $('kdnSound').setAttribute('aria-checked', String(snd)); $('kdnInstall').hidden = app || !install;
+    $('kdaHint').hidden = o || !enabled || get(HINT) === '1' || !$('kdaNotif').hidden || !(can || (ios && !app));
+  }
+  function show(v) { $('kdaNotif').hidden = !v; $('kdaBell').setAttribute('aria-expanded', String(v)); if (v) msg = ''; paint(); }
+
+  $('kdaBell').addEventListener('click', function () { show($('kdaNotif').hidden); });
+  $('kdnClose').addEventListener('click', function () { show(false); });
+  $('kdnOn').addEventListener('click', turnOn); $('kdnOff').addEventListener('click', turnOff); $('kdnTest').addEventListener('click', test);
+  $('kdnSound').addEventListener('click', function () { window.KDChat.toggleSound(); paint(); });
+  $('kdaHintGo').addEventListener('click', function () { show(true); if (able && !(ios && !app)) turnOn(); });
+  $('kdaHintX').addEventListener('click', function () { set(HINT, '1'); paint(); });
+  $('kdnInstall').addEventListener('click', function () { var p = install; install = null; if (p) p.prompt(); paint(); });
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); install = e; paint(); });
+  document.querySelectorAll('[data-kda-tab]').forEach(function (b) { b.addEventListener('click', function () { if (!$('kdaNotif').hidden) show(false); }); });
+
+  /* Notifikasi diklik -> buka percakapan / broadcast yang dimaksud. */
+  function go(t) { var c = /^c(\d+)$/.exec(t || ''); if (c) window.KDChat.openConv(Number(c[1])); else if (t === 'bc') window.KDAssistant.openBroadcast(); }
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.kdOpen) go(e.data.kdOpen); });
+  var start = new URLSearchParams(location.search).get('kdopen'); if (start) history.replaceState(history.state, '', location.pathname + location.hash);
+
+  window.KDNotif = {
+    on: on, clear: function (p) { each(function (n) { if (n.tag.indexOf(p) === 0) n.close(); }); },
+    // Setelah login: daftarkan ulang diam-diam (langganan mengikuti akun & sesi yang sedang masuk).
+    login: function () {
+      if (start) { go(start); start = null; }
+      if (able && Notification.permission === 'granted' && get(KEY) === '1') subscribe().catch(function () {}).then(paint);
+      else api('pushInfo').then(function (r) { enabled = r.enabled; paint(); }, function () {});
+    }
+  };
+  window.addEventListener('kd:user-reset', function () { each(function (n) { n.close(); }); sub = null; enabled = false; show(false); });
+  paint();
+})();
+</script>

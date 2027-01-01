@@ -4,6 +4,7 @@ import { logActivity } from "../lib/activity";
 import { pokeAll } from "../lib/hub";
 import { getSys } from "../lib/settings";
 import { sharedOnce } from "../lib/shared-once";
+import { notifyUsers, type Bg } from "../lib/webpush";
 import { getTurso, tursoGeneration } from "../lib/turso";
 
 async function ensureOnce(env: Env): Promise<void> {
@@ -69,7 +70,7 @@ export async function markBroadcastsRead(env: Env, token: string, upTo: unknown)
 	return { success: true };
 }
 
-export async function adminSendBroadcast(env: Env, token: string, text: unknown, important: unknown) {
+export async function adminSendBroadcast(env: Env, token: string, text: unknown, important: unknown, bg: Bg = () => {}) {
 	const s = await requireSession(env, token, { admin: true });
 	const msg = String(text ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ").trim();
 	const max = await getSys(env, "sys_broadcast_max_len");
@@ -90,6 +91,7 @@ export async function adminSendBroadcast(env: Env, token: string, text: unknown,
 		db.prepare(`DELETE FROM broadcast WHERE at < ?`).bind(old),
 	] as never);
 	const live = await pokeAll(env, "bc");
+	bg(notifyUsers(env, null, s.profile.id, { title: `📢 Broadcast${important === true ? " PENTING" : ""}`, body: msg, tag: "bc" + row?.id, open: "bc" }));
 	await logActivity(env, s.username, "BROADCAST", `Kirim broadcast${important === true ? " PENTING" : ""} ke semua akun`, "BERHASIL", msg);
 	return { success: true, live, message: live ? `Broadcast terkirim, ${live} layar panel menerima sekarang.` : "Broadcast terkirim. Panel yang terbuka menampilkannya dalam ±1 menit." };
 }

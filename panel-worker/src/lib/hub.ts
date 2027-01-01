@@ -6,6 +6,7 @@
 // Tiap deploy memutus semua socket; browser menyambung lagi sendiri sekaligus mengecek versi panel (ui-src/Fixes.html).
 // Kelas polos (bukan `extends DurableObject`) supaya src/index.ts tetap bisa dimuat test di Node.
 import { requireSession } from "../api/auth";
+import { deliverPush } from "./webpush";
 
 const HUB_NAME = "main";
 
@@ -26,6 +27,7 @@ export class LiveHub {
 		}
 		const path = new URL(request.url).pathname;
 		if (path === "/online") return Response.json([...new Set(this.state.getWebSockets().map((ws) => Number(ws.deserializeAttachment()) || 0))]);
+		if (path === "/webpush") return Response.json(await deliverPush(await request.json()));
 		let msg = await request.text();
 		let sockets: WebSocket[];
 		if (path === "/push") {
@@ -100,20 +102,30 @@ export async function pokeAll(env: Env, type: string): Promise<number> {
 	}
 }
 
-async function tokenTag(token: string): Promise<string> {
+export async function tokenTag(token: string): Promise<string> {
 	const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
 	return [...d.subarray(0, 12)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+/** Sidik jari semua sesi yang masih berlaku milik akun AKTIF ini. */
+export async function liveSessionTags(env: Env, uids: number[]): Promise<string[]> {
+	const rows = (await env.DB
+		.prepare(`SELECT s.token FROM users u JOIN sessions s ON s.username = u.username WHERE u.status = 'AKTIF' AND s.expires_at > ? AND u.id IN (SELECT value FROM json_each(?))`)
+		.bind(Date.now(), JSON.stringify(uids)).all<{ token: string }>()).results ?? [];
+	return Promise.all(rows.map((r) => tokenTag(r.token)));
+}
+
+/** Enkripsi + kirim Web Push di dalam Durable Object: jatah CPU & permintaan keluarnya terpisah dari permintaan pengguna. */
+export async function hubWebPush(env: Env, job: Parameters<typeof deliverPush>[0]): ReturnType<typeof deliverPush> {
+	return (await env.HUB.get(env.HUB.idFromName(HUB_NAME)).fetch("https://hub/webpush", { method: "POST", body: JSON.stringify(job), signal: AbortSignal.timeout(20000) })).json();
 }
 
 /** Kirim isi ke akun tertentu (semua perangkatnya). Hanya sesi yang masih berlaku & akun AKTIF. Gagal = tidak fatal. */
 export async function pushUsers(env: Env, uids: number[], payload: unknown): Promise<void> {
 	if (!env.HUB || !uids.length) return;
 	try {
-		const rows = (await env.DB
-			.prepare(`SELECT s.token FROM users u JOIN sessions s ON s.username = u.username WHERE u.status = 'AKTIF' AND s.expires_at > ? AND u.id IN (SELECT value FROM json_each(?))`)
-			.bind(Date.now(), JSON.stringify(uids)).all<{ token: string }>()).results ?? [];
-		if (!rows.length) return;
-		const to = await Promise.all(rows.map((r) => tokenTag(r.token)));
+		const to = await liveSessionTags(env, uids);
+		if (!to.length) return;
 		await env.HUB.get(env.HUB.idFromName(HUB_NAME)).fetch("https://hub/push", { method: "POST", body: JSON.stringify({ to, msg: JSON.stringify(payload) }), signal: AbortSignal.timeout(5000) });
 	} catch (e) {
 		console.error("hub push gagal", e);
