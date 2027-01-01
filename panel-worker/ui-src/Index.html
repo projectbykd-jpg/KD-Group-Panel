@@ -640,9 +640,11 @@
             <div class="page-head-text">
               <div class="page-eyebrow">YouTube</div>
               <h2 class="page-title">Putar Musik</h2>
-              <p class="page-sub">Cari judul atau pilih dari Daftar Putar, lagu dan videonya diputar di layar musik di halaman ini.</p>
+              <p class="page-sub">Cari judul atau pilih dari Daftar Putar. Musik tetap berjalan saat pindah menu (pemutar kecil di pojok), dan lanjut ke lagu acak saat lagu habis.</p>
             </div>
             <div class="page-head-actions">
+              <label class="music-auto" title="Saat lagu habis, otomatis lanjut ke lagu acak dari Sudah Diputar, Daftar Putar, dan hasil cari"><input type="checkbox" id="musicAutoNext" onchange="musicSetAutoNext(this.checked)" checked> <span>Lanjut acak otomatis</span></label>
+              <button id="musicNextBtn" onclick="musicNextRandom(true)" class="glass-inner px-4 py-3 rounded-2xl text-xs font-bold" disabled><i class="fa-solid fa-shuffle mr-2"></i>ACAK BERIKUTNYA</button>
               <button id="musicStopBtn" onclick="musicStop()" class="glass-inner px-4 py-3 rounded-2xl text-xs font-bold" disabled><i class="fa-solid fa-stop mr-2"></i>HENTIKAN</button>
             </div>
           </div>
