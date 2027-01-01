@@ -1903,6 +1903,15 @@
     <div class="bc-pop-text" id="bcPopText"></div>
     <button type="button" class="bc-btn" id="bcPopOpen">BACA</button>
   </div>
+  <div id="kcPop" class="bc-pop kc-pop" role="status" hidden>
+    <div class="bc-pop-head"><i class="fa-solid fa-comments"></i><b id="kcPopBy"></b><button type="button" id="kcPopX" aria-label="Tutup">&times;</button></div>
+    <div class="bc-pop-text" id="kcPopText"></div>
+    <button type="button" class="bc-btn" id="kcPopOpen">BALAS</button>
+  </div>
+  <div id="kcView" class="kc-view" role="dialog" aria-label="Lihat foto atau video" hidden>
+    <div class="kc-view-top"><span id="kcViewBy"></span><button type="button" id="kcViewCopy" title="Salin foto" aria-label="Salin foto"><i class="fa-regular fa-copy"></i></button><a id="kcViewDl" download title="Unduh" aria-label="Unduh"><i class="fa-solid fa-download"></i></a><button type="button" data-x title="Tutup" aria-label="Tutup"><i class="fa-solid fa-xmark"></i></button></div>
+    <div class="kc-view-body" id="kcViewBody"></div>
+  </div>
   <div id="kdUpdBar" class="kd-upd" role="status" hidden>
     <div class="kd-upd-row">
       <span class="kd-upd-ic"><i class="fa-solid fa-rocket"></i></span>
@@ -1913,15 +1922,52 @@
   </div>
   <div id="kd-assistant" data-state="fab" data-tab="ai" hidden>
     <section class="kda-panel" role="dialog" aria-label="Asisten KD" aria-modal="false">
+      <span class="kda-grip" data-g="n"></span><span class="kda-grip" data-g="w"></span><span class="kda-grip" data-g="nw" title="Tarik untuk mengubah ukuran (klik dua kali: ukuran awal)"></span>
       <header class="kda-head">
         <img src="/ASSIST.svg" width="38" height="38" alt="" decoding="async">
-        <div class="kda-title"><b>Asisten KD</b><small id="kdaSub">Tanya cara memakai panel</small></div>
+        <div class="kda-title"><b id="kdaTitle">Asisten KD</b><small id="kdaSub">Tanya cara memakai panel</small></div>
         <button type="button" class="kda-iconbtn" id="kdaClear" title="Hapus percakapan" aria-label="Hapus percakapan"><i class="fa-regular fa-trash-can"></i></button>
+        <button type="button" class="kda-iconbtn" id="kdaMax" title="Perbesar" aria-label="Perbesar atau kecilkan panel"><i class="fa-solid fa-expand"></i></button>
         <button type="button" class="kda-iconbtn kda-min" id="kdaMin" title="Sembunyikan" aria-label="Sembunyikan Asisten KD">&minus;</button>
       </header>
       <div class="kda-tabs" role="tablist">
         <button type="button" role="tab" id="kdaTabAi" data-kda-tab="ai"><i class="fa-solid fa-robot"></i> AI</button>
+        <button type="button" role="tab" id="kdaTabChat" data-kda-tab="chat" hidden><i class="fa-solid fa-comments"></i> Chat <span class="kda-tab-n" id="kcTabN" hidden></span></button>
         <button type="button" role="tab" id="kdaTabBc" data-kda-tab="bc"><i class="fa-solid fa-bullhorn"></i> Broadcast <span class="kda-tab-n" id="bcTabN" hidden></span></button>
+      </div>
+      <div class="kc" id="kdChat" data-view="list">
+        <aside class="kc-side">
+          <div class="kc-bar"><input type="search" id="kcSearch" placeholder="Cari nama atau grup…" aria-label="Cari percakapan atau akun"><button type="button" class="kda-iconbtn" data-act="new" title="Chat baru" aria-label="Chat baru"><i class="fa-solid fa-pen-to-square"></i></button><button type="button" class="kda-iconbtn" data-act="group" title="Buat grup" aria-label="Buat grup"><i class="fa-solid fa-users"></i></button><button type="button" class="kda-iconbtn" data-act="sound" id="kcSound" aria-label="Suara notifikasi"></button></div>
+          <div class="kc-scope" id="kcScope" hidden><button type="button" data-kc-scope="mine">Chat saya</button><button type="button" data-kc-scope="all">Semua percakapan</button></div>
+          <div class="kc-list" id="kcList"></div>
+        </aside>
+        <section class="kc-main" id="kcMain">
+          <div class="kc-blank"><i class="fa-regular fa-comments"></i><b>KD Chat</b><span>Pilih percakapan di sebelah kiri.</span></div>
+          <div class="kc-room">
+            <header class="kc-head" id="kcHead"></header>
+            <div class="kc-msgs" id="kcMsgs"></div>
+            <button type="button" class="kc-down" id="kcDown" data-act="down" hidden><i class="fa-solid fa-arrow-down"></i> Pesan baru</button>
+            <div class="kc-reply" id="kcReply" hidden></div>
+            <div class="kc-tray" id="kcTray" hidden></div>
+            <div class="kc-emoji" id="kcEmoji" hidden></div>
+            <form class="kc-form" id="kcForm" autocomplete="off">
+              <input type="file" id="kcFile" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime" multiple hidden>
+              <button type="button" class="kda-iconbtn" data-act="attach" title="Kirim foto atau video" aria-label="Kirim foto atau video"><i class="fa-solid fa-paperclip"></i></button><button type="button" class="kda-iconbtn" data-act="emoji" title="Emoji" aria-label="Emoji"><i class="fa-solid fa-face-smile"></i></button>
+              <textarea id="kcText" rows="1" placeholder="Tulis pesan…" aria-label="Tulis pesan"></textarea>
+              <button type="submit" class="kda-send" id="kcSend" aria-label="Kirim pesan" disabled><i class="fa-solid fa-paper-plane"></i></button>
+            </form>
+            <div class="kc-ro" id="kcRO" hidden><i class="fa-solid fa-eye"></i> Anda melihat sebagai admin. Hanya anggota yang bisa mengirim pesan.</div>
+          </div>
+          <div class="kc-pick" id="kcPick" data-mode="dm">
+            <div class="kc-top"><button type="button" class="kda-iconbtn" data-act="close" title="Kembali" aria-label="Kembali"><i class="fa-solid fa-arrow-left"></i></button><b id="kcPickT"></b></div>
+            <input id="kcGName" maxlength="60" placeholder="Nama grup" aria-label="Nama grup">
+            <input type="search" id="kcPickQ" placeholder="Cari akun…" aria-label="Cari akun">
+            <button type="button" class="kc-wide" id="kcToGroup" data-act="group"><i class="fa-solid fa-users"></i> Buat grup baru</button>
+            <div class="kc-body" id="kcPickList"></div>
+            <button type="button" class="bc-btn" id="kcPickGo" data-act="pickgo"></button>
+          </div>
+          <div class="kc-info"><div class="kc-top"><button type="button" class="kda-iconbtn" data-act="close" title="Kembali" aria-label="Kembali"><i class="fa-solid fa-arrow-left"></i></button><b>Info percakapan</b></div><div class="kc-body" id="kcInfoBody"></div></div>
+        </section>
       </div>
       <form class="bc-form" id="bcForm" hidden>
         <textarea id="bcText" rows="3" placeholder="Tulis informasi untuk semua user…" aria-label="Isi broadcast"></textarea>

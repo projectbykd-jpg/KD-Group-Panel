@@ -1,5 +1,7 @@
-// LiveHub: satu Durable Object yang memegang WebSocket semua panel yang sedang terbuka. HANYA mengirim sinyal ("ada broadcast baru"),
-// tidak pernah isi pesan -> browser lalu mengambil isinya lewat /api dengan sesi yang sah. Memakai WebSocket Hibernation:
+// LiveHub: satu Durable Object yang memegang WebSocket semua panel yang sedang terbuka. Dua jenis kiriman:
+// - pokeAll: sinyal tanpa isi ke semua panel ("ada broadcast baru") -> browser mengambil isinya lewat /api.
+// - pushUsers: isi pesan KD Chat, HANYA ke socket milik sesi penerima yang saat itu masih sah (dicek ke database setiap kirim, jadi akun
+//   yang dikeluarkan / dinonaktifkan langsung berhenti menerima walau socket-nya masih terbuka). Memakai WebSocket Hibernation:
 // selama tidak ada sinyal objek ini tidur (tanpa biaya durasi) dan ping/pong dijawab runtime tanpa membangunkannya.
 // Tiap deploy memutus semua socket; browser menyambung lagi sendiri sekaligus mengecek versi panel (ui-src/Fixes.html).
 // Kelas polos (bukan `extends DurableObject`) supaya src/index.ts tetap bisa dimuat test di Node.
@@ -15,12 +17,32 @@ export class LiveHub {
 	async fetch(request: Request): Promise<Response> {
 		if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
 			const pair = new WebSocketPair();
-			this.state.acceptWebSocket(pair[1]);
+			const uid = Number(request.headers.get("x-kd-u")) || 0;
+			const first = !this.socketsOf(uid).length;
+			this.state.acceptWebSocket(pair[1], [request.headers.get("x-kd-h") ?? ""]);
+			pair[1].serializeAttachment(uid);
+			if (first) this.send(this.state.getWebSockets(), JSON.stringify({ t: "on", u: uid, v: 1 }));
 			return new Response(null, { status: 101, webSocket: pair[0], headers: { "sec-websocket-protocol": "kd" } });
 		}
-		const msg = await request.text();
+		const path = new URL(request.url).pathname;
+		if (path === "/online") return Response.json([...new Set(this.state.getWebSockets().map((ws) => Number(ws.deserializeAttachment()) || 0))]);
+		let msg = await request.text();
+		let sockets: WebSocket[];
+		if (path === "/push") {
+			const b = JSON.parse(msg) as { to: string[]; msg: string };
+			msg = b.msg;
+			sockets = b.to.flatMap((h) => this.state.getWebSockets(h));
+		} else sockets = this.state.getWebSockets();
+		return Response.json({ sent: this.send(sockets, msg) });
+	}
+
+	private socketsOf(uid: number, except?: WebSocket): WebSocket[] {
+		return this.state.getWebSockets().filter((ws) => ws !== except && Number(ws.deserializeAttachment()) === uid);
+	}
+
+	private send(sockets: WebSocket[], msg: string): number {
 		let sent = 0;
-		for (const ws of this.state.getWebSockets()) {
+		for (const ws of sockets) {
 			try {
 				ws.send(msg);
 				sent++;
@@ -28,7 +50,7 @@ export class LiveHub {
 				/* socket sudah putus */
 			}
 		}
-		return Response.json({ sent });
+		return sent;
 	}
 
 	webSocketMessage(): void {
@@ -36,6 +58,9 @@ export class LiveHub {
 	}
 
 	webSocketClose(ws: WebSocket): void {
+		// Perangkat terakhir akun ini tertutup -> beri tahu panel lain bahwa ia offline (status di KD Chat).
+		const uid = Number(ws.deserializeAttachment()) || 0;
+		if (uid && !this.socketsOf(uid, ws).length) this.send(this.state.getWebSockets().filter((x) => x !== ws), JSON.stringify({ t: "on", u: uid, v: 0 }));
 		try {
 			ws.close();
 		} catch {
@@ -53,13 +78,14 @@ export async function openLiveSocket(request: Request, env: Env): Promise<Respon
 		.map((x) => x.trim())
 		.find((x) => x.startsWith("t."))
 		?.slice(2);
+	let uid = 0;
 	try {
-		await requireSession(env, token ?? "", { ignoreMaintenance: true, allowBot: true });
+		uid = (await requireSession(env, token ?? "", { ignoreMaintenance: true, allowBot: true })).profile.id;
 	} catch {
 		return new Response("Sesi tidak valid.", { status: 401 });
 	}
-	// Hanya header upgrade yang diteruskan: token tidak ikut ke Durable Object.
-	return env.HUB.get(env.HUB.idFromName(HUB_NAME)).fetch("https://hub/ws", { headers: { upgrade: "websocket" } });
+	// Token tidak ikut ke Durable Object: hanya id akun dan sidik jari tokennya.
+	return env.HUB.get(env.HUB.idFromName(HUB_NAME)).fetch("https://hub/ws", { headers: { upgrade: "websocket", "x-kd-u": String(uid), "x-kd-h": await tokenTag(token!) } });
 }
 
 /** Kirim sinyal ke semua panel yang terbuka. Gagal = tidak fatal (panel tetap mengecek berkala). Mengembalikan jumlah panel terjangkau. */
@@ -71,5 +97,35 @@ export async function pokeAll(env: Env, type: string): Promise<number> {
 	} catch (e) {
 		console.error("hub poke gagal", e);
 		return 0;
+	}
+}
+
+async function tokenTag(token: string): Promise<string> {
+	const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
+	return [...d.subarray(0, 12)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+/** Kirim isi ke akun tertentu (semua perangkatnya). Hanya sesi yang masih berlaku & akun AKTIF. Gagal = tidak fatal. */
+export async function pushUsers(env: Env, uids: number[], payload: unknown): Promise<void> {
+	if (!env.HUB || !uids.length) return;
+	try {
+		const rows = (await env.DB
+			.prepare(`SELECT s.token FROM users u JOIN sessions s ON s.username = u.username WHERE u.status = 'AKTIF' AND s.expires_at > ? AND u.id IN (SELECT value FROM json_each(?))`)
+			.bind(Date.now(), JSON.stringify(uids)).all<{ token: string }>()).results ?? [];
+		if (!rows.length) return;
+		const to = await Promise.all(rows.map((r) => tokenTag(r.token)));
+		await env.HUB.get(env.HUB.idFromName(HUB_NAME)).fetch("https://hub/push", { method: "POST", body: JSON.stringify({ to, msg: JSON.stringify(payload) }), signal: AbortSignal.timeout(5000) });
+	} catch (e) {
+		console.error("hub push gagal", e);
+	}
+}
+
+/** Id akun yang panelnya sedang terbuka. */
+export async function onlineUsers(env: Env): Promise<number[]> {
+	if (!env.HUB) return [];
+	try {
+		return (await (await env.HUB.get(env.HUB.idFromName(HUB_NAME)).fetch("https://hub/online", { signal: AbortSignal.timeout(3000) })).json()) as number[];
+	} catch {
+		return [];
 	}
 }

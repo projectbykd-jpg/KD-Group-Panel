@@ -18,9 +18,9 @@ const src = (name) => readFileSync(resolve(root, "ui-src", name), "utf8");
 const indexHtml = src("Index.html");
 const stylesHtml = src("Styles.html");
 const scriptsHtml = src("Scripts.html");
-const fixesHtml = src("Fixes.html");
+const fixesHtml = src("Chat.html") + src("Fixes.html"); // Chat dulu: Fixes (Broadcast) memakai window.KDChat
 const liveResultFixHtml = src("LiveResultFix.html");
-const redesignCss = src("Redesign.css");
+const redesignCss = src("Redesign.css") + src("Chat.css");
 
 // Positional-arg -> /api body-field mapping, keyed by function name.
 const ARG_MAP = {
@@ -40,6 +40,16 @@ const ARG_MAP = {
 	adminListUsers: ["token"],
 	adminSaveUser: ["token", "data"],
 	getBroadcasts: ["token"],
+	chatList: ["token", "all"],
+	chatMessages: ["token", "conv", "before"],
+	chatRead: ["token", "conv", "upTo"],
+	chatSend: ["token", "conv", "body"],
+	chatUploadStart: ["token", "conv", "mime", "size"],
+	chatOpenDm: ["token", "user"],
+	chatCreateGroup: ["token", "name", "users"],
+	chatGroupUpdate: ["token", "conv", "op", "value"],
+	chatDeleteMessage: ["token", "id"],
+	chatDeleteConv: ["token", "conv"],
 	markBroadcastsRead: ["token", "upTo"],
 	adminSendBroadcast: ["token", "text", "important"],
 	adminDeleteBroadcast: ["token", "id"],
@@ -178,7 +188,7 @@ const ARG_MAP = {
 
 // Aksi BACA murni (tidak mengubah data, tidak memicu kerja latar) -> aman diulang otomatis oleh shim bila gagal sesaat.
 const RETRY_READ_ACTIONS = Object.fromEntries([
-	"getBroadcasts", "getBootstrapData", "getDashboardData", "homeInsights", "getLivePanelData", "getCurrentUserProfile",
+	"getBroadcasts", "chatList", "chatMessages", "getBootstrapData", "getDashboardData", "homeInsights", "getLivePanelData", "getCurrentUserProfile",
 	"adminListUsers", "adminListActiveSessions", "adminGetSystemSettings", "adminErrorList", "adminGetMasterData", "shioMapGet",
 	"adminGetIntegrations", "adminListSites", "autoInputGetState", "autoInputTotals", "autoInputAlerts", "autoInputTotoLog",
 	"autoInputJobStatus", "getPredictionStatusData", "investGetConfig", "investGetWarnings", "pgaPendingStatus", "wdListedGetList",
