@@ -20,6 +20,7 @@ export const MENU_ITEMS = [
 	{ key: "pga-pending", label: "PGA Pending", group: "Laporan Harian" },
 	{ key: "lap-mozart", label: "Lap Mozart", group: "Laporan Harian" },
 	{ key: "activity", label: "Aktivitas", group: "Lainnya" },
+	{ key: "music", label: "Musik", group: "Lainnya" },
 	{ key: "livechat-sessions", label: "Sesi Chat", group: "Live Chat" },
 	{ key: "livechat-templates", label: "Template Balasan", group: "Live Chat" },
 ] as const;

@@ -41,15 +41,16 @@
   function normalizeNavOrder() {
     var nav = document.querySelector('#app-container .nav-groups');
     if (!nav) return;
-    var order = { home: 10, utama: 20, lapor: 30, activity: 40, bot: 50, livechat: 60, admin: 70 };
+    var order = { home: 10, utama: 20, lapor: 30, activity: 40, music: 45, bot: 50, livechat: 60, admin: 70 };
     var home = document.getElementById('nav-home');
     var utama = nav.querySelector('.nav-group[data-group="utama"]');
     var lapor = nav.querySelector('.nav-group[data-group="lapor"]');
     var activity = document.getElementById('nav-activity');
+    var music = document.getElementById('nav-music');
     var bot = nav.querySelector('.nav-group[data-group="bot"]');
     var livechat = nav.querySelector('.nav-group[data-group="livechat"]');
     var admin = document.getElementById('nav-admin');
-    [[home,'home'],[utama,'utama'],[lapor,'lapor'],[activity,'activity'],[bot,'bot'],[livechat,'livechat'],[admin,'admin']].forEach(function (pair) {
+    [[home,'home'],[utama,'utama'],[lapor,'lapor'],[activity,'activity'],[music,'music'],[bot,'bot'],[livechat,'livechat'],[admin,'admin']].forEach(function (pair) {
       if (pair[0]) pair[0].style.order = String(order[pair[1]]);
     });
   }
