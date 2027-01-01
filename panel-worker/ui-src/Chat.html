@@ -102,7 +102,7 @@
       r.users.forEach(function (u) { users[u.id] = u; }); r.online.forEach(function (u) { online[u] = 1; });
       $('kcText').maxLength = lim.len;
       if (cur && !conv(cur)) closeRoom();
-      paintList(); paintHead(); if (cur) { paintRoom(); seen(); }
+      paintList(); paintHead(); if (cur) { paintRoom(); seen(); } if (window.KDAssistant && window.KDAssistant.isTab('chat')) warmTop();
       // Pesan pertama dari percakapan yang baru dibuat orang lain: pemberitahuannya menunggu daftar selesai dimuat.
       if (target) { var w = target; target = 0; if (conv(w)) window.KDChat.openConv(w); else toast('Percakapan itu sudah tidak ada.'); }
       late.splice(0).forEach(function (m) { var c = conv(m.conv); if (c && c.mine && m.by !== me && !m.sys && !seeing(c.id)) notify(c, m); });
@@ -207,9 +207,22 @@
     return r;
   }
   function bottom() { var b = $('kcMsgs'); return b.scrollHeight - b.scrollTop - b.clientHeight < 60; }
+  // Percakapan teratas & yang ditunjuk kursor/jari diambil lebih dulu, supaya saat dibuka langsung tampil tanpa menunggu jaringan.
+  var warming = {}, older = 0;
+  function warm(id, next) {
+    if (rooms[id] || warming[id]) { if (next) next(); return; } warming[id] = 1;
+    call('chatMessages', [id, 0], function (r) { delete warming[id]; if (!rooms[id]) { var rm = merge(id, r.items); rm.more = r.more; rm.ok = true; rm.err = ''; if (id === cur) { paintRoom(); goMark(); } } if (next) next(); }, function () { delete warming[id]; });
+  }
+  function warmTop() {
+    var l = convs.filter(function (c) { return c.mine && c.last.id; }).sort(function (a, b) { return (b.top ? 1 : 0) - (a.top ? 1 : 0) || b.last.at - a.last.at; }).slice(0, 5);
+    (function next() { var c = l.shift(); if (c) warm(c.id, next); })();
+  }
+  // Percakapan yang punya pesan baru: mulai dari garis "belum dibaca", bukan dari paling bawah.
+  function goMark() { var b = $('kcMsgs'), u = toMark && toMark === cur && b.querySelector('[data-k="unread"]'); if (!u) return; toMark = 0; b.scrollTop = Math.max(0, u.offsetTop - 70); atEnd = bottom(); paintDown(); }
   function loadRoom(id, before) {
-    lastRoom = Date.now();
+    if (before) { if (older === id) return; older = id; } else lastRoom = Date.now();
     call('chatMessages', [id, before || 0], function (r) {
+      if (before) older = 0;
       var box = $('kcMsgs'), h = box.scrollHeight, t = box.scrollTop, had = rooms[id] && rooms[id].ok, last = had ? rooms[id].items[rooms[id].items.length - 1] : null;
       // Lama putus sehingga ada celah di antara riwayat lama & terbaru -> mulai dari halaman terbaru.
       if (!before && last && r.more && r.items[0].id > last.id) { rooms[id] = null; had = false; }
@@ -217,15 +230,14 @@
       if (!before && had && r.items.length) rooms[id].items = rooms[id].items.filter(function (m) { return m.id < r.items[0].id; });
       var rm = merge(id, r.items); if (before || !had) rm.more = r.more; rm.ok = true; rm.err = '';
       if (id !== cur) return; paintRoom(); if (before) { box.scrollTop = t + box.scrollHeight - h; return; }
-      // Buka percakapan yang punya pesan baru: mulai dari garis "belum dibaca", bukan dari paling bawah.
-      var u = toMark === id && box.querySelector('[data-k="unread"]'); toMark = 0; if (u) { box.scrollTop = Math.max(0, u.offsetTop - 70); atEnd = bottom(); paintDown(); } seen();
-    }, function (e) { if (!rooms[id] || !rooms[id].ok) { rooms[id] = { items: [], err: e }; if (id === cur) paintRoom(); } });
+      goMark(); toMark = 0; seen();
+    }, function (e) { if (before) older = 0; if (!rooms[id] || !rooms[id].ok) { rooms[id] = { items: [], err: e }; if (id === cur) paintRoom(); } });
   }
   function openRoom(id) {
     if (rec) stopRec(false); saveDraft(); closeFind(); closeMenu(); var c = conv(id), my = c && c.members.find(function (m) { return m.id === me; }); delete marks[id]; toMark = 0; if (c && c.mine && c.unread && my) { marks[id] = my.read; toMark = id; }
     if (popConv === id) $('kcPop').hidden = true;
     cur = id; atEnd = true; tray = []; setView('room'); paintHead(); paintRoom(); paintList(); paintTray(); paintReply();
-    $('kcText').value = drafts[id] || ''; grow(); loadRoom(id); $('kcEmoji').hidden = true;
+    $('kcText').value = drafts[id] || ''; grow(); goMark(); loadRoom(id); $('kcEmoji').hidden = true;
     if (matchMedia('(pointer:fine)').matches) setTimeout(function () { $('kcText').focus(); }, 60);
   }
   function closeRoom() { if (rec) stopRec(false); saveDraft(); closeFind(); closeMenu(); cur = 0; setView('list'); paintHead(); $('kcMsgs').innerHTML = ''; paintList(); }
@@ -551,7 +563,8 @@
     else if (g('react')) { var ra = g('react').split('|'), rm = msg(ra[0]), rc = conv(cur); if (!rm || !rc.mine) { toast('Hanya anggota yang bisa memberi reaksi.'); return; }
       var was = rm.re, had = was.some(function (x) { return x[0] === me && x[1] === ra[1]; }); rm.re = was.filter(function (x) { return x[0] !== me; }).concat(had ? [] : [[me, ra[1]]]); paintRoom(); call('chatReact', [rm.id, ra[1]], function (x) { rm.re = x.re; paintRoom(); }, function (m) { rm.re = was; paintRoom(); toast('Gagal: ' + m); }); }
     else if (g('fwd')) openPick('fwd', Number(g('fwd')));
-    else if (g('pin')) { var pa = cur; call('chatPin', [pa, Number(g('pin'))], function (x) { var pc = conv(pa); if (pc) { pc.pin = x.pin; paintHead(); } toast(x.pin ? 'Pesan disematkan.' : 'Sematan dilepas.'); }); }
+    else if (g('pin')) { var pa = cur, pc = conv(pa), was2 = pc.pin, pm = msg(g('pin')); pc.pin = pm ? { id: pm.id, name: pm.name, text: (pm.text || label(pm.media)).slice(0, 120) } : null; paintHead(); toast(pm ? 'Pesan disematkan.' : 'Sematan dilepas.');
+      call('chatPin', [pa, Number(g('pin'))], null, function (m) { var x = conv(pa); if (x) { x.pin = was2; paintHead(); } toast('Gagal: ' + m); }); }
     else if (g('save')) { var sm = msg(g('save')), sa = document.createElement('a'); sa.href = sm.media.url + '&dl=1'; sa.download = ''; sa.click(); }
     else if (g('play')) playVoice(Number(g('play')));
     else if (b.hasAttribute('data-rate')) { rate = rate === 1 ? 1.5 : rate === 1.5 ? 2 : 1; au.playbackRate = rate; paintVoice(); }
@@ -593,6 +606,7 @@
     var b = e.target.closest('.kc-b'), l = e.target.closest('[data-conv]'); if (e.target.closest('a, input, textarea') || (b && String(getSelection()))) return;
     if (b && Number(b.getAttribute('data-msg'))) { e.preventDefault(); msgMenu(Number(b.getAttribute('data-msg')), e.clientX, e.clientY); } else if (l) { var c = conv(Number(l.getAttribute('data-conv'))); if (c) { e.preventDefault(); convMenu(c, e.clientX, e.clientY); } }
   });
+  ['pointerover', 'pointerdown'].forEach(function (t) { $('kcList').addEventListener(t, function (e) { var l = e.target.closest('[data-conv]'); if (l) warm(Number(l.getAttribute('data-conv'))); }); });
   document.addEventListener('pointerdown', function (e) { if (!$('kcMenu').hidden && !root.contains(e.target)) closeMenu(); });
   // HP: geser bubble ke kiri = balas.
   var sw = null, mb = $('kcMsgs');
@@ -619,6 +633,7 @@
   $('kcSearch').addEventListener('input', function () { query = this.value.trim(); paintList(); });
   $('kcPickQ').addEventListener('input', paintPick); $('kcGName').addEventListener('input', paintPick);
   $('kcMsgs').addEventListener('scroll', function () { atEnd = bottom(); if (atEnd) seen(); paintDown();
+    var rr = rooms[cur]; if (this.scrollTop < 900 && !atEnd && rr && rr.ok && rr.more && rr.items.length) loadRoom(cur, rr.items[0].id); // riwayat lama menyusul sendiri sebelum ujungnya tercapai
     // Tanggal mengambang selama menggulir.
     var top = this.getBoundingClientRect().top, d = ''; this.querySelectorAll('.kc-day').forEach(function (x) { if (x.getBoundingClientRect().top < top) d = x.textContent; });
     var f = $('kcFloat'); f.textContent = d; f.classList.toggle('is-on', !!d); clearTimeout(floatT); floatT = setTimeout(function () { f.classList.remove('is-on'); }, 1200);
@@ -649,9 +664,9 @@
     openConv: function (id) { if (!loaded || !conv(id)) { target = id; sync(); return; } target = 0; scope = 'mine'; window.KDAssistant.openTab('chat'); openRoom(id); },
     // Dipanggil saat login & setiap kali WebSocket tersambung lagi: susul yang terlewat.
     sync: function () { sync(); if (cur) loadRoom(cur); },
-    shown: function () { paintList(); if (cur) { paintRoom(); seen(); } },
+    shown: function () { paintList(); warmTop(); if (cur) { paintRoom(); seen(); } },
     reset: function () {
-      if (rec) stopRec(false); stopVoice(); closeMenu(); closeFind(); Object.keys(vurl).forEach(function (k) { URL.revokeObjectURL(vurl[k]); }); vurl = {}; typing = {}; marks = {}; gallery = []; galleryOf = 0; fwd = 0;
+      if (rec) stopRec(false); stopVoice(); closeMenu(); closeFind(); Object.keys(vurl).forEach(function (k) { URL.revokeObjectURL(vurl[k]); }); vurl = {}; typing = {}; marks = {}; warming = {}; older = 0; gallery = []; galleryOf = 0; fwd = 0;
       gen++; me = 0; admin = enabled = loaded = listing = listAgain = working = false; users = {}; online = {}; convs = []; all = []; rooms = {}; pend = {}; drafts = {}; replies = {}; tray = []; queue = []; late = []; cur = 0; target = 0; scope = 'mine'; query = ''; busy(false);
       $('kcSearch').value = $('kcText').value = ''; $('kcPop').hidden = true; $('kdaTabChat').hidden = true; closeView(); setView('list'); paintHead(); $('kcMsgs').innerHTML = ''; $('kcList').innerHTML = ''; paintTray(); badge();
     }
