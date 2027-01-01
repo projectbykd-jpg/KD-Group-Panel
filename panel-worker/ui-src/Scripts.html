@@ -6369,23 +6369,26 @@
     }
     function musicPaint() {
       const now = document.getElementById('musicNow'), stop = document.getElementById('musicStopBtn');
-      if (now) now.innerHTML = musicNowUrl ? '<i class="fa-solid fa-music mr-2"></i>Sedang diputar: <b>' + escapeHtml(musicNowName || musicNowUrl) + '</b>' : 'Belum ada yang diputar. Pilih dari daftar atau tempel link SoundCloud.';
+      if (now) now.innerHTML = musicNowUrl ? '<i class="fa-solid fa-music mr-2"></i>Sedang diputar: <b>' + escapeHtml(musicNowName || musicNowUrl) + '</b>' : 'Belum ada yang diputar. Cari judul atau pilih dari Daftar Putar.';
       if (stop) stop.disabled = !musicNowUrl;
+      if (musicHits.length) musicPaintHits();
       const box = document.getElementById('musicList');
       if (box) box.innerHTML = musicList.length
         ? musicList.map((it, i) => '<button type="button" class="music-item' + (it.url === musicNowUrl ? ' is-on' : '') + '" onclick="musicPlay(' + i + ')"><i class="fa-solid ' + (it.url === musicNowUrl ? 'fa-volume-high' : 'fa-play') + '"></i><span>' + escapeHtml(it.name) + '</span></button>').join('')
-        : '<div class="music-empty">Belum ada daftar putar dari admin. Tempel link SoundCloud di samping untuk memutar.</div>';
+        : '<div class="music-empty">Belum ada daftar putar dari admin. Pakai Cari Judul untuk memutar lagu.</div>';
     }
     function musicStart(url, name) {
       const host = document.getElementById('musicPlayerBox'); if (!host) return;
       let f = document.getElementById('musicFrame');
       if (!f) {
         f = document.createElement('iframe');
-        f.id = 'musicFrame'; f.title = 'Pemutar SoundCloud'; f.allow = 'autoplay'; f.height = '352'; f.width = '100%';
+        f.id = 'musicFrame'; f.title = 'Pemutar SoundCloud'; f.allow = 'autoplay'; f.width = '100%';
         f.setAttribute('frameborder', '0'); f.setAttribute('scrolling', 'no');
         host.appendChild(f);
       }
       host.hidden = false;
+      // tinggi standar SoundCloud: 166 px untuk satu lagu, 352 px untuk playlist/profil (ada daftar lagu)
+      f.height = /\/sets\/|^https:\/\/soundcloud\.com\/[^/]+$/.test(url) ? '352' : '166';
       f.src = musicSrc(url);
       musicNowUrl = url; musicNowName = name || ''; musicPaint();
     }
@@ -6394,12 +6397,43 @@
       const url = musicNormalize(it.url); if (!url) { toast('Link lagu ini tidak valid. Hubungi admin.'); return; }
       musicStart(url, it.name);
     }
-    function musicPlayUrl() {
-      const inp = document.getElementById('musicUrl'); if (!inp) return;
-      const url = musicNormalize(inp.value);
-      if (!url) { toast(/on\.soundcloud\.com/i.test(inp.value) ? 'Link pendek on.soundcloud.com belum didukung: pakai link lengkap soundcloud.com/...' : 'Link harus lengkap dari https://soundcloud.com/...'); return; }
-      musicStart(url, url.replace('https://soundcloud.com/', ''));
-      inp.value = '';
+    let musicHits = [], musicSearchReady = false, musicSearching = false;
+    function musicFmtDur(ms) { const t = Math.round((Number(ms) || 0) / 1000); return t ? Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0') : ''; }
+    function musicPaintHits(msg) {
+      const box = document.getElementById('musicResults'); if (!box) return;
+      if (msg) { box.innerHTML = '<div class="music-empty">' + msg + '</div>'; return; }
+      box.innerHTML = musicHits.map((h, i) => '<button type="button" class="music-item music-hit' + (h.url === musicNowUrl ? ' is-on' : '') + '" onclick="musicPlayHit(' + i + ')">'
+        + (h.artwork ? '<img src="' + escapeHtml(h.artwork) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<i class="fa-solid ' + (h.url === musicNowUrl ? 'fa-volume-high' : 'fa-music') + '"></i>')
+        + '<span class="music-hit-text"><span class="music-hit-title">' + escapeHtml(h.title) + '</span><span class="music-hit-sub">' + escapeHtml(h.artist || '') + (h.duration ? ' · ' + musicFmtDur(h.duration) : '') + '</span></span>'
+        + (h.url === musicNowUrl ? '<i class="fa-solid fa-volume-high music-hit-on"></i>' : '') + '</button>').join('');
+    }
+    function musicSearchIdle() {
+      const isAdmin = String((currentProfile && currentProfile.role) || '').toUpperCase() === 'ADMIN';
+      if (!musicSearchReady) return musicPaintHits('Cari Judul belum aktif. ' + (isAdmin ? 'Isi SoundCloud Client ID &amp; Client Secret di Admin &rsaquo; Integrasi.' : 'Minta admin mengaktifkannya.'));
+      if (!musicHits.length) musicPaintHits('Ketik judul lalu tekan CARI atau Enter. Klik hasil untuk memutar.');
+      else musicPaintHits();
+    }
+    function musicSearch() {
+      const inp = document.getElementById('musicQuery'), btn = document.getElementById('musicSearchBtn'); if (!inp) return;
+      const q = inp.value.replace(/\s+/g, ' ').trim();
+      if (q.length < 2) { toast('Ketik minimal 2 huruf.'); return; }
+      if (musicSearching) return;
+      musicSearching = true; if (btn) btn.disabled = true;
+      musicPaintHits('<i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Mencari "' + escapeHtml(q) + '"…');
+      const done = () => { musicSearching = false; if (btn) btn.disabled = false; };
+      google.script.run.withSuccessHandler(r => {
+        done();
+        if (!r || !r.success) { musicHits = []; musicPaintHits(escapeHtml((r && r.message) || 'Pencarian gagal.')); return; }
+        musicSearchReady = true;
+        musicHits = Array.isArray(r.items) ? r.items : [];
+        if (!musicHits.length) musicPaintHits('Tidak ada hasil untuk "' + escapeHtml(q) + '". Coba kata lain atau nama artis.');
+        else musicPaintHits();
+      }).withFailureHandler(e => { done(); musicPaintHits('Pencarian gagal: ' + escapeHtml((e && e.message) || e)); }).searchMusic(currentSessionToken, q);
+    }
+    function musicPlayHit(i) {
+      const h = musicHits[i]; if (!h) return;
+      const url = musicNormalize(h.url); if (!url) { toast('Link lagu ini tidak valid.'); return; }
+      musicStart(url, h.title + (h.artist ? ' — ' + h.artist : ''));
     }
     function musicStop() {
       const f = document.getElementById('musicFrame');
@@ -6408,15 +6442,15 @@
       if (!musicNowUrl) return;
       musicNowUrl = ''; musicNowName = ''; musicPaint();
     }
-    function musicReset() { musicStop(); musicList = []; musicFetchedAt = 0; musicPaint(); }
+    function musicReset() { musicStop(); musicList = []; musicFetchedAt = 0; musicHits = []; musicSearchReady = false; const q = document.getElementById('musicQuery'); if (q) q.value = ''; musicPaint(); musicPaintHits('Ketik judul lalu tekan CARI atau Enter. Klik hasil untuk memutar.'); }
     function musicOpen() {
       const hint = document.getElementById('musicAdminHint');
       if (hint) hint.hidden = String((currentProfile && currentProfile.role) || '').toUpperCase() !== 'ADMIN';
       musicPaint();
-      if (musicFetchedAt && Date.now() - musicFetchedAt < 60000) return;
+      if (musicFetchedAt && Date.now() - musicFetchedAt < 60000) { musicSearchIdle(); return; }
       google.script.run.withSuccessHandler(r => {
         if (!r || !r.success) { const b = document.getElementById('musicList'); if (b) b.innerHTML = '<div class="music-empty">Gagal memuat daftar: ' + escapeHtml((r && r.message) || '-') + '</div>'; return; }
-        musicList = Array.isArray(r.items) ? r.items : []; musicFetchedAt = Date.now(); musicPaint();
+        musicList = Array.isArray(r.items) ? r.items : []; musicFetchedAt = Date.now(); musicSearchReady = !!r.searchReady; musicPaint(); musicSearchIdle();
       }).withFailureHandler(e => {
         const b = document.getElementById('musicList'); if (b) b.innerHTML = '<div class="music-empty">Gagal memuat daftar: ' + escapeHtml((e && e.message) || e) + '</div>';
       }).getMusicList(currentSessionToken);

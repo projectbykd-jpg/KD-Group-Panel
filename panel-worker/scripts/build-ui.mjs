@@ -45,6 +45,7 @@ const ARG_MAP = {
 	getClosedMenus: ["token"],
 	setClosedMenus: ["token", "menus", "message", "until"],
 	getMusicList: ["token"],
+	searchMusic: ["token", "query"],
 	adminListSites: ["token"],
 	adminSaveSite: ["token", "data"],
 	adminDeleteSite: ["token", "website"],

@@ -1845,3 +1845,11 @@ html.kd-resume .fade-in, html.kd-resume .admin-panel.active { animation-duration
 .music-empty { font-size: 12px; color: #94a3b8; padding: 10px 2px; }
 .music-paste { display: flex; gap: 8px; flex-wrap: wrap; }
 .music-paste .md-input { flex: 1 1 200px; min-width: 0; }
+.music-results { max-height: 420px; }
+.music-hit { padding: 8px 10px; }
+.music-hit img { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; flex: 0 0 40px; background: #0b1220; }
+.music-hit > i:first-child { width: 40px; height: 40px; flex: 0 0 40px; display: grid; place-items: center; border-radius: 8px; background: rgba(34,211,238,.08); }
+.music-hit-text { display: flex; flex-direction: column; min-width: 0; flex: 1; white-space: normal !important; }
+.music-hit-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.music-hit-sub { font-size: 11px; font-weight: 600; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.music-hit-on { margin-left: auto; color: #22d3ee; }
