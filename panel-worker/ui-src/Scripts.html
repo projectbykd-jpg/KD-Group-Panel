@@ -563,6 +563,9 @@
       automation && automation.querySelectorAll('.nav-group-body > button').forEach(btn => show(btn, true, 'flex'));
       lapor && lapor.querySelectorAll('.nav-group-body > button').forEach(btn => show(btn, true, 'flex'));
       livechat && livechat.querySelectorAll('.nav-group-body > button').forEach(btn => show(btn, isOperatorOrAdmin, 'flex'));
+      // WAJIB terakhir & di task yang sama: fungsi ini dipanggil ulang 120/500 ms sesudah refresh. Tanpa baris ini menu yang
+      // ditutup (Tutup Menu) / tidak diizinkan (Akses Menu) muncul sebentar lalu hilang lagi = sidebar kedip tiap refresh.
+      applyMenuAccess();
     }
 
     function openLoginScreen(message) {
@@ -633,6 +636,8 @@
       const sessionRole = String((res && res.role) || '').trim().toUpperCase();
       const botOnly = sessionRole === 'BOT';
 
+      // Status Tutup Menu lebih dulu, supaya gambar pertama sidebar sudah benar (bukan tampil semua lalu hilang).
+      if (res && res.maintenance) setClosedMenusState(res.maintenance);
       // Terapkan role SEBELUM navigasi pertama, lalu ulangi sesudah render.
       // Ini mencegah menu terlihat setengah/tertinggal saat transisi login.
       applyProfileUI();
@@ -664,7 +669,7 @@
       setTimeout(() => syncSidebarAfterLogin(), 500);
 
       // Kunci maintenance dievaluasi begitu panel terbuka (login / resume sesi).
-      if (res && res.maintenance) { setMaintenanceLock(res.maintenance.enabled, res.maintenance.message); setClosedMenusState(res.maintenance); }
+      if (res && res.maintenance) { setMaintenanceLock(res.maintenance.enabled, res.maintenance.message); }
       if (!botOnly) startLivePolling();
     }
 
@@ -6761,6 +6766,8 @@
       if (page === 'lap-setting') return LAP_KEYS_CLOSE.every(k => closedMenusState.includes(k));
       return closedMenusState.includes(page);
     }
+    // Cache profil dipakai menggambar sidebar saat refresh: simpan status menu terbaru dari live-poll supaya tidak mulai dari data lama.
+    function saveProfileCache() { try { if (currentProfile) localStorage.setItem('daygroup_profile', JSON.stringify(currentProfile)); } catch (e) {} }
     function setClosedMenusState(m) {
       const list = (m && Array.isArray(m.closedMenus)) ? m.closedMenus : [];
       const msg = (m && m.closedMessage) || '';
@@ -6768,6 +6775,8 @@
       if (list.join('|') === closedMenusState.join('|') && msg === closedMenusMsg && until === closedMenusUntil) return;
       closedMenusState = list; closedMenusMsg = msg; closedMenusUntil = until;
       if (!currentProfile) return;
+      currentProfile.maintenance = Object.assign({}, currentProfile.maintenance, { closedMenus: list, closedMessage: msg, closedUntil: until });
+      saveProfileCache();
       applyMenuAccess();
       paintClosedChips();
       if (currentPage && currentPage !== 'home' && !menuAllowed(currentPage) && currentPage !== 'admin') {
@@ -6782,6 +6791,7 @@
       const prev = Array.isArray(currentProfile.menus) ? currentProfile.menus : null;
       if (JSON.stringify(next) === JSON.stringify(prev)) return;
       currentProfile.menus = next;
+      saveProfileCache();
       applyMenuAccess();
       if (currentPage && currentPage !== 'home' && currentPage !== 'admin' && !menuAllowed(currentPage)) {
         const it = MENU_ACCESS_ITEMS.find(x => x.key === currentPage);
