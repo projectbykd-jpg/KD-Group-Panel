@@ -6351,10 +6351,10 @@
 
 
     // ===== Musik (YouTube) =====
-    // Pemutar = SATU <iframe> embed youtube-nocookie di Layar Musik (#musicStage) di dalam halaman Musik.
-    // Kebijakan YouTube: pemutar tidak boleh diputar tersembunyi -> keluar menu Musik = dijeda, kembali = dilanjutkan.
-    // Dihentikan saat logout/sesi habis/menu ditutup (musicStop/musicReset).
-    let musicList = [], musicFetchedAt = 0, musicNowUrl = '', musicNowName = '', musicNavPaused = false;
+    // Pemutar = SATU <iframe> embed youtube-nocookie. Di menu Musik tampil di Layar Musik (#musicStage); di menu lain
+    // menjadi pemutar kecil yang tetap terlihat (aturan YouTube: tidak boleh diputar tersembunyi), lihat musicPlace().
+    // Dihentikan saat HENTIKAN, logout/sesi habis, atau menu ditutup (musicStop/musicReset).
+    let musicList = [], musicFetchedAt = 0, musicNowUrl = '', musicNowName = '';
     let musicHits = [], musicSearchReady = false, musicSearching = false, musicHitsSrc = '', musicLastQ = '';
     let musicPlayedList = [], musicSearchLeftN = null, musicLibCount = 0, musicSources = null, musicTabNow = 'list';
     const MUSIC_HOSTS = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be', 'www.youtu.be'];
@@ -6400,8 +6400,11 @@
     function musicPaint() {
       const fw = musicFilterWords();
       const now = document.getElementById('musicNow'), stop = document.getElementById('musicStopBtn');
-      if (now) now.innerHTML = musicNowUrl ? '<i class="fa-solid fa-music mr-2"></i>Sedang diputar: <b>' + escapeHtml(musicNowName || musicNowUrl) + '</b> <span class="music-now-sub">' + (musicNavPaused ? '(dijeda, lanjut saat kembali ke menu Musik)' : '') + '</span>' : 'Belum ada yang diputar.';
+      if (now) now.innerHTML = musicNowUrl ? '<i class="fa-solid fa-music mr-2"></i>Sedang diputar: <b>' + escapeHtml(musicNowName || musicNowUrl) + '</b> <span class="music-now-sub">' + (musicAutoNextOn ? '· lanjut acak saat habis' : '') + '</span>' : 'Belum ada yang diputar.';
       if (stop) stop.disabled = !musicNowUrl;
+      const nx = document.getElementById('musicNextBtn'); if (nx) nx.disabled = !musicNowUrl;
+      const an = document.getElementById('musicAutoNext'); if (an) an.checked = musicAutoNextOn;
+      const ft = document.getElementById('musicFloatTitle'); if (ft) ft.textContent = musicNowName || 'Musik';
       const box = document.getElementById('musicList');
       const listRows = musicList.map((it, i) => [it, i]).filter(([it]) => musicMatch(it.name, fw));
       if (box) box.innerHTML = !musicList.length ? '<div class="music-empty">Belum ada daftar putar dari admin. Pakai Cari Judul atau tab Sudah Diputar.</div>'
@@ -6508,8 +6511,9 @@
         musicPaintInfo();
       }).withFailureHandler(e => { done(); musicPaintHits('Pencarian gagal: ' + escapeHtml((e && e.message) || e)); }).searchMusic(currentSessionToken, q);
     }
-    function musicStart(url, name) {
+    function musicStart(url, name, auto) {
       const stage = document.getElementById('musicStage'); if (!stage) return;
+      const host = musicHost();
       let f = document.getElementById('musicFrame');
       if (!f) {
         f = document.createElement('iframe');
@@ -6517,13 +6521,17 @@
         f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
         f.setAttribute('allowfullscreen', ''); f.referrerPolicy = 'strict-origin-when-cross-origin';
         f.setAttribute('frameborder', '0');
-        stage.appendChild(f);
+        f.addEventListener('load', musicListen);
+        document.getElementById('musicFloatVid').appendChild(f);
       }
       f.src = musicSrc(url);
+      musicEndTimer && clearTimeout(musicEndTimer); musicEndTimer = null; musicEndedUrl = '';
+      musicRecent = [url].concat(musicRecent.filter(x => x !== url)).slice(0, 30);
       stage.classList.add('is-playing');
       // Hasil pencarian ada di bawah layar: gulir ke layar supaya video yang baru dipilih terlihat (terutama di HP).
-      const r = stage.getBoundingClientRect(); if (r.top < 60 || r.bottom > innerHeight) stage.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      musicNowUrl = url; musicNowName = name || ''; musicNavPaused = false; musicPaint();
+      const r = stage.getBoundingClientRect(); if (!auto && currentPage === 'music' && (r.top < 60 || r.bottom > innerHeight)) stage.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      musicNowUrl = url; musicNowName = name || ''; musicPaint(); musicPlace();
+      if (host) host.hidden = false;
       if (url.indexOf('/playlist?') > 0) return;
       // Catat ke "Sudah Diputar" (judul link tempelan diambil server lewat oEmbed YouTube, gratis).
       google.script.run.withSuccessHandler(res => {
@@ -6534,13 +6542,99 @@
         musicPaint();
       }).withFailureHandler(() => {}).musicPlayed(currentSessionToken, url);
     }
-    // Pemutar hanya ada di menu Musik: keluar menu = jeda (video tidak diputar tersembunyi), kembali = lanjut dari detik yang sama.
-    function musicCmd(func) {
-      const f = document.getElementById('musicFrame');
-      try { if (f && f.contentWindow) f.contentWindow.postMessage(JSON.stringify({ event: 'command', func: func, args: [] }), 'https://www.youtube-nocookie.com'); } catch (e) {}
+    // Pemutar TETAP berjalan saat pindah menu. Iframe tinggal di #musicFloat (anak <body>, tidak pernah dipindah
+    // supaya video tidak dimuat ulang): di menu Musik ia ditempatkan tepat di atas Layar Musik, di menu lain menjadi
+    // pemutar kecil di pojok (tetap terlihat, >= 200px tinggi, sesuai aturan YouTube: tidak boleh diputar tersembunyi).
+    let musicEndTimer = null, musicEndedUrl = '', musicRecent = [], musicErrRun = 0, musicPlaceRaf = 0, musicPlaceBound = false;
+    let musicAutoNextOn = localStorage.getItem('kd_music_autonext') !== '0';
+    function musicHost() {
+      let h = document.getElementById('musicFloat');
+      if (h) return h;
+      h = document.createElement('div');
+      h.id = 'musicFloat'; h.className = 'music-float is-dock'; h.hidden = true;
+      h.innerHTML = '<div class="music-float-bar"><i class="fa-solid fa-music"></i><span id="musicFloatTitle" class="music-float-title"></span>'
+        + '<button type="button" onclick="switchPage(\'music\')" title="Buka menu Musik"><i class="fa-solid fa-up-right-from-square"></i></button>'
+        + '<button type="button" onclick="musicNextRandom(true)" title="Lagu acak berikutnya"><i class="fa-solid fa-forward-step"></i></button>'
+        + '<button type="button" onclick="musicStop()" title="Hentikan musik"><i class="fa-solid fa-xmark"></i></button></div>'
+        + '<div id="musicFloatVid" class="music-float-vid"></div>';
+      document.body.appendChild(h);
+      if (!musicPlaceBound) {
+        musicPlaceBound = true;
+        const q = () => { if (!musicPlaceRaf) musicPlaceRaf = requestAnimationFrame(() => { musicPlaceRaf = 0; musicPlace(); }); };
+        addEventListener('scroll', q, true); addEventListener('resize', q);
+        const st = document.getElementById('musicStage'); if (st && window.ResizeObserver) new ResizeObserver(q).observe(st);
+        setInterval(() => { if (musicNowUrl) q(); }, 700);
+      }
+      return h;
     }
-    function musicLeave() { if (!musicNowUrl || musicNavPaused) return; musicCmd('pauseVideo'); musicNavPaused = true; musicPaint(); }
-    function musicResume() { if (!musicNowUrl || !musicNavPaused) return; musicNavPaused = false; musicCmd('playVideo'); musicPaint(); }
+    function musicPlace() {
+      const h = document.getElementById('musicFloat'); if (!h) return;
+      if (!musicNowUrl || !document.getElementById('musicFrame')) { h.hidden = true; document.body.classList.remove('music-docked'); return; }
+      h.hidden = false;
+      const stage = document.getElementById('musicStage'), page = document.getElementById('music-page');
+      const onStage = currentPage === 'music' && page && page.style.display !== 'none' && stage && stage.offsetWidth > 0;
+      h.classList.toggle('is-stage', !!onStage); h.classList.toggle('is-dock', !onStage);
+      document.body.classList.toggle('music-docked', !onStage);
+      if (onStage) {
+        const r = stage.getBoundingClientRect();
+        h.style.left = r.left + 'px'; h.style.top = r.top + 'px'; h.style.width = r.width + 'px'; h.style.height = r.height + 'px';
+      } else { h.style.left = h.style.top = h.style.width = h.style.height = ''; }
+      const t = document.getElementById('musicFloatTitle'); if (t) t.textContent = musicNowName || 'Musik';
+    }
+    function musicCmd(func, args) {
+      const f = document.getElementById('musicFrame');
+      try { if (f && f.contentWindow) f.contentWindow.postMessage(JSON.stringify({ event: 'command', func: func, args: args || [] }), 'https://www.youtube-nocookie.com'); } catch (e) {}
+    }
+    // Minta pemutar YouTube mengirim status (main/jeda/selesai/galat) ke panel lewat postMessage.
+    function musicListen() {
+      const f = document.getElementById('musicFrame'); if (!f || !f.contentWindow) return;
+      try { f.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 'musicFrame', channel: 'widget' }), 'https://www.youtube-nocookie.com'); } catch (e) {}
+      musicCmd('addEventListener', ['onStateChange']); musicCmd('addEventListener', ['onError']);
+    }
+    addEventListener('message', (e) => {
+      if (e.origin !== 'https://www.youtube-nocookie.com') return;
+      const f = document.getElementById('musicFrame'); if (!f || e.source !== f.contentWindow) return;
+      let d; try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch (x) { return; }
+      if (!d || typeof d !== 'object') return;
+      let st = null;
+      if (d.event === 'onStateChange') st = Number(d.info);
+      else if (d.event === 'infoDelivery' && d.info && typeof d.info.playerState === 'number') st = d.info.playerState;
+      if (d.event === 'onError') { musicOnEnd(true); return; }
+      if (st === 1) musicErrRun = 0;
+      if (st === 1 || st === 3) { if (musicEndTimer) { clearTimeout(musicEndTimer); musicEndTimer = null; } return; }
+      if (st === 0) musicOnEnd(false);
+    });
+    // Lagu selesai -> tunggu sebentar (playlist YouTube bisa langsung lanjut sendiri), lalu lagu acak berikutnya.
+    function musicOnEnd(isError) {
+      const url = musicNowUrl; if (!url || musicEndedUrl === url || musicEndTimer) return;
+      if (!musicAutoNextOn) return;
+      musicEndTimer = setTimeout(() => {
+        musicEndTimer = null;
+        if (musicNowUrl !== url || musicEndedUrl === url) return;
+        musicEndedUrl = url;
+        if (isError && ++musicErrRun >= 5) { musicErrRun = 0; toast('5 video berturut-turut tidak bisa diputar. Lanjut otomatis dihentikan; pilih lagu lain atau cek koneksi.'); return; }
+        if (isError) toast('Video ini tidak bisa diputar, lanjut ke lagu acak berikutnya.');
+        musicNextRandom(false);
+      }, isError ? 800 : 1500);
+    }
+    function musicSetAutoNext(on) { musicAutoNextOn = !!on; try { localStorage.setItem('kd_music_autonext', on ? '1' : '0'); } catch (e) {} }
+    // Kolam lagu acak: Sudah Diputar + Daftar Putar + hasil cari terakhir; lagu yang baru saja diputar dihindari.
+    function musicNextRandom(manual) {
+      const seen = new Set(), pool = [];
+      const add = (url, name) => { const u = musicNormalize(url); if (u && !seen.has(u)) { seen.add(u); pool.push({ url: u, name: name }); } };
+      musicPlayedList.forEach(h => add(h.url, h.title + (h.artist ? ' — ' + h.artist : '')));
+      musicList.forEach(it => add(it.url, it.name));
+      musicHits.forEach(h => add(h.url, h.title + (h.artist ? ' — ' + h.artist : '')));
+      const others = pool.filter(x => x.url !== musicNowUrl);
+      if (!others.length) { if (manual) toast('Belum ada lagu lain untuk diacak. Putar/cari beberapa lagu dulu.'); return; }
+      const avoid = new Set(musicRecent.slice(0, Math.min(musicRecent.length, Math.floor(others.length / 2))));
+      const fresh = others.filter(x => !avoid.has(x.url));
+      const list = fresh.length ? fresh : others;
+      const pick = list[Math.floor(Math.random() * list.length)];
+      musicStart(pick.url, pick.name, true);
+    }
+    function musicLeave() { musicPlace(); }
+    function musicResume() { musicPlace(); }
     function musicPlay(i) {
       const it = musicList[i]; if (!it) return;
       const url = musicNormalize(it.url); if (!url) { toast('Link lagu ini tidak valid. Hubungi admin.'); return; }
@@ -6581,7 +6675,9 @@
       const f = document.getElementById('musicFrame');
       if (f) { f.src = 'about:blank'; f.remove(); }
       const stage = document.getElementById('musicStage'); if (stage) stage.classList.remove('is-playing');
-      musicNavPaused = false;
+      if (musicEndTimer) { clearTimeout(musicEndTimer); musicEndTimer = null; }
+      const fh = document.getElementById('musicFloat'); if (fh) fh.hidden = true;
+      document.body.classList.remove('music-docked');
       if (!musicNowUrl) return;
       musicNowUrl = ''; musicNowName = ''; musicPaint();
     }
