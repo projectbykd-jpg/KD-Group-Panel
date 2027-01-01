@@ -1,5 +1,5 @@
 // Akses D1: profil user + settings/maintenance. Port getUserProfile_ / getMaintenanceSettings_.
-import { parseMenus, type MenuKey } from "./menus";
+import { parseClosedMenus, parseMenus, type MenuKey } from "./menus";
 
 export interface UserProfile {
 	id: number;
@@ -141,16 +141,21 @@ export async function ensurePerfIndexes(env: Env): Promise<void> {
 export interface Maintenance {
 	enabled: boolean;
 	message: string;
+	/** Menu yang ditutup admin untuk SEMUA akun (termasuk ADMIN); lihat lib/menus.ts. */
+	closedMenus: MenuKey[];
+	closedMessage: string;
 }
 
 export async function getMaintenance(env: Env): Promise<Maintenance> {
 	const res = await env.DB.prepare(
-		`SELECT key, value FROM settings WHERE key IN ('maintenance','maintenance_message')`,
+		`SELECT key, value FROM settings WHERE key IN ('maintenance','maintenance_message','closed_menus','closed_menus_message')`,
 	).all<{ key: string; value: string }>();
 	const m: Record<string, string> = {};
 	for (const r of res.results ?? []) m[r.key] = r.value;
 	return {
 		enabled: String(m.maintenance ?? "").toUpperCase() === "TRUE",
 		message: m.maintenance_message || "Panel sedang dalam pemeliharaan.",
+		closedMenus: parseClosedMenus(m.closed_menus),
+		closedMessage: m.closed_menus_message || "",
 	};
 }

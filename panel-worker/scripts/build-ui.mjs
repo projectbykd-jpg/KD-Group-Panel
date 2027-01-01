@@ -42,6 +42,8 @@ const ARG_MAP = {
 	adminResetUserLock: ["token", "targetUsername"],
 	adminListActiveSessions: ["token"],
 	setMaintenance: ["token", "enabled", "message"],
+	getClosedMenus: ["token"],
+	setClosedMenus: ["token", "menus", "message"],
 	adminListSites: ["token"],
 	adminSaveSite: ["token", "data"],
 	adminDeleteSite: ["token", "website"],

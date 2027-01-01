@@ -66,6 +66,18 @@ export function hasMenu(profile: { role: string; menus: MenuKey[] | null }, need
 	return list.some((k) => profile.menus!.includes(k));
 }
 
+/** Menu yang DITUTUP admin untuk SEMUA akun (termasuk ADMIN). Menu berisi beberapa kunci (mis. Setting Laporan) tertutup hanya bila SEMUA kuncinya tertutup. */
+export function isMenuClosed(closed: readonly string[] | undefined, need: MenuKey | readonly MenuKey[]): boolean {
+	if (!closed || !closed.length) return false;
+	const list = Array.isArray(need) ? need : [need as MenuKey];
+	return list.length > 0 && list.every((k) => closed.includes(k));
+}
+
+/** Nilai setting closed_menus -> daftar kunci valid (urutan menu, tanpa duplikat). */
+export function parseClosedMenus(raw: unknown): MenuKey[] {
+	return parseMenus(raw) ?? [];
+}
+
 export function menuLabel(need: MenuKey | readonly MenuKey[]): string {
 	const list = Array.isArray(need) ? need : [need as MenuKey];
 	return list.map((k) => LABEL[k] || k).join(" / ");

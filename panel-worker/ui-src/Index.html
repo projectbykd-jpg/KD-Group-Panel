@@ -706,6 +706,7 @@
             <button class="admin-tab" data-admin-tab="datamaster" onclick="switchAdminPanel('datamaster')"><i class="fa-solid fa-database"></i>Data Master</button>
             <button class="admin-tab" data-admin-tab="integrasi" onclick="switchAdminPanel('integrasi')"><i class="fa-solid fa-plug-circle-bolt"></i>Integrasi</button>
             <button class="admin-tab" data-admin-tab="maintenance" onclick="switchAdminPanel('maintenance')"><i class="fa-solid fa-screwdriver-wrench"></i>Maintenance &amp; Log</button>
+            <button class="admin-tab" data-admin-tab="menulock" onclick="switchAdminPanel('menulock')"><i class="fa-solid fa-lock"></i>Tutup Menu</button>
             <button class="admin-tab" data-admin-tab="errors" onclick="switchAdminPanel('errors')"><i class="fa-solid fa-bug"></i>Error &amp; Bug<span id="errTabBadge" class="ai-badge" hidden></span></button>
           </div>
           <select class="admin-tab-select" id="adminTabSelect" aria-label="Pilih panel admin" onchange="switchAdminPanel(this.value)">
@@ -717,6 +718,7 @@
             <option value="datamaster">Data Master (Jadwal, Shio, Pasaran)</option>
             <option value="integrasi">Integrasi (GitHub, LinkTree, URL)</option>
             <option value="maintenance">Maintenance &amp; Retensi Log</option>
+            <option value="menulock">Tutup Menu (semua akun)</option>
             <option value="errors">Error &amp; Bug (log galat otomatis)</option>
           </select>
 
@@ -814,6 +816,23 @@
             </div>
             <div id="intTestOut" class="flex flex-col gap-1 text-xs"></div>
           </div>
+          </div>
+
+          <div class="admin-panel" data-admin-panel="menulock">
+            <div class="mini-card flex flex-col gap-3">
+              <div>
+                <div class="font-extrabold text-amber-200"><i class="fa-solid fa-lock mr-2"></i>Tutup Menu untuk Semua Akun</div>
+                <div class="text-xs text-slate-400 mt-1">Centang menu yang ingin <b>ditutup</b>. Berlaku untuk <b>semua</b> akun, termasuk admin: menu hilang dari sidebar dan server menolak aksinya. Menu <b>Admin</b> dan <b>Dashboard</b> tidak bisa ditutup, jadi Anda selalu bisa membukanya lagi dari sini. Beda dengan Mode Maintenance (mengunci seluruh panel untuk operator) dan dengan Akses Menu per user (di tab Users).</div>
+              </div>
+              <div id="menuLockList" class="menu-access-list"></div>
+              <textarea id="menuLockMessage" class="glass-inner rounded-2xl p-3 text-xs" rows="2" maxlength="300" placeholder="Alasan yang dilihat user bila menu dibuka paksa (opsional)"></textarea>
+              <div id="menuLockMeta" class="text-[10px] text-slate-500">Memuat status menu…</div>
+              <div class="flex flex-wrap gap-2">
+                <button id="menuLockSaveBtn" onclick="menuLockSave()" class="bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-extrabold py-3 px-5 rounded-2xl text-xs">SIMPAN</button>
+                <button onclick="menuLockAll(false)" class="glass-inner py-3 px-4 rounded-2xl text-xs font-bold">Buka Semua</button>
+                <button onclick="menuLockAll(true)" class="glass-inner py-3 px-4 rounded-2xl text-xs font-bold">Tutup Semua</button>
+              </div>
+            </div>
           </div>
 
           <div class="admin-panel" data-admin-panel="maintenance">

@@ -64,7 +64,7 @@ import {
 	autoInputTest,
 } from "./api/auto-input";
 import { adminDeleteSite, adminListSites, adminSaveSite } from "./api/sites";
-import { setMaintenance } from "./api/settings";
+import { getClosedMenus, setClosedMenus, setMaintenance } from "./api/settings";
 import { getCurrentUserProfile, getLivePanelData } from "./api/live";
 import {
 	adminGetAutoPostWebhook,
@@ -243,6 +243,8 @@ const ROUTES: Record<string, Handler> = {
 	adminSaveIntegrations: (env, b) => adminSaveIntegrations(env, s(b.token), b.values),
 	adminTestIntegrations: (env, b) => adminTestIntegrations(env, s(b.token)),
 	setMaintenance: (env, b) => setMaintenance(env, s(b.token), !!b.enabled, s(b.message)),
+	getClosedMenus: (env, b) => getClosedMenus(env, s(b.token)),
+	setClosedMenus: (env, b) => setClosedMenus(env, s(b.token), b.menus, s(b.message)),
 
 	// kelola website (site_accounts)
 	adminListSites: (env, b) => adminListSites(env, s(b.token)),
