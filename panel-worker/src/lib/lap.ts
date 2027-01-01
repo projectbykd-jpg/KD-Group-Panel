@@ -11,6 +11,8 @@ export interface LapCreds {
 	linkMotion: string;
 	tokenMotion: string;
 	vendorIdMotion: string;
+	/** Rekap Vendor Motion (Game ID + daftar vendor deposit/withdraw), JSON ternormalisasi; "" = belum diisi. */
+	motionCfg: string;
 	linkMozart: string;
 	cookieMozart: string;
 	mozartAccounts: string;
@@ -22,6 +24,7 @@ const EMPTY: LapCreds = {
 	linkMotion: "",
 	tokenMotion: "",
 	vendorIdMotion: "",
+	motionCfg: "",
 	linkMozart: "",
 	cookieMozart: "",
 	mozartAccounts: "",
@@ -47,6 +50,11 @@ async function ensureLapVendorColumn(env: Env): Promise<void> {
 	} catch {
 		/* kolom sudah ada -> abaikan */
 	}
+	try {
+		await getTurso(env).prepare(`ALTER TABLE lap_credentials ADD COLUMN motion_cfg TEXT NOT NULL DEFAULT ''`).run();
+	} catch {
+		/* kolom sudah ada -> abaikan */
+	}
 	lapVendorColumnEnsuredGen = gen;
 }
 
@@ -62,13 +70,14 @@ export async function lapLoadCreds(env: Env, username: string): Promise<LapCreds
 		linkMotion: String(r.link_motion || ""),
 		tokenMotion: String(r.token_motion || ""),
 		vendorIdMotion: String(r.vendor_id_motion || ""),
+		motionCfg: String(r.motion_cfg || ""),
 		linkMozart: String(r.link_mozart || ""),
 		cookieMozart: String(r.cookie_mozart || ""),
 		mozartAccounts: String(r.mozart_accounts || ""),
 	};
 }
 
-export async function lapSaveCreds(env: Env, username: string, data: Partial<LapCreds>): Promise<LapCreds> {
+export async function lapSaveCreds(env: Env, username: string, data: Partial<Omit<LapCreds, "motionCfg">> & { motionCfg?: unknown }): Promise<LapCreds> {
 	await ensureLapVendorColumn(env);
 	const cur = await lapLoadCreds(env, username);
 	const linkAdminRaw = pick(data.linkAdmin, cur.linkAdmin);
@@ -82,18 +91,19 @@ export async function lapSaveCreds(env: Env, username: string, data: Partial<Lap
 		linkMotion: linkMotionRaw ? hostOnly(linkMotionRaw) : "",
 		tokenMotion: pick(data.tokenMotion, cur.tokenMotion),
 		vendorIdMotion: pick(data.vendorIdMotion, cur.vendorIdMotion),
+		motionCfg: data.motionCfg === undefined ? cur.motionCfg : normMotionCfg(data.motionCfg).json,
 		linkMozart: linkMozartRaw ? hostOnly(linkMozartRaw) : "",
 		cookieMozart: pick(data.cookieMozart, cur.cookieMozart),
 		mozartAccounts: data.mozartAccounts === undefined ? cur.mozartAccounts : String(data.mozartAccounts),
 	};
 	await getTurso(env).prepare(
 		`INSERT INTO lap_credentials
-		   (username, link_admin, cookie_admin, link_motion, token_motion, vendor_id_motion, link_mozart, cookie_mozart, mozart_accounts, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		   (username, link_admin, cookie_admin, link_motion, token_motion, vendor_id_motion, motion_cfg, link_mozart, cookie_mozart, mozart_accounts, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(username) DO UPDATE SET
 		   link_admin=excluded.link_admin, cookie_admin=excluded.cookie_admin,
 		   link_motion=excluded.link_motion, token_motion=excluded.token_motion,
-		   vendor_id_motion=excluded.vendor_id_motion,
+		   vendor_id_motion=excluded.vendor_id_motion, motion_cfg=excluded.motion_cfg,
 		   link_mozart=excluded.link_mozart, cookie_mozart=excluded.cookie_mozart,
 		   mozart_accounts=excluded.mozart_accounts,
 		   updated_at=excluded.updated_at`,
@@ -105,6 +115,7 @@ export async function lapSaveCreds(env: Env, username: string, data: Partial<Lap
 			next.linkMotion,
 			next.tokenMotion,
 			next.vendorIdMotion,
+			next.motionCfg,
 			next.linkMozart,
 			next.cookieMozart,
 			next.mozartAccounts,
@@ -112,6 +123,56 @@ export async function lapSaveCreds(env: Env, username: string, data: Partial<Lap
 		)
 		.run();
 	return next;
+}
+
+// -------------------------------------------------------------------------
+// Rekap Vendor Motion (port skrip Google Sheets pemilik): Game ID + daftar vendor.
+// Disimpan sebagai JSON {gameId, dep:[{n,c,i}], wd:[{n,c,i}]}. Dari browser datang berupa teks per baris:
+//   Deposit : "Nama vendor | above/below | vendor_id"     (above = di atas 100k, selain itu below 100k)
+//   Withdraw: "Nama vendor | create/paid | vendor_id"     (create = hitung menurut tanggal create, selain itu paid)
+// -------------------------------------------------------------------------
+export interface MotionVendor { n: string; c: string; i: string }
+export interface MotionCfg { gameId: string; dep: MotionVendor[]; wd: MotionVendor[] }
+export const MOTION_VENDOR_MAX = 40;
+
+function parseVendorLines(raw: unknown, kind: "dep" | "wd"): MotionVendor[] {
+	const lines = Array.isArray(raw) ? raw.map((x) => (x && typeof x === "object" ? `${(x as MotionVendor).n} | ${(x as MotionVendor).c} | ${(x as MotionVendor).i}` : String(x))) : String(raw ?? "").split(/\r?\n/);
+	const out: MotionVendor[] = [];
+	for (const line of lines) {
+		const parts = line.split(/[|\t]/).map((x) => x.trim());
+		if (parts.length < 3) continue;
+		const n = parts[0].replace(/\s+/g, " ").slice(0, 60);
+		const id = parts[2];
+		if (!n || !/^[A-Za-z0-9_-]{1,40}$/.test(id) || id === "-") continue;
+		const c = kind === "dep" ? (/above/i.test(parts[1]) ? "above" : "below") : /create/i.test(parts[1]) ? "create" : "paid";
+		out.push({ n, c, i: id });
+		if (out.length >= MOTION_VENDOR_MAX) break;
+	}
+	return out;
+}
+
+/** Terima objek/JSON/teks dari browser -> JSON ternormalisasi (kosong bila tidak ada isi) + bentuk objeknya. */
+export function normMotionCfg(raw: unknown): { json: string; cfg: MotionCfg } {
+	let o: Record<string, unknown> = {};
+	if (typeof raw === "string") {
+		try {
+			o = JSON.parse(raw) as Record<string, unknown>;
+		} catch {
+			o = {};
+		}
+	} else if (raw && typeof raw === "object") o = raw as Record<string, unknown>;
+	const gid = String(o.gameId ?? "").trim();
+	const cfg: MotionCfg = {
+		gameId: /^[A-Za-z0-9_-]{12,40}$/.test(gid) ? gid : "",
+		dep: parseVendorLines(o.dep, "dep"),
+		wd: parseVendorLines(o.wd, "wd"),
+	};
+	return { cfg, json: cfg.gameId || cfg.dep.length || cfg.wd.length ? JSON.stringify(cfg) : "" };
+}
+/** Bentuk yang dikirim ke browser: daftar vendor sebagai teks per baris (siap ditaruh di kotak isian). */
+export function motionCfgForClient(json: string): { gameId: string; dep: string; wd: string } {
+	const { cfg } = normMotionCfg(json);
+	return { gameId: cfg.gameId, dep: cfg.dep.map((v) => `${v.n} | ${v.c} | ${v.i}`).join("\n"), wd: cfg.wd.map((v) => `${v.n} | ${v.c} | ${v.i}`).join("\n") };
 }
 function pick(v: string | undefined, fallback: string): string {
 	return v === undefined ? fallback : String(v).trim();
@@ -141,13 +202,13 @@ export async function lapLoadResults(env: Env, username: string): Promise<Record
 export const LAP_RESULT_MODULES = [
 	"register", "registerMeta", "reportAgent", "reportAgentMeta",
 	"checkCoin", "checkCoinMeta", "idSelisih", "withdrawPgaIdf",
-	"_motionMeta", "motionDpPga", "motionPendingError", "motionWd",
+	"_motionMeta", "motionDpPga", "motionPendingError", "motionWd", "motionApiSum", "motionVendorDp", "motionVendorWd",
 	"_mozartMeta", "mozartDepo", "mozartWd",
 ];
 const LAP_MODULES = new Set([
 	"register", "registerMeta", "reportAgent", "reportAgentMeta",
 	"checkCoin", "checkCoinMeta", "idSelisih", "withdrawPgaIdf",
-	"_motionMeta", "motionDpPga", "motionPendingError", "motionWd",
+	"_motionMeta", "motionDpPga", "motionPendingError", "motionWd", "motionApiSum", "motionVendorDp", "motionVendorWd",
 	"_mozartMeta", "mozartDepo", "mozartWd",
 ]);
 
@@ -228,7 +289,7 @@ export async function lapLoadResultsModules(env: Env, username: string, modules:
 // -------------------------------------------------------------------------
 export const LAP_ADMIN_MODULES = ["register", "registerMeta", "reportAgent", "reportAgentMeta", "checkCoin", "checkCoinMeta", "idSelisih", "withdrawPgaIdf"];
 /** Modul Lap Motion juga per website (Deposit ditarik per Vendor ID website; Withdraw dipisah bila barisnya membawa vendor). */
-export const LAP_MOTION_MODULES = ["_motionMeta", "motionDpPga", "motionPendingError", "motionWd"];
+export const LAP_MOTION_MODULES = ["_motionMeta", "motionDpPga", "motionPendingError", "motionWd", "motionApiSum", "motionVendorDp", "motionVendorWd"];
 const SITE_MODULE_SET = new Set([...LAP_ADMIN_MODULES, ...LAP_MOTION_MODULES]);
 
 /** Kunci baris lap_result: modul Lap Admin/Motion milik satu website -> "modul@WEBSITE"; lainnya (Mozart, mode lama) apa adanya. */
@@ -251,13 +312,14 @@ async function ensureLapAdminSiteTable(env: Env): Promise<void> {
 				vendor_id_motion TEXT NOT NULL DEFAULT '',
 				link_motion  TEXT NOT NULL DEFAULT '',
 				token_motion TEXT NOT NULL DEFAULT '',
+				motion_cfg   TEXT NOT NULL DEFAULT '',
 				updated_at   TEXT NOT NULL DEFAULT '',
 				PRIMARY KEY (username, website)
 			)`,
 		)
 		.run();
 	// tabel yang sudah dibuat sebelum kolom Motion per website ada
-	for (const col of ["vendor_id_motion", "link_motion", "token_motion"]) {
+	for (const col of ["vendor_id_motion", "link_motion", "token_motion", "motion_cfg"]) {
 		try {
 			await getTurso(env).prepare(`ALTER TABLE lap_admin_site ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`).run();
 		} catch {
@@ -290,6 +352,8 @@ export interface LapAdminSite {
 	/** Link & token Motion khusus website ini; kosong = memakai Motion bawaan (Setting "Semua website"). */
 	linkMotion: string;
 	tokenMotion: string;
+	/** Rekap Vendor Motion khusus website ini (kosong = memakai isian Setting "Semua website"). */
+	motionCfg: string;
 }
 
 /** Kredensial Lap Admin untuk tiap website (satu query tabel + satu baca sesi Auto Prediksi). */
@@ -297,7 +361,7 @@ export async function lapAdminSites(env: Env, username: string, websites: string
 	if (!websites.length) return [];
 	await ensureLapAdminSiteTable(env);
 	const rows =
-		(await getTurso(env).prepare(`SELECT website, link_admin, cookie_admin, vendor_id_motion, link_motion, token_motion FROM lap_admin_site WHERE username = ?`).bind(username).all<Record<string, string>>())
+		(await getTurso(env).prepare(`SELECT website, link_admin, cookie_admin, vendor_id_motion, link_motion, token_motion, motion_cfg FROM lap_admin_site WHERE username = ?`).bind(username).all<Record<string, string>>())
 			.results ?? [];
 	const saved = new Map(rows.map((r) => [String(r.website), r]));
 	let sessions: Awaited<ReturnType<typeof getSessions>> = [];
@@ -323,6 +387,7 @@ export async function lapAdminSites(env: Env, username: string, websites: string
 			vendorIdMotion: String(row?.vendor_id_motion ?? ""),
 			linkMotion: String(row?.link_motion ?? ""),
 			tokenMotion: String(row?.token_motion ?? ""),
+			motionCfg: String(row?.motion_cfg ?? ""),
 		};
 	});
 }
@@ -332,13 +397,13 @@ export async function lapSaveAdminSite(
 	env: Env,
 	username: string,
 	website: string,
-	data: { linkAdmin?: string; cookieAdmin?: string; vendorIdMotion?: string; linkMotion?: string; tokenMotion?: string },
+	data: { linkAdmin?: string; cookieAdmin?: string; vendorIdMotion?: string; linkMotion?: string; tokenMotion?: string; motionCfg?: unknown },
 ): Promise<void> {
 	await ensureLapAdminSiteTable(env);
 	const cur = await getTurso(env)
-		.prepare(`SELECT link_admin, cookie_admin, vendor_id_motion, link_motion, token_motion FROM lap_admin_site WHERE username = ? AND website = ?`)
+		.prepare(`SELECT link_admin, cookie_admin, vendor_id_motion, link_motion, token_motion, motion_cfg FROM lap_admin_site WHERE username = ? AND website = ?`)
 		.bind(username, website)
-		.first<{ link_admin: string; cookie_admin: string; vendor_id_motion: string; link_motion: string; token_motion: string }>();
+		.first<{ link_admin: string; cookie_admin: string; vendor_id_motion: string; link_motion: string; token_motion: string; motion_cfg: string }>();
 	// Link sama dengan server admin bawaan disimpan kosong: tetap ikut otomatis bila server website diganti di Data Master.
 	const typed = data.linkAdmin === undefined ? undefined : data.linkAdmin.trim() ? hostOnly(data.linkAdmin) : "";
 	const link = typed === undefined ? String(cur?.link_admin ?? "") : typed === hostOnly(defaultAdminBase(website)) ? "" : typed;
@@ -350,14 +415,15 @@ export async function lapSaveAdminSite(
 	const linkMotion = data.linkMotion === undefined ? String(cur?.link_motion ?? "") : data.linkMotion.trim() ? hostOnly(data.linkMotion) : "";
 	// token (x-access-token JWT): tanpa spasi; "Bearer " dibuang
 	const tokenMotion = data.tokenMotion === undefined ? String(cur?.token_motion ?? "") : data.tokenMotion.replace(/^Bearer\s+/i, "").replace(/\s+/g, "").slice(0, 4000);
+	const motionCfg = data.motionCfg === undefined ? String(cur?.motion_cfg ?? "") : normMotionCfg(data.motionCfg).json;
 	await getTurso(env)
 		.prepare(
-			`INSERT INTO lap_admin_site (username, website, link_admin, cookie_admin, vendor_id_motion, link_motion, token_motion, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO lap_admin_site (username, website, link_admin, cookie_admin, vendor_id_motion, link_motion, token_motion, motion_cfg, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(username, website) DO UPDATE SET link_admin = excluded.link_admin, cookie_admin = excluded.cookie_admin,
 			   vendor_id_motion = excluded.vendor_id_motion, link_motion = excluded.link_motion, token_motion = excluded.token_motion,
-			   updated_at = excluded.updated_at`,
+			   motion_cfg = excluded.motion_cfg, updated_at = excluded.updated_at`,
 		)
-		.bind(username, website, link, cookie, vendor, linkMotion, tokenMotion, tsNow())
+		.bind(username, website, link, cookie, vendor, linkMotion, tokenMotion, motionCfg, tsNow())
 		.run();
 }
 

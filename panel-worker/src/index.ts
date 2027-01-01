@@ -101,6 +101,7 @@ import {
 	lapJobs,
 	lapJobStart,
 	lapMotionImport,
+	lapMotionVendorImport,
 	lapMozartImport,
 	lapRunAdmin,
 	lapSaveConfig,
@@ -331,6 +332,7 @@ const ROUTES: Record<string, Handler> = {
 	// lapMotionConsoleScriptDeposit/Withdraw), dan `undefined` (field tidak
 	// dikirim sama sekali) harus tetap `undefined` sampai ke lapMotionImport
 	// supaya bisa dibedakan dari "dikirim tapi memang kosong" (`[]`).
+	lapMotionVendorImport: (env, b) => lapMotionVendorImport(env, s(b.token), s(b.startDate), s(b.endDate), b.website, b.part, b.data),
 	lapMotionImport: (env, b) => lapMotionImport(env, s(b.token), s(b.startDate), s(b.endDate), b.depoPaidRows, b.depoCreateRows, b.wdRows, b.website),
 	lapRunAdmin: (env, b) => lapRunAdmin(env, s(b.token), s(b.startDate), s(b.endDate), b.website),
 	lapMozartImport: (env, b) =>
