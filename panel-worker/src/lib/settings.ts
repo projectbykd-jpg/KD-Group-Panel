@@ -32,6 +32,7 @@ export const SYS_SETTINGS: SysSettingDef[] = [
 	{ key: "sys_chat_group_max", group: "KD Chat", label: "Maks. anggota grup", hint: "Batas anggota satu grup, termasuk pembuatnya.", unit: "orang", def: 100, min: 3, max: 300 },
 	{ key: "sys_chat_image_mb", group: "KD Chat", label: "Ukuran maksimal foto", hint: "Foto biasanya diperkecil otomatis sebelum dikirim; batas ini terutama untuk GIF.", unit: "MB", def: 15, min: 1, max: 50 },
 	{ key: "sys_chat_video_mb", group: "KD Chat", label: "Ukuran maksimal video", hint: "Video dikirim apa adanya. Makin besar makin cepat menghabiskan ruang penyimpanan.", unit: "MB", def: 50, min: 5, max: 200 },
+	{ key: "sys_chat_voice_sec", group: "KD Chat", label: "Lama maksimal pesan suara", hint: "Rekaman berhenti sendiri saat mencapai batas ini.", unit: "detik", def: 300, min: 10, max: 1800 },
 	{ key: "sys_chat_storage_mb", group: "KD Chat", label: "Ruang penyimpanan foto & video", hint: "Bila penuh, foto/video PALING LAMA dihapus otomatis supaya yang baru muat (teks pesannya tetap ada). Paket gratis Cloudflare maksimal sekitar 5000 MB.", unit: "MB", def: 3000, min: 200, max: 9000 },
 	{ key: "sys_chat_media_days", group: "KD Chat", label: "Simpan foto & video chat", hint: "Foto/video lebih lama dari ini dihapus otomatis tiap hari; teks pesannya tetap ada.", unit: "hari", def: 60, min: 1, max: 365 },
 	{ key: "sys_chat_keep_days", group: "KD Chat", label: "Simpan pesan chat", hint: "Pesan lebih lama dari ini dihapus otomatis tiap hari beserta fotonya.", unit: "hari", def: 180, min: 7, max: 1095 },

@@ -10,7 +10,7 @@ import { adminGetMasterData, adminSaveMasterData, shioMapGet, adminGetIntegratio
 import { assistantAsk, assistantClearGaps, assistantGetConfig, assistantModels, assistantSaveConfig, assistantStatus, assistantTest } from "./api/assistant";
 import { CORS_HEADERS, json } from "./lib/respond";
 import { adminDeleteBroadcast, adminSendBroadcast, getBroadcasts, markBroadcastsRead } from "./api/broadcast";
-import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatGroupUpdate, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPrune, chatRead, chatSend, chatUploadStart } from "./api/chat";
+import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatGroupUpdate, chatForward, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPin, chatPref, chatPrune, chatReact, chatRead, chatSearch, chatSend, chatUploadStart } from "./api/chat";
 import { openLiveSocket } from "./lib/hub";
 import { getPhotos, photoPrune, photoRequest, removePhoto, setMyPhoto } from "./api/photo";
 import { pushInfo, pushSubscribe, pushTest, pushUnsubscribe, type Bg } from "./lib/webpush";
@@ -238,7 +238,12 @@ const ROUTES: Record<string, Handler> = {
 	pushTest: (env, b) => pushTest(env, s(b.token), b.endpoint),
 	// KD Chat
 	chatList: (env, b) => chatList(env, s(b.token), b.all),
-	chatMessages: (env, b) => chatMessages(env, s(b.token), b.conv, b.before),
+	chatMessages: (env, b) => chatMessages(env, s(b.token), b.conv, b.before, b.from),
+	chatSearch: (env, b) => chatSearch(env, s(b.token), b.conv, b.q, b.kind),
+	chatForward: (env, b) => chatForward(env, s(b.token), b.id, b.convs, b.key, b.__bg as Bg),
+	chatReact: (env, b) => chatReact(env, s(b.token), b.id, b.emoji),
+	chatPin: (env, b) => chatPin(env, s(b.token), b.conv, b.id),
+	chatPref: (env, b) => chatPref(env, s(b.token), b.conv, b.key, b.on),
 	chatRead: (env, b) => chatRead(env, s(b.token), b.conv, b.upTo),
 	chatSend: (env, b) => chatSend(env, s(b.token), b.conv, b.body, b.__bg as Bg),
 	chatUploadStart: (env, b) => chatUploadStart(env, s(b.token), b.conv, b.mime, b.size),
