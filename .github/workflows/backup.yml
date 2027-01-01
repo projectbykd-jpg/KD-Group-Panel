@@ -1,0 +1,40 @@
+name: Backup terenkripsi ke Google Drive
+
+# Dipicu panel (cron Worker sesuai jam di Admin > Pengaturan Sistem, atau tombol BACKUP SEKARANG). Jadwal di bawah hanya cadangan:
+# panel menjawab "belum waktunya" bila hari itu sudah berhasil. File dienkripsi dengan kunci publik pemilik SEBELUM dikirim;
+# workflow ini tidak bisa membaca isinya kembali. Repo ini publik: jangan menambah artifact atau log yang memuat data.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "37 20 * * *" # 03:37 WIB
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-drive
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: panel-worker/package-lock.json
+      - name: Install dependencies
+        working-directory: panel-worker
+        run: npm ci
+      - name: Backup
+        working-directory: panel-worker
+        env:
+          CRON_KEY: ${{ secrets.CRON_KEY }}
+          TURSO_URL: ${{ secrets.TURSO_URL }}
+          TURSO_TOKEN: ${{ secrets.TURSO_TOKEN }}
+          TURSO_SPARE_URL: ${{ secrets.TURSO_SPARE_URL }}
+          TURSO_SPARE_TOKEN: ${{ secrets.TURSO_SPARE_TOKEN }}
+        run: npx tsx scripts/backup-run.mts

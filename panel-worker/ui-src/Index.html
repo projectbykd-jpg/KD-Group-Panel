@@ -780,6 +780,7 @@
             <button class="admin-tab" data-admin-tab="datamaster" onclick="switchAdminPanel('datamaster')"><i class="fa-solid fa-database"></i>Data Master</button>
             <button class="admin-tab" data-admin-tab="integrasi" onclick="switchAdminPanel('integrasi')"><i class="fa-solid fa-plug-circle-bolt"></i>Integrasi</button>
             <button class="admin-tab" data-admin-tab="maintenance" onclick="switchAdminPanel('maintenance')"><i class="fa-solid fa-screwdriver-wrench"></i>Maintenance &amp; Log</button>
+            <button class="admin-tab" data-admin-tab="gdrive" onclick="switchAdminPanel('gdrive')"><i class="fa-brands fa-google-drive"></i>Backup</button>
             <button class="admin-tab" data-admin-tab="menulock" onclick="switchAdminPanel('menulock')"><i class="fa-solid fa-lock"></i>Tutup Menu</button>
             <button class="admin-tab" data-admin-tab="errors" onclick="switchAdminPanel('errors')"><i class="fa-solid fa-bug"></i>Error &amp; Bug<span id="errTabBadge" class="ai-badge" hidden></span></button>
           </div>
@@ -792,6 +793,7 @@
             <option value="datamaster">Data Master (Jadwal, Shio, Pasaran)</option>
             <option value="integrasi">Integrasi (GitHub, LinkTree, URL)</option>
             <option value="maintenance">Maintenance &amp; Retensi Log</option>
+            <option value="gdrive">Backup ke Google Drive</option>
             <option value="menulock">Tutup Menu (semua akun)</option>
             <option value="errors">Error &amp; Bug (log galat otomatis)</option>
           </select>
@@ -915,6 +917,57 @@
                 <button onclick="menuLockAll(false)" class="glass-inner py-3 px-4 rounded-2xl text-xs font-bold">Buka Semua</button>
                 <button onclick="menuLockAll(true)" class="glass-inner py-3 px-4 rounded-2xl text-xs font-bold">Tutup Semua</button>
               </div>
+            </div>
+          </div>
+
+          <div class="admin-panel" data-admin-panel="gdrive">
+            <div class="mini-card flex flex-col gap-3">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="font-extrabold text-emerald-200"><i class="fa-brands fa-google-drive mr-2"></i>Backup Otomatis ke Google Drive</div>
+                <span id="bkState" class="blogger-pill is-unknown"><i class="fa-solid fa-circle"></i><span>Memeriksa…</span></span>
+              </div>
+              <div id="bkInfo" class="text-xs text-slate-400"></div>
+              <div id="bkWarn" class="blogger-warn flex flex-col gap-1" hidden></div>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" id="bkNow" onclick="backupOp('now','bkNow')" class="blogger-connect-btn" disabled>BACKUP SEKARANG</button>
+                <a id="bkFolder" target="_blank" rel="noopener noreferrer" class="btn-secondary text-xs font-bold px-3.5 py-2 rounded-xl" hidden>Buka folder di Drive</a>
+              </div>
+              <div class="text-[11px] text-slate-500">Ikut: semua data panel (akun, pengaturan, hasil, laporan, isi chat, Bot News). Tidak ikut: file foto, video, dan suara di chat, serta sesi login.</div>
+            </div>
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mt-4">
+              <div class="mini-card flex flex-col gap-3">
+                <div class="flex items-center justify-between gap-2"><b class="text-sm">1. Client Google</b><span id="bkS1" class="blogger-pill is-unknown"></span></div>
+                <div class="text-xs text-slate-400">Di Google Cloud Console aktifkan <b>Google Drive API</b>, lalu pakai client OAuth jenis <b>Desktop app</b>.</div>
+                <button type="button" onclick="backupClient(true)" class="glass-inner py-2.5 px-3 rounded-xl text-xs font-bold">Pakai client yang sama dengan Blogger</button>
+                <input id="bkId" class="cfg-input" placeholder="Client ID (….apps.googleusercontent.com)" aria-label="Client ID" autocomplete="off" spellcheck="false">
+                <input id="bkSecret" type="password" class="cfg-input" placeholder="Client Secret" aria-label="Client Secret" autocomplete="new-password">
+                <button type="button" id="bkClientSave" onclick="backupClient(false)" class="blogger-connect-btn">SIMPAN CLIENT</button>
+              </div>
+              <div class="mini-card flex flex-col gap-3">
+                <div class="flex items-center justify-between gap-2"><b class="text-sm">2. Hubungkan Drive</b><span id="bkS2" class="blogger-pill is-unknown"></span></div>
+                <div class="text-xs text-slate-400">Klik Izinkan di Google. Halaman <code>localhost</code> yang gagal dimuat itu normal: salin seluruh alamatnya, tempel di sini. Panel hanya bisa melihat file yang dibuatnya sendiri.</div>
+                <button type="button" id="bkAuth" onclick="backupAuth()" class="glass-inner py-2.5 px-3 rounded-xl text-xs font-bold"><i class="fa-brands fa-google mr-1.5"></i>BUKA IZIN GOOGLE</button>
+                <input id="bkCode" class="cfg-input" placeholder="http://localhost/?code=…" aria-label="Alamat localhost dari Google" autocomplete="off" spellcheck="false">
+                <button type="button" id="bkConnect" onclick="backupConnect()" class="blogger-connect-btn">HUBUNGKAN</button>
+                <div class="flex gap-2"><button type="button" id="bkTest" onclick="backupOp('test','bkTest')" class="glass-inner flex-1 py-2 rounded-xl text-[11px] font-bold" hidden>TES KONEKSI</button><button type="button" id="bkOff" onclick="backupOp('off','bkOff')" class="glass-inner flex-1 py-2 rounded-xl text-[11px] font-bold text-rose-300" hidden>PUTUSKAN</button></div>
+              </div>
+              <div class="mini-card flex flex-col gap-3">
+                <div class="flex items-center justify-between gap-2"><b class="text-sm">3. Kunci pemulihan</b><span id="bkS3" class="blogger-pill is-unknown"></span></div>
+                <div class="text-xs text-slate-400">Satu-satunya pembuka backup. Panel tidak menyimpannya. <b class="text-amber-300">Kunci hilang = semua backup tidak bisa dibuka siapa pun.</b> Simpan di minimal dua tempat, jangan di Google Drive yang sama.</div>
+                <button type="button" id="bkNewKey" onclick="backupNewKey()" class="blogger-connect-btn">BUAT KUNCI</button>
+                <label id="bkKeyConfirm" class="cfg-field" hidden>Pilih file kunci yang baru diunduh untuk mengaktifkannya<input type="file" accept=".json,application/json" onchange="backupUseKey(this)" class="cfg-input"></label>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
+              <div class="mini-card flex flex-col gap-3">
+                <b class="text-sm">Uji pemulihan</b>
+                <div class="text-xs text-slate-400">Unduh satu file dari Drive lalu uji di sini, misalnya sebulan sekali. Dibuka di browser ini saja; tidak ada yang dikirim atau diubah.</div>
+                <label class="cfg-field">File backup (.kdbak)<input id="bkFile" type="file" accept=".kdbak" class="cfg-input"></label>
+                <label class="cfg-field">File kunci pemulihan (.json)<input id="bkKeyFile" type="file" accept=".json,application/json" class="cfg-input"></label>
+                <div class="flex flex-wrap gap-2"><button type="button" id="bkCheck" onclick="backupCheck()" class="blogger-connect-btn">UJI SEKARANG</button><button type="button" id="bkSql" onclick="backupSql()" class="glass-inner py-2 px-3 rounded-xl text-[11px] font-bold" hidden>UNDUH .SQL</button></div>
+                <div id="bkOut" class="text-xs" aria-live="polite"></div>
+              </div>
+              <div class="mini-card flex flex-col gap-2"><b class="text-sm">Riwayat backup</b><div id="bkHist" class="text-xs"></div></div>
             </div>
           </div>
 
@@ -2006,7 +2059,7 @@
               <div class="kc-rec" id="kcRec" hidden><i></i><time id="kcRecT">0:00</time><span id="kcRecS">Merekam suara…</span><button type="button" data-act="norec">Batal</button></div>
               <button type="submit" class="kda-send" id="kcSend" aria-label="Kirim pesan"><i class="fa-solid fa-paper-plane"></i></button>
             </form>
-            <div class="kc-ro" id="kcRO" hidden><i class="fa-solid fa-eye"></i> Anda melihat sebagai admin. Hanya anggota yang bisa mengirim pesan.</div>
+            <div class="kc-ro" id="kcRO" hidden><i class="fa-solid fa-eye"></i> Anda melihat sebagai admin; ini tercatat di Aktivitas. Hanya anggota yang bisa mengirim pesan.</div>
           </div>
           <div class="kc-pick" id="kcPick" data-mode="dm">
             <div class="kc-top"><button type="button" class="kda-iconbtn" data-act="close" title="Kembali" aria-label="Kembali"><i class="fa-solid fa-arrow-left"></i></button><b id="kcPickT"></b></div>

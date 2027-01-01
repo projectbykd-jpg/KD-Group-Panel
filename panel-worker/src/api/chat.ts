@@ -4,7 +4,7 @@
 // (pengguna diberi tahu di layar chat). ADMIN yang bukan anggota hanya membaca.
 import { requireSession, type Session } from "./auth";
 import { photoIcon } from "./photo";
-import { logActivity } from "../lib/activity";
+import { CHAT_AUDIT, logActivity } from "../lib/activity";
 import { onlineUsers, pushUsers } from "../lib/hub";
 import { MEDIA_CHUNK, MEDIA_TYPES } from "../lib/media-vault";
 import { getSys } from "../lib/settings";
@@ -32,6 +32,7 @@ async function ensureOnce(env: Env): Promise<void> {
 		db.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS chat_msg_cid ON chat_msg (by_id, cid)`),
 		db.prepare(`CREATE TABLE IF NOT EXISTS chat_kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)`),
 		db.prepare(`CREATE TABLE IF NOT EXISTS chat_react (msg_id INTEGER NOT NULL, uid INTEGER NOT NULL, e TEXT NOT NULL, PRIMARY KEY (msg_id, uid))`),
+		db.prepare(`CREATE TABLE IF NOT EXISTS chat_audit (uid INTEGER NOT NULL, conv_id INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (uid, conv_id))`),
 		db.prepare(`CREATE TABLE IF NOT EXISTS chat_fwd (msg_id INTEGER PRIMARY KEY, name TEXT NOT NULL)`),
 		db.prepare(`CREATE TABLE IF NOT EXISTS chat_pin (conv_id INTEGER PRIMARY KEY, msg_id INTEGER NOT NULL)`),
 		db.prepare(`CREATE TABLE IF NOT EXISTS chat_pref (conv_id INTEGER NOT NULL, uid INTEGER NOT NULL, mute INTEGER NOT NULL DEFAULT 0, top INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (conv_id, uid))`),
@@ -120,6 +121,15 @@ async function people(env: Env): Promise<Person[]> {
 	return (r.results ?? []).map((u) => ({ id: Number(u.id), name: String(u.username), role: String(u.role), active: u.status === "AKTIF" }));
 }
 
+/** Admin membuka percakapan yang BUKAN miliknya -> tercatat di Aktivitas (sekali per jeda). conv null = daftar "Semua percakapan". */
+async function audit(env: Env, s: { uid: number; username: string }, conv: { id: number; kind: string; name: string } | null, uids: number[] = []): Promise<void> {
+	const now = Date.now(), gap = (await getSys(env, "sys_chat_audit_min")) * 60_000;
+	const r = await getTurso(env).prepare(`INSERT INTO chat_audit (uid, conv_id, at) VALUES (?, ?, ?) ON CONFLICT(uid, conv_id) DO UPDATE SET at = excluded.at WHERE chat_audit.at <= ?`).bind(s.uid, conv?.id ?? 0, now, now - gap).run();
+	if (!r.meta.changes) return;
+	const names = conv ? (await people(env)).filter((p) => uids.includes(p.id)).map((p) => p.name) : [];
+	await logActivity(env, s.username, CHAT_AUDIT, !conv ? "Membuka daftar Semua percakapan" : conv.kind === "group" ? `Membaca grup "${conv.name}"` : `Membaca chat pribadi ${names.join(" ↔ ")}`, "INFO");
+}
+
 const mediaLabel = (mime = "") => (mime.startsWith("video/") ? "🎬 Video" : mime.startsWith("audio/") ? "🎤 Pesan suara" : "📷 Foto");
 const mimeOf = (json: unknown): string => { try { return String((JSON.parse(String(json)) as Media).mime); } catch { return ""; } };
 const reacts = (v: unknown): [number, string][] => String(v ?? "").split(",").filter(Boolean).map((x) => { const i = x.indexOf(":"); return [Number(x.slice(0, i)), x.slice(i + 1)]; });
@@ -166,6 +176,7 @@ export async function chatList(env: Env, token: string, all: unknown) {
 	await ensure(env);
 	const uid = s0.profile.id, admin = s0.profile.role === "ADMIN", db = getTurso(env);
 	const every = admin && all === true;
+	if (every) await audit(env, { uid, username: s0.username }, null);
 	const q = every
 		? db.prepare(`SELECT c.*, (SELECT COUNT(*) FROM chat_member x WHERE x.conv_id = c.id AND x.uid = ?) AS mine, 0 AS unread FROM chat_conv c WHERE c.last_id > 0 ORDER BY c.last_at DESC LIMIT 300`)
 		: db.prepare(`SELECT c.*, 1 AS mine, (SELECT COUNT(*) FROM chat_msg x WHERE x.conv_id = c.id AND x.id > m.last_read AND x.by_id <> m.uid AND x.deleted = 0 AND x.kind = 'msg') AS unread
@@ -197,7 +208,8 @@ export async function chatList(env: Env, token: string, all: unknown) {
 /** Satu halaman sebelum `before`. Dengan `from` (lompat ke pesan lama): semua pesan dari sana sampai `before`, maksimal JUMP sekali ambil. */
 export async function chatMessages(env: Env, token: string, conv: unknown, before: unknown, from?: unknown) {
 	const s = await open(env, token);
-	const { c } = await access(env, s, conv);
+	const { c, me, uids } = await access(env, s, conv);
+	if (!me) await audit(env, s, c, uids);
 	const db = getTurso(env), top = num(before) || Number.MAX_SAFE_INTEGER;
 	let low = 0, size = PAGE;
 	if (num(from)) {
@@ -212,7 +224,8 @@ export async function chatMessages(env: Env, token: string, conv: unknown, befor
 /** Cari teks di satu percakapan, atau (kind = "media") foto & video terbarunya. */
 export async function chatSearch(env: Env, token: string, conv: unknown, q: unknown, kind: unknown) {
 	const s = await open(env, token);
-	const { c } = await access(env, s, conv);
+	const { c, me, uids } = await access(env, s, conv);
+	if (!me) await audit(env, s, c, uids);
 	const media = kind === "media", text = String(q ?? "").trim().slice(0, 100);
 	if (!media && text.length < 2) return fail("Ketik minimal 2 huruf.");
 	const where = media ? `m.media <> '' AND m.media NOT LIKE '%"mime":"audio/%'` : `m.kind = 'msg' AND m.text LIKE ? ESCAPE '\\'`;
@@ -288,7 +301,8 @@ export async function chatForward(env: Env, token: string, id: unknown, convs: u
 	const db = getTurso(env), cidBase = String(key ?? "");
 	const src = await db.prepare(`${MSG_SQL} WHERE m.id = ?`).bind(num(id)).first<MsgRow>();
 	if (!src || Number(src.deleted) || src.kind === "sys") return fail("Pesan sudah tidak ada.");
-	await access(env, s, src.conv_id);
+	const from = await access(env, s, src.conv_id);
+	if (!from.me) await audit(env, s, from.c, from.uids);
 	const to = [...new Set((Array.isArray(convs) ? convs : []).map(num).filter(Boolean))];
 	if (!to.length || to.length > 10) return fail("Pilih 1 sampai 10 tujuan.");
 	if (!/^[\w-]{8,24}$/.test(cidBase)) return fail("Pesan tidak valid. Muat ulang panel.");
@@ -485,7 +499,7 @@ export async function chatDeleteConv(env: Env, token: string, convId: unknown) {
 	if (env.MEDIA) await dropMedia(env, { conv: c.id });
 	const db = getTurso(env);
 	const mine = `msg_id IN (SELECT id FROM chat_msg WHERE conv_id = ?)`;
-	await db.batch([`DELETE FROM chat_react WHERE ${mine}`, `DELETE FROM chat_fwd WHERE ${mine}`, `DELETE FROM chat_pin WHERE conv_id = ?`, `DELETE FROM chat_pref WHERE conv_id = ?`, `DELETE FROM chat_msg WHERE conv_id = ?`, `DELETE FROM chat_member WHERE conv_id = ?`, `DELETE FROM chat_conv WHERE id = ?`].map((q) => db.prepare(q).bind(c.id)) as never);
+	await db.batch([`DELETE FROM chat_react WHERE ${mine}`, `DELETE FROM chat_fwd WHERE ${mine}`, `DELETE FROM chat_pin WHERE conv_id = ?`, `DELETE FROM chat_pref WHERE conv_id = ?`, `DELETE FROM chat_audit WHERE conv_id = ?`, `DELETE FROM chat_msg WHERE conv_id = ?`, `DELETE FROM chat_member WHERE conv_id = ?`, `DELETE FROM chat_conv WHERE id = ?`].map((q) => db.prepare(q).bind(c.id)) as never);
 	await pushUsers(env, [...new Set([s.uid, ...uids])], { t: "gone", c: c.id });
 	await logActivity(env, s.username, "CHAT", c.kind === "group" ? `Hapus grup "${c.name}"` : "Hapus percakapan pribadi", "BERHASIL");
 	return { success: true, message: "Percakapan dihapus untuk semua orang." };

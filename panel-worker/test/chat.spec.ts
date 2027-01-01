@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const turso = vi.hoisted(() => ({ current: null as null | { d1: unknown; raw: import("node:sqlite").DatabaseSync } }));
 vi.mock("../src/lib/turso", () => ({ getTurso: () => turso.current!.d1, tursoGeneration: () => 0 }));
 
+import { adminPruneActivityLog } from "../src/api/admin";
 import { checkLogin } from "../src/api/auth";
 import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatForward, chatGroupUpdate, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPin, chatPref, chatPrune, chatReact, chatRead, chatSearch, chatSend, chatUploadStart, resetChatFlag } from "../src/api/chat";
 import { KB_FAQ, selectKnowledge } from "../src/lib/assistant-kb";
@@ -318,7 +319,31 @@ describe("fitur lengkap: reaksi, sematan, terusan, cari, bisukan", () => {
 		await no(chatUploadStart(ctx.env, tok.Ani, c, "audio/webm", 50_000_000));
 	});
 
+	it("admin membaca chat orang lain tercatat sekali per jeda; chat sendiri & anggota biasa tidak", async () => {
+		const c = await dm(), g = await grup(); await ok(say("Ani", c, "rahasia kita"));
+		const log = () => (ctx.db.prepare(`SELECT username, detail FROM activity_log WHERE action = 'BACA CHAT' ORDER BY id`).all() as Any[]).map((r) => ({ ...r }));
+		await isi("Ani", c); await isi("Budi", c); await list("Boss");
+		expect(log()).toEqual([]);
+		await isi("Boss", c); await isi("Boss", c); await ok(chatSearch(ctx.env, tok.Boss, c, "rahasia", ""));
+		expect(log()).toEqual([{ username: "Boss", detail: "Membaca chat pribadi Ani ↔ Budi" }]);
+		await isi("Boss", g); await list("Boss", true); await list("Ani", true);
+		expect(log()).toHaveLength(3);
+		expect(JSON.stringify(log())).not.toContain("rahasia kita");
+		turso.current!.raw.exec(`UPDATE chat_audit SET at = at - 11 * 60000`);
+		await isi("Boss", c);
+		expect(log()).toHaveLength(4);
+		const milik = (await ok(chatOpenDm(ctx.env, tok.Boss, id.Ani))).id; await isi("Boss", milik);
+		expect(log()).toHaveLength(4);
+		// retensi biasa (7 hari) tidak menghapus catatan ini
+		ctx.db.exec(`UPDATE activity_log SET ts = datetime('now', '-30 days')`);
+		await ok(adminPruneActivityLog(ctx.env, tok.Boss));
+		expect(log()).toHaveLength(4);
+		ctx.db.exec(`UPDATE activity_log SET ts = datetime('now', '-200 days')`);
+		await ok(adminPruneActivityLog(ctx.env, tok.Boss));
+		expect(log()).toHaveLength(0);
+	});
+
 	it("asisten paham fitur baru", () => {
-		for (const [q, f] of [["cara kirim voice note", "kd-chat-suara"], ["bagaimana bisukan grup", "kd-chat-fitur"], ["cara teruskan pesan", "kd-chat-fitur"]]) expect(selectKnowledge(q), q).toContain(KB_FAQ.find((x) => x.id === f)!.a.slice(0, 60));
+		for (const [q, f] of [["cara kirim voice note", "kd-chat-suara"], ["bagaimana bisukan grup", "kd-chat-fitur"], ["cara teruskan pesan", "kd-chat-fitur"], ["apakah admin baca chat saya tercatat", "kd-chat-catatan-admin"]]) expect(selectKnowledge(q), q).toContain(KB_FAQ.find((x) => x.id === f)!.a.slice(0, 60));
 	});
 });

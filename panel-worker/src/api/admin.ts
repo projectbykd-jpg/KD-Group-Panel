@@ -3,7 +3,7 @@
 // + kontrol Auto Posting & retensi Activity Log (versi Cloudflare).
 import { requireSession } from "./auth";
 import { hashPassword } from "../lib/crypto";
-import { logActivity } from "../lib/activity";
+import { CHAT_AUDIT, logActivity } from "../lib/activity";
 import { getUserProfiles, withUserMenusColumn } from "../lib/db";
 import { MENU_ITEMS, MENU_KEYS, menuLabel, parseMenus, serializeMenus, type MenuKey } from "../lib/menus";
 import { listActiveSessions, migrateKvSessionsOnce, revokeUserSessions } from "../lib/session";
@@ -390,13 +390,19 @@ export async function adminSetAutoPost(env: Env, token: string, enabled: boolean
 
 // --- Retensi Activity Log (pengganti "backup" sheet Apps Script) ----------
 
+/** Catatan "admin membaca chat orang lain" punya masa simpan sendiri (lebih lama), tidak ikut terpangkas retensi biasa. */
+async function deleteOldLog(env: Env, cutoff: string) {
+	const audit = new Date(Date.now() + OFFSET_MS - (await getSys(env, "sys_chat_audit_days")) * 864e5).toISOString().slice(0, 10);
+	return env.DB.prepare(`DELETE FROM activity_log WHERE ts < ? AND (action <> ? OR ts < ?)`).bind(cutoff, CHAT_AUDIT, audit).run();
+}
+
 export async function adminPruneActivityLog(env: Env, token: string) {
 	const s = await requireSession(env, token, { admin: true });
 	const cutoff = new Date(Date.now() + OFFSET_MS - (await getSys(env, "sys_log_retention_days")) * 864e5).toISOString().slice(0, 10);
 	const before = await env.DB.prepare(`SELECT COUNT(*) n FROM activity_log`).first<{ n: number }>();
 	// `ts < cutoff` (bukan substr(ts,1,10) < cutoff) supaya index ix_activity_ts
 	// kepakai -- hasilnya sama persis karena ts selalu "yyyy-MM-dd HH:mm:ss".
-	await env.DB.prepare(`DELETE FROM activity_log WHERE ts < ?`).bind(cutoff).run();
+	await deleteOldLog(env, cutoff);
 	const after = await env.DB.prepare(`SELECT COUNT(*) n FROM activity_log`).first<{ n: number }>();
 	const removed = Number(before?.n ?? 0) - Number(after?.n ?? 0);
 	await setSetting(env, "log_pruned_at", tsNow());
@@ -420,7 +426,7 @@ export async function adminPruneActivityLog(env: Env, token: string) {
 export async function pruneActivityLogCron(env: Env): Promise<number> {
 	if (String(await getSetting(env, "log_retention_enabled") || "TRUE").toUpperCase() === "FALSE") return 0;
 	const cutoff = new Date(Date.now() + OFFSET_MS - (await getSys(env, "sys_log_retention_days")) * 864e5).toISOString().slice(0, 10);
-	const res = await env.DB.prepare(`DELETE FROM activity_log WHERE ts < ?`).bind(cutoff).run();
+	const res = await deleteOldLog(env, cutoff);
 	await setSetting(env, "log_pruned_at", tsNow());
 	return res.meta?.changes ?? 0;
 }

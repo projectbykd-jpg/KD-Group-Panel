@@ -210,7 +210,7 @@
   // Percakapan teratas & yang ditunjuk kursor/jari diambil lebih dulu, supaya saat dibuka langsung tampil tanpa menunggu jaringan.
   var warming = {}, older = 0;
   function warm(id, next) {
-    if (rooms[id] || warming[id]) { if (next) next(); return; } warming[id] = 1;
+    var wc = conv(id); if (!wc || !wc.mine || rooms[id] || warming[id]) { if (next) next(); return; } warming[id] = 1; // milik orang lain tidak diintip lebih dulu: membukanya tercatat di Aktivitas
     call('chatMessages', [id, 0], function (r) { delete warming[id]; if (!rooms[id]) { var rm = merge(id, r.items); rm.more = r.more; rm.ok = true; rm.err = ''; if (id === cur) { paintRoom(); goMark(); } } if (next) next(); }, function () { delete warming[id]; });
   }
   function warmTop() {
