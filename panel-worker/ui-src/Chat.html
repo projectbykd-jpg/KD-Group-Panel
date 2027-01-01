@@ -7,7 +7,7 @@
   var me = 0, admin = false, enabled = false, loaded = false, lim = { len: 2000, imageMb: 15, videoMb: 50, group: 100 };
   var users = {}, online = {}, convs = [], all = [], scope = 'mine', cur = 0, rooms = {}, pend = {}, drafts = {}, replies = {}, tray = [], query = '';
   var view = 'list', picked = {}, pickFor = 0, listing = false, listAgain = false, lastList = 0, lastRoom = 0, gen = 0, popConv = 0, popT = null, readT = null, atEnd = true;
-  var late = [];
+  var late = [], target = 0;
   var EMOJI = '😀 😂 🤣 😊 😍 😘 😎 🤔 😅 😭 😡 😱 😴 🙄 🤗 🤝 👍 👎 👌 🙏 👏 💪 🔥 ❤️ 💔 🎉 ✅ ❌ ⚠️ ⏰ 💰 🚀 👀 💯 🙈 ☕ 🍻 🌙 📌 📞'.split(' ');
   var token = function () { return currentSessionToken; };
   var esc = function (t) { return escapeHtml(String(t == null ? '' : t)); };
@@ -94,6 +94,7 @@
       if (cur && !conv(cur)) closeRoom();
       paintList(); paintHead(); if (cur) { paintRoom(); seen(); }
       // Pesan pertama dari percakapan yang baru dibuat orang lain: pemberitahuannya menunggu daftar selesai dimuat.
+      if (target) { var w = target; target = 0; if (conv(w)) window.KDChat.openConv(w); else toast('Percakapan itu sudah tidak ada.'); }
       late.splice(0).forEach(function (m) { var c = conv(m.conv); if (c && c.mine && m.by !== me && !m.sys && !seeing(c.id)) notify(c, m); });
       end();
     }, end);
@@ -181,7 +182,7 @@
   function seen() {
     var c = conv(cur), r = rooms[cur]; if (!c || !c.mine || !r || !r.items.length || !seeing(cur) || !atEnd) return;
     var id = r.items[r.items.length - 1].id, m = c.members.find(function (x) { return x.id === me; });
-    c.unread = 0; $('kcDown').hidden = true; paintList(); if (!m || m.read >= id) return; m.read = id; clearTimeout(readT); var at = cur;
+    c.unread = 0; $('kcDown').hidden = true; paintList(); if (window.KDNotif) window.KDNotif.clear('c' + cur); if (!m || m.read >= id) return; m.read = id; clearTimeout(readT); var at = cur;
     readT = setTimeout(function () { call('chatRead', [at, id], null, function () {}); }, 700);
   }
 
@@ -317,10 +318,10 @@
     }
   }
   var sound = true; try { sound = localStorage.getItem('kd_chat_sound') !== '0'; } catch (e) {}
-  function paintSound() { var b = $('kcSound'); b.innerHTML = '<i class="fa-solid ' + (sound ? 'fa-bell' : 'fa-bell-slash') + '"></i>'; b.title = sound ? 'Suara notifikasi: nyala' : 'Suara notifikasi: mati'; }
   var ac = null, lastBeep = 0;
   function beep() {
-    if (!sound || Date.now() - lastBeep < 1500) return; lastBeep = Date.now();
+    if (!sound || Date.now() - lastBeep < 1500 || (!document.hasFocus() && window.KDNotif && window.KDNotif.on())) return; // notifikasi perangkat sudah berbunyi sendiri
+    lastBeep = Date.now();
     try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); [[660, 0], [880, .09]].forEach(function (n) { var o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + n[1]; o.frequency.value = n[0]; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.12, t + .015); g.gain.exponentialRampToValueAtTime(.0001, t + .16); o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + .18); }); } catch (e) {}
   }
   function notify(c, m) {
@@ -395,7 +396,6 @@
       case 'down': atEnd = true; $('kcMsgs').scrollTop = $('kcMsgs').scrollHeight; seen(); break;
       case 'noreply': delete replies[cur]; paintReply(); break; case 'attach': $('kcFile').click(); break;
       case 'emoji': var em = $('kcEmoji'); if (!em.innerHTML) em.innerHTML = EMOJI.map(function (x) { return '<button type="button" data-emo="' + x + '">' + x + '</button>'; }).join(''); em.hidden = !em.hidden; break;
-      case 'sound': sound = !sound; try { localStorage.setItem('kd_chat_sound', sound ? '1' : '0'); } catch (x) {} paintSound(); beep(); break;
       case 'leave': if (confirm('Keluar dari grup ini?')) update('leave', 0, closeRoom); break;
       case 'delconv': var dc = cur; if (confirm('Hapus seluruh percakapan ini beserta foto & videonya untuk SEMUA orang? Tidak bisa dikembalikan.')) call('chatDeleteConv', [dc], function (x) { push({ t: 'gone', c: dc }); toast(x.message); }); break;
       case 'pickgo': var ids = Object.keys(picked).map(Number); b.disabled = true;
@@ -436,14 +436,18 @@
 
   window.KDChat = {
     unread: unread, push: push,
+    sound: function () { return sound; },
+    toggleSound: function () { sound = !sound; try { localStorage.setItem('kd_chat_sound', sound ? '1' : '0'); } catch (x) {} beep(); },
+    // Dari notifikasi perangkat. Daftar belum termuat (panel baru dibuka) -> menunggu daftar.
+    openConv: function (id) { if (!loaded || !conv(id)) { target = id; sync(); return; } target = 0; scope = 'mine'; window.KDAssistant.openTab('chat'); openRoom(id); },
     // Dipanggil saat login & setiap kali WebSocket tersambung lagi: susul yang terlewat.
     sync: function () { sync(); if (cur) loadRoom(cur); },
-    shown: function () { paintSound(); paintList(); if (cur) { paintRoom(); seen(); } },
+    shown: function () { paintList(); if (cur) { paintRoom(); seen(); } },
     reset: function () {
-      gen++; me = 0; admin = enabled = loaded = listing = listAgain = working = false; users = {}; online = {}; convs = []; all = []; rooms = {}; pend = {}; drafts = {}; replies = {}; tray = []; queue = []; late = []; cur = 0; scope = 'mine'; query = ''; busy(false);
+      gen++; me = 0; admin = enabled = loaded = listing = listAgain = working = false; users = {}; online = {}; convs = []; all = []; rooms = {}; pend = {}; drafts = {}; replies = {}; tray = []; queue = []; late = []; cur = 0; target = 0; scope = 'mine'; query = ''; busy(false);
       $('kcSearch').value = $('kcText').value = ''; $('kcPop').hidden = true; $('kdaTabChat').hidden = true; closeView(); setView('list'); paintHead(); $('kcMsgs').innerHTML = ''; $('kcList').innerHTML = ''; paintTray(); badge();
     }
   };
-  setView('list'); paintSound();
+  setView('list');
 })();
 </script>

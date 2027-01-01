@@ -18,7 +18,7 @@ const src = (name) => readFileSync(resolve(root, "ui-src", name), "utf8");
 const indexHtml = src("Index.html");
 const stylesHtml = src("Styles.html");
 const scriptsHtml = src("Scripts.html");
-const fixesHtml = src("Chat.html") + src("Fixes.html"); // Chat dulu: Fixes (Broadcast) memakai window.KDChat
+const fixesHtml = src("Chat.html") + src("Fixes.html") + src("Notif.html"); // Chat dulu: Fixes (Broadcast) memakai window.KDChat
 const liveResultFixHtml = src("LiveResultFix.html");
 const redesignCss = src("Redesign.css") + src("Chat.css");
 
@@ -40,6 +40,10 @@ const ARG_MAP = {
 	adminListUsers: ["token"],
 	adminSaveUser: ["token", "data"],
 	getBroadcasts: ["token"],
+	pushInfo: ["token"],
+	pushSubscribe: ["token", "sub"],
+	pushUnsubscribe: ["token", "endpoint"],
+	pushTest: ["token", "endpoint"],
 	chatList: ["token", "all"],
 	chatMessages: ["token", "conv", "before"],
 	chatRead: ["token", "conv", "upTo"],
@@ -188,7 +192,7 @@ const ARG_MAP = {
 
 // Aksi BACA murni (tidak mengubah data, tidak memicu kerja latar) -> aman diulang otomatis oleh shim bila gagal sesaat.
 const RETRY_READ_ACTIONS = Object.fromEntries([
-	"getBroadcasts", "chatList", "chatMessages", "getBootstrapData", "getDashboardData", "homeInsights", "getLivePanelData", "getCurrentUserProfile",
+	"getBroadcasts", "pushInfo", "chatList", "chatMessages", "getBootstrapData", "getDashboardData", "homeInsights", "getLivePanelData", "getCurrentUserProfile",
 	"adminListUsers", "adminListActiveSessions", "adminGetSystemSettings", "adminErrorList", "adminGetMasterData", "shioMapGet",
 	"adminGetIntegrations", "adminListSites", "autoInputGetState", "autoInputTotals", "autoInputAlerts", "autoInputTotoLog",
 	"autoInputJobStatus", "getPredictionStatusData", "investGetConfig", "investGetWarnings", "pgaPendingStatus", "wdListedGetList",
@@ -393,7 +397,7 @@ const outDir = resolve(root, "public");
 mkdirSync(outDir, { recursive: true });
 // Aset gambar milik panel (logo, favicon) disimpan di ui-src/ (public/ di-ignore
 // karena hasil build) lalu disalin ke sini -- tidak lagi bergantung ke i.ibb.co.
-for (const f of ["logo.png", "favicon.png"]) copyFileSync(resolve(root, "ui-src", f), resolve(outDir, f));
+for (const f of ["logo.png", "favicon.png", "app-192.png", "app-512.png", "badge-96.png", "sw.js", "manifest.webmanifest"]) copyFileSync(resolve(root, "ui-src", f), resolve(outDir, f));
 // Logo website (HUGO.svg, FOLA.svg, ...) & emblem role BOT (BOT.svg): nama KODE huruf besar + .svg. File PNG asli tetap
 // disimpan di ui-src/ (tidak pernah hilang) tetapi TIDAK disalin ke produksi karena tidak dirujuk UI mana pun.
 for (const f of readdirSync(resolve(root, "ui-src"))) {
@@ -449,7 +453,7 @@ copyFileSync(resolve(root, "node_modules/animejs/lib/anime.min.js"), resolve(out
 // Cache aset statis (dulu: validasi ulang tiap kunjungan). Logo/ikon jarang berubah -> 1 hari; skrip bot Live Chat selalu segar.
 writeFileSync(
 	resolve(outDir, "_headers"),
-	["/vendor/*", "  Cache-Control: public, max-age=2592000, immutable", "/*.svg", "  Cache-Control: public, max-age=86400", "/logo.png", "  Cache-Control: public, max-age=86400", "/favicon.png", "  Cache-Control: public, max-age=86400", "/version.json", "  Cache-Control: no-store", "/daylivechat-autobot.js", "  Cache-Control: no-cache", ""].join("\n"),
+	["/vendor/*", "  Cache-Control: public, max-age=2592000, immutable", "/*.svg", "  Cache-Control: public, max-age=86400", "/logo.png", "  Cache-Control: public, max-age=86400", "/favicon.png", "  Cache-Control: public, max-age=86400", "/app-*.png", "  Cache-Control: public, max-age=86400", "/sw.js", "  Cache-Control: no-cache", "/version.json", "  Cache-Control: no-store", "/daylivechat-autobot.js", "  Cache-Control: no-cache", ""].join("\n"),
 	"utf8",
 );
 // Bot Live Chat untuk BOOKMARKLET (tanpa Tampermonkey, tanpa file di laptop): kode yang sama dengan userscript,

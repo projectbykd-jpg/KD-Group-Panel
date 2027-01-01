@@ -12,6 +12,7 @@ import { CORS_HEADERS, json } from "./lib/respond";
 import { adminDeleteBroadcast, adminSendBroadcast, getBroadcasts, markBroadcastsRead } from "./api/broadcast";
 import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatGroupUpdate, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPrune, chatRead, chatSend, chatUploadStart } from "./api/chat";
 import { openLiveSocket } from "./lib/hub";
+import { pushInfo, pushSubscribe, pushTest, pushUnsubscribe, type Bg } from "./lib/webpush";
 export { MediaVault } from "./lib/media-vault"; // Durable Object (binding MEDIA)
 export { LiveHub } from "./lib/hub"; // Durable Object (binding HUB di wrangler.jsonc)
 import { loadSession, migrateKvSessionsOnce, pruneExpiredSessions } from "./lib/session";
@@ -225,11 +226,16 @@ const ROUTES: Record<string, Handler> = {
 	sendToPanelZOnly: (env, b) => sendToPanelZOnly(env, s(b.token), s(b.market), s(b.angka)),
 
 	// live / profil
+	// Notifikasi di luar browser (Web Push)
+	pushInfo: (env, b) => pushInfo(env, s(b.token)),
+	pushSubscribe: (env, b) => pushSubscribe(env, s(b.token), b.sub),
+	pushUnsubscribe: (env, b) => pushUnsubscribe(env, s(b.token), b.endpoint),
+	pushTest: (env, b) => pushTest(env, s(b.token), b.endpoint),
 	// KD Chat
 	chatList: (env, b) => chatList(env, s(b.token), b.all),
 	chatMessages: (env, b) => chatMessages(env, s(b.token), b.conv, b.before),
 	chatRead: (env, b) => chatRead(env, s(b.token), b.conv, b.upTo),
-	chatSend: (env, b) => chatSend(env, s(b.token), b.conv, b.body),
+	chatSend: (env, b) => chatSend(env, s(b.token), b.conv, b.body, b.__bg as Bg),
 	chatUploadStart: (env, b) => chatUploadStart(env, s(b.token), b.conv, b.mime, b.size),
 	chatOpenDm: (env, b) => chatOpenDm(env, s(b.token), b.user),
 	chatCreateGroup: (env, b) => chatCreateGroup(env, s(b.token), b.name, b.users),
@@ -238,7 +244,7 @@ const ROUTES: Record<string, Handler> = {
 	chatDeleteConv: (env, b) => chatDeleteConv(env, s(b.token), b.conv),
 	getBroadcasts: (env, b) => getBroadcasts(env, s(b.token)),
 	markBroadcastsRead: (env, b) => markBroadcastsRead(env, s(b.token), b.upTo),
-	adminSendBroadcast: (env, b) => adminSendBroadcast(env, s(b.token), b.text, b.important),
+	adminSendBroadcast: (env, b) => adminSendBroadcast(env, s(b.token), b.text, b.important, b.__bg as Bg),
 	adminDeleteBroadcast: (env, b) => adminDeleteBroadcast(env, s(b.token), b.id),
 	getLivePanelData: (env, b) =>
 		getLivePanelData(env, s(b.token), (b.opts ?? {}) as { activity?: unknown; sessions?: boolean }),
@@ -468,6 +474,7 @@ export default {
 			body.__origin = url.origin;
 			// Ditimpa server (tidak bisa dipalsukan dari body) -- dipakai pembatas login per IP.
 			body.__ip = request.headers.get("cf-connecting-ip") || "";
+			body.__bg = (p: Promise<unknown>) => ctx.waitUntil(p); // pekerjaan setelah jawaban dikirim (notifikasi perangkat)
 			const action = s(body.action);
 			const handler = ROUTES[action];
 			if (!handler) return json({ success: false, message: "Aksi tidak dikenal: " + action }, 404);

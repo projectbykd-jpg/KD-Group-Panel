@@ -472,6 +472,7 @@
     var n = unread() + (window.KDChat ? window.KDChat.unread() : 0);
     document.querySelectorAll('[data-bc-badge]').forEach(function (b) { b.hidden = !n; b.textContent = n > 99 ? '99+' : n; });
     var t = document.title.replace(/^\(\d+\) /, ''); document.title = (n ? '(' + n + ') ' : '') + t;
+    try { if (navigator.setAppBadge) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(function () {}); } catch (e) {} // angka di ikon bila panel dipasang sebagai aplikasi
   }
   function paint() {
     var n = unread(); badge();
@@ -542,7 +543,7 @@
   setInterval(function () {
     var app = $('app-container');
     var t = (app && !app.hidden && app.style.display !== 'none' && typeof currentProfile !== 'undefined' && currentProfile) ? currentSessionToken : '';
-    if (t !== token) { reset(); token = t; if (t) { load(); if (window.KDChat) window.KDChat.sync(); connect(); } return; }
+    if (t !== token) { reset(); token = t; if (t) { load(); if (window.KDChat) window.KDChat.sync(); if (window.KDNotif) window.KDNotif.login(); connect(); } return; }
     // Admin yang sedang membuka tab Broadcast: daftar pembaca ikut segar.
     var watching = canSend && window.KDAssistant && window.KDAssistant.isOpen();
     if (token && !document.hidden && Date.now() - lastFetch > (watching ? 15000 : wsOk ? Infinity : 45000)) load();
