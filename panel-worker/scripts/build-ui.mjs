@@ -43,7 +43,7 @@ const ARG_MAP = {
 	adminListActiveSessions: ["token"],
 	setMaintenance: ["token", "enabled", "message"],
 	getClosedMenus: ["token"],
-	setClosedMenus: ["token", "menus", "message"],
+	setClosedMenus: ["token", "menus", "message", "until"],
 	adminListSites: ["token"],
 	adminSaveSite: ["token", "data"],
 	adminDeleteSite: ["token", "website"],
@@ -248,6 +248,10 @@ const shim = `<script>
               /sesi tidak valid|telah berakhir|akun tidak ditemukan|akun sedang|akun terkunci/i.test(String(data.message || ""))) {
             // Sertakan token yang DIPAKAI permintaan ini: jawaban untuk token lama (poller sisa sesi sebelumnya) tidak boleh menendang sesi baru yang sah.
             try { window.dispatchEvent(new CustomEvent("kd:session-expired", { detail: { message: String(data.message), token: String(body.token == null ? "" : body.token) } })); } catch (e) {}
+          }
+          // Server menolak karena menu DITUTUP admin -> sinkronkan sidebar seketika (tanpa menunggu poll 1-3 menit).
+          if (data && data.success === false && /sedang ditutup oleh admin/i.test(String(data.message || ""))) {
+            try { window.dispatchEvent(new CustomEvent("kd:menu-closed", { detail: { message: String(data.message) } })); } catch (e) {}
           }
           try {
             (onOk || function () {})(data);

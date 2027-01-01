@@ -144,18 +144,24 @@ export interface Maintenance {
 	/** Menu yang ditutup admin untuk SEMUA akun (termasuk ADMIN); lihat lib/menus.ts. */
 	closedMenus: MenuKey[];
 	closedMessage: string;
+	/** Waktu (ms epoch) menu otomatis dibuka lagi; 0 = tanpa jadwal. Sudah lewat = dianggap terbuka (closedMenus kosong). */
+	closedUntil: number;
 }
 
 export async function getMaintenance(env: Env): Promise<Maintenance> {
 	const res = await env.DB.prepare(
-		`SELECT key, value FROM settings WHERE key IN ('maintenance','maintenance_message','closed_menus','closed_menus_message')`,
+		`SELECT key, value FROM settings WHERE key IN ('maintenance','maintenance_message','closed_menus','closed_menus_message','closed_menus_until')`,
 	).all<{ key: string; value: string }>();
 	const m: Record<string, string> = {};
 	for (const r of res.results ?? []) m[r.key] = r.value;
+	// Jadwal buka otomatis: dihitung saat DIBACA (tanpa cron). Lewat waktunya = menu terbuka di semua jalur (server, sidebar, live-poll).
+	const until = Number(m.closed_menus_until) || 0;
+	const expired = until > 0 && Date.now() >= until;
 	return {
 		enabled: String(m.maintenance ?? "").toUpperCase() === "TRUE",
 		message: m.maintenance_message || "Panel sedang dalam pemeliharaan.",
-		closedMenus: parseClosedMenus(m.closed_menus),
-		closedMessage: m.closed_menus_message || "",
+		closedMenus: expired ? [] : parseClosedMenus(m.closed_menus),
+		closedMessage: expired ? "" : m.closed_menus_message || "",
+		closedUntil: expired ? 0 : until,
 	};
 }
