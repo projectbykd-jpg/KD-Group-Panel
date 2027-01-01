@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 // Sidebar pernah kedip tiap refresh: syncSidebarAfterLogin() menampilkan SEMUA menu (dipanggil ulang 120/500 ms)
 // lalu Tutup Menu / Akses Menu menyembunyikannya lagi. Jalankan fungsi aslinya dengan DOM tiruan.
-const src = readFileSync(new URL("../ui-src/Scripts.html", import.meta.url), "utf8");
+const src = String(readFileSync("ui-src/Scripts.html", "utf8"));
 const body = (name: string) => {
 	const i = src.indexOf(`function ${name}(`);
 	return src.slice(i, src.indexOf("\n    }\n", i) + 7);
