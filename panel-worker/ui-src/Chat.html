@@ -24,9 +24,10 @@
   function other(c) { var m = c.members.find(function (x) { return x.id !== me; }); return m ? m.id : 0; }
   function title(c) { if (c.group) return c.name; if (c.mine) return name(other(c)); return c.members.map(function (m) { return name(m.id); }).join(' ↔ '); }
   function hue(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
-  function avatar(label, group, on) {
+  function photo(id) { return window.KDPhoto ? window.KDPhoto.img(id) : ''; }
+  function avatar(label, group, on, uid) {
     var ini = group ? '<i class="fa-solid fa-user-group"></i>' : esc((label.replace(/[^A-Za-z0-9]/g, '') || '?').slice(0, 2).toUpperCase());
-    return '<span class="kc-av" style="--h:' + hue(label) + '">' + ini + (on ? '<i class="kc-on" title="Sedang online"></i>' : '') + '</span>';
+    return '<span class="kc-av" style="--h:' + hue(label) + '">' + ini + (uid ? photo(uid) : '') + (on ? '<i class="kc-on" title="Sedang online"></i>' : '') + '</span>';
   }
   function local(ms) { return new Date(ms + 7 * 3600e3).toISOString(); } // WIB
   function clock(ms) { return local(ms).slice(11, 16); }
@@ -65,7 +66,7 @@
     var rows = src.filter(function (c) { return (c.group || c.last.id || c.id === cur) && (!q || title(c).toLowerCase().indexOf(q) >= 0); })
       .sort(function (a, b) { return b.last.at - a.last.at || b.id - a.id; }).map(function (c) {
         var ttl = title(c), who = c.last.by === me ? 'Anda: ' : (c.group && c.last.by ? name(c.last.by) + ': ' : '');
-        return ['c' + c.id, '<button type="button" class="kc-item' + (c.id === cur ? ' is-cur' : '') + (c.unread ? ' is-un' : '') + '" data-conv="' + c.id + '">' + avatar(ttl, c.group, !c.group && c.mine && online[other(c)])
+        return ['c' + c.id, '<button type="button" class="kc-item' + (c.id === cur ? ' is-cur' : '') + (c.unread ? ' is-un' : '') + '" data-conv="' + c.id + '">' + avatar(ttl, c.group, !c.group && c.mine && online[other(c)], !c.group && c.mine && other(c))
           + '<span class="kc-it"><span class="kc-r1"><b>' + esc(ttl) + '</b><time>' + when(c.last.at) + '</time></span><span class="kc-r2"><span>' + (c.last.id ? esc(who + c.last.text) : 'Belum ada pesan') + '</span>' + (c.unread ? '<em>' + (c.unread > 99 ? '99+' : c.unread) + '</em>' : '') + '</span></span></button>'];
       });
     // Saat mencari: akun yang belum pernah diajak chat ikut muncul.
@@ -78,7 +79,7 @@
     if (!rows.length) rows.push(['e', '<div class="kc-empty">' + (!loaded ? 'Memuat percakapan…' : q ? 'Tidak ada yang cocok.' : scope === 'all' ? 'Belum ada percakapan di panel.' : '<i class="fa-regular fa-comments"></i><b>Belum ada percakapan</b><span>Mulai chat pribadi atau buat grup.</span><button type="button" class="bc-btn" data-act="new">MULAI CHAT</button>') + '</div>']);
     patch($('kcList'), rows); badge();
   }
-  function personRow(u, attr, right) { return '<button type="button" class="kc-item kc-person" ' + attr + '>' + avatar(u.name, false, online[u.id]) + '<span class="kc-it"><span class="kc-r1"><b>' + esc(u.name) + '</b></span><span class="kc-r2"><span>' + esc(u.role) + (online[u.id] ? ' · online' : '') + '</span></span></span>' + (right || '') + '</button>'; }
+  function personRow(u, attr, right) { return '<button type="button" class="kc-item kc-person" ' + attr + '>' + avatar(u.name, false, online[u.id], u.id) + '<span class="kc-it"><span class="kc-r1"><b>' + esc(u.name) + '</b></span><span class="kc-r2"><span>' + esc(u.role) + (online[u.id] ? ' · online' : '') + '</span></span></span>' + (right || '') + '</button>'; }
 
   function sync() {
     if (!token()) return; if (listing) { listAgain = true; return; }
@@ -106,7 +107,7 @@
     var c = conv(cur), h = $('kcHead'); if (!c) { h.innerHTML = ''; return; }
     var o = other(c), sub = c.group ? c.members.length + ' anggota · ' + c.members.filter(function (m) { return online[m.id]; }).length + ' online' : c.mine ? (online[o] ? 'Online' : 'Offline') : 'Percakapan pribadi';
     var ttl = title(c);
-    h.innerHTML = '<button type="button" class="kda-iconbtn kc-back" data-act="back" aria-label="Kembali"><i class="fa-solid fa-arrow-left"></i></button>' + avatar(ttl, c.group, !c.group && c.mine && online[o])
+    h.innerHTML = '<button type="button" class="kda-iconbtn kc-back" data-act="back" aria-label="Kembali"><i class="fa-solid fa-arrow-left"></i></button>' + avatar(ttl, c.group, !c.group && c.mine && online[o], !c.group && c.mine && o)
       + '<button type="button" class="kc-ttl" data-act="info"><b>' + esc(ttl) + '</b><small>' + esc(sub) + '</small></button>'
       + '<button type="button" class="kda-iconbtn" data-act="info" title="Info percakapan" aria-label="Info percakapan"><i class="fa-solid fa-circle-info"></i></button>';
     $('kcForm').hidden = !c.mine; $('kcRO').hidden = c.mine;
@@ -129,7 +130,7 @@
     if (m.sys) return '<div class="kc-sys"><span>' + esc(m.text) + '</span></div>';
     var tools = m.wait || m.del ? '' : '<span class="kc-tools">' + (c.mine ? '<button type="button" data-reply="' + m.id + '" title="Balas" aria-label="Balas"><i class="fa-solid fa-reply"></i></button>' : '') + (m.text ? '<button type="button" data-copy="' + m.id + '" title="Salin teks" aria-label="Salin teks"><i class="fa-regular fa-copy"></i></button>' : '') + (m.media && m.media.mime.indexOf('image/') === 0 ? '<button type="button" data-copyimg="' + m.id + '" title="Salin foto" aria-label="Salin foto"><i class="fa-regular fa-image"></i></button>' : '') + (admin ? '<button type="button" data-del="' + m.id + '" title="Hapus untuk semua (admin)" aria-label="Hapus pesan"><i class="fa-regular fa-trash-can"></i></button>' : '') + '</span>';
     return '<div class="kc-msg' + (mine ? ' me' : '') + (head ? ' is-head' : '') + '"><div class="kc-b' + (m.media && !m.del ? ' has-media' : '') + '">'
-      + (head && !mine && (c.group || !c.mine) ? '<b class="kc-by" style="--h:' + hue(m.name) + '">' + esc(m.name) + '</b>' : '')
+      + (head && !mine && (c.group || !c.mine) ? '<b class="kc-by" style="--h:' + hue(m.name) + '">' + photo(m.by) + esc(m.name) + '</b>' : '')
       + (m.reply ? '<button type="button" class="kc-q" data-jump="' + m.reply.id + '"><b>' + esc(m.reply.name || 'Pesan') + '</b><span>' + esc(m.reply.text) + '</span></button>' : '')
       + (m.del ? '<span class="kc-deleted"><i class="fa-solid fa-ban"></i> Pesan dihapus admin</span>' : mediaHtml(m) + (m.text ? '<div class="kc-t">' + rich(m.text) + '</div>' : ''))
       + '<span class="kc-meta">' + clock(m.at) + (mine && !m.del ? ' ' + ticks(c, m) : '') + '</span>'
@@ -317,15 +318,8 @@
       if (cur === d.c) paintRoom(); paintList(); if (x && x.unread) sync();
     }
   }
-  var sound = true; try { sound = localStorage.getItem('kd_chat_sound') !== '0'; } catch (e) {}
-  var ac = null, lastBeep = 0;
-  function beep() {
-    if (!sound || Date.now() - lastBeep < 1500 || (!document.hasFocus() && window.KDNotif && window.KDNotif.on())) return; // notifikasi perangkat sudah berbunyi sendiri
-    lastBeep = Date.now();
-    try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); [[660, 0], [880, .09]].forEach(function (n) { var o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + n[1]; o.frequency.value = n[0]; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.12, t + .015); g.gain.exponentialRampToValueAtTime(.0001, t + .16); o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + .18); }); } catch (e) {}
-  }
   function notify(c, m) {
-    beep(); popConv = c.id; $('kcPopBy').textContent = c.group ? m.name + ' di ' + c.name : m.name; $('kcPopText').textContent = m.text || (m.media && m.media.mime.indexOf('video/') === 0 ? '🎬 Video' : '📷 Foto');
+    if (window.KDSound) window.KDSound.play('chat'); popConv = c.id; $('kcPopBy').textContent = c.group ? m.name + ' di ' + c.name : m.name; $('kcPopText').textContent = m.text || (m.media && m.media.mime.indexOf('video/') === 0 ? '🎬 Video' : '📷 Foto');
     $('kcPop').hidden = false; clearTimeout(popT); popT = setTimeout(function () { $('kcPop').hidden = true; }, 7000);
   }
 
@@ -345,11 +339,11 @@
   }
   function paintInfo() {
     var c = conv(cur); if (!c) return; var mem = c.members.find(function (m) { return m.id === me; }), can = c.group && (admin || (mem && mem.owner));
-    $('kcInfoBody').innerHTML = '<div class="kc-card">' + avatar(title(c), c.group) + '<b>' + esc(title(c)) + '</b><small>' + (c.group ? 'Grup · ' + c.members.length + ' anggota' : 'Chat pribadi') + '</small></div>'
+    $('kcInfoBody').innerHTML = '<div class="kc-card">' + avatar(title(c), c.group, false, !c.group && c.mine && other(c)) + '<b>' + esc(title(c)) + '</b><small>' + (c.group ? 'Grup · ' + c.members.length + ' anggota' : 'Chat pribadi') + '</small></div>'
       + (can ? '<form class="kc-rename" id="kcRename"><input id="kcNewName" maxlength="60" value="' + esc(c.name) + '" aria-label="Nama grup"><button type="submit" class="bc-btn">SIMPAN</button></form><button type="button" class="kc-wide" data-act="addmem"><i class="fa-solid fa-user-plus"></i> Tambah anggota</button>' : '')
       + '<div class="kc-sep">Anggota</div>' + c.members.map(function (m) {
         var u = users[m.id] || { id: m.id, name: 'Akun dihapus', role: '' };
-        return '<div class="kc-item kc-person">' + avatar(u.name, false, online[u.id]) + '<span class="kc-it"><span class="kc-r1"><b>' + esc(u.name) + (u.id === me ? ' (Anda)' : '') + '</b></span><span class="kc-r2"><span>' + esc(u.role) + (m.owner ? ' · pembuat grup' : '') + '</span></span></span>'
+        return '<div class="kc-item kc-person">' + avatar(u.name, false, online[u.id], u.id) + '<span class="kc-it"><span class="kc-r1"><b>' + esc(u.name) + (u.id === me ? ' (Anda)' : '') + '</b></span><span class="kc-r2"><span>' + esc(u.role) + (m.owner ? ' · pembuat grup' : '') + '</span></span></span>'
           + (can && !m.owner && u.id !== me ? '<button type="button" class="kda-iconbtn" data-kick="' + u.id + '" title="Keluarkan dari grup" aria-label="Keluarkan ' + esc(u.name) + '"><i class="fa-solid fa-user-minus"></i></button>' : '') + '</div>';
       }).join('')
       + (c.group && c.mine ? '<button type="button" class="kc-wide is-warn" data-act="leave"><i class="fa-solid fa-right-from-bracket"></i> Keluar dari grup</button>' : '')
@@ -434,10 +428,9 @@
     if (cur && view === 'room' && vis && c && Date.now() - lastRoom > (!c.mine || !live ? 15000 : Infinity)) loadRoom(cur);
   }, 2000);
 
+  window.addEventListener('kd:photos', function () { if (!loaded) return; paintList(); paintHead(); if (cur) paintRoom(); if (view === 'info') paintInfo(); });
   window.KDChat = {
     unread: unread, push: push,
-    sound: function () { return sound; },
-    toggleSound: function () { sound = !sound; try { localStorage.setItem('kd_chat_sound', sound ? '1' : '0'); } catch (x) {} beep(); },
     // Dari notifikasi perangkat. Daftar belum termuat (panel baru dibuka) -> menunggu daftar.
     openConv: function (id) { if (!loaded || !conv(id)) { target = id; sync(); return; } target = 0; scope = 'mine'; window.KDAssistant.openTab('chat'); openRoom(id); },
     // Dipanggil saat login & setiap kali WebSocket tersambung lagi: susul yang terlewat.

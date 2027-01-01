@@ -7594,7 +7594,7 @@
         <tr data-search="${escapeHtml([u.username,u.displayName,u.websites,u.role,u.status].join(' ').toLowerCase())}"
             data-role="${escapeHtml(u.role)}"
             data-status="${escapeHtml(u.status)}">
-          <td class="font-extrabold text-white" data-label="Username" title="${escapeHtml(u.username)}">${escapeHtml(u.username)}</td>
+          <td class="font-extrabold text-white" data-label="Username" title="${escapeHtml(u.username)}"><span class="ph-mini" data-ph-user="${escapeHtml(u.username)}"></span>${escapeHtml(u.username)}</td>
           <td data-label="Nama" title="${escapeHtml(u.displayName||'-')}">${escapeHtml(u.displayName||'-')}</td>
           <td class="stack-full" data-label="Website" title="${escapeHtml(u.websites||'-')}">${escapeHtml(String(u.websites||'-').replace(/,\s*/g, ', '))}</td>
           <td data-label="Role"><span class="px-2 py-1 rounded-full bg-amber-500/10 text-amber-300 text-[9px] font-bold">${escapeHtml(u.role)}</span><div class="user-menu-chip" title="Menu yang boleh dibuka"><i class="fa-solid fa-key"></i>Menu ${escapeHtml(userMenuSummary(u))}</div></td>
@@ -7617,6 +7617,7 @@
             </div>
           </td>
         </tr>`).join('')||'<tr><td colspan="10" class="table-empty-cell"><span class="table-empty-inner"><i class="fa-solid fa-users-slash"></i>Belum ada user</span></td></tr>';
+      if(window.KDPhoto)window.KDPhoto.users();
     }
     function filterUserRows(){const q=(document.getElementById('userSearch').value||'').toLowerCase();const role=document.getElementById('userRoleFilter').value;const status=document.getElementById('userStatusFilter').value;document.querySelectorAll('#userTableBody tr[data-search]').forEach(tr=>{tr.style.display=(!q||tr.dataset.search.includes(q))&&(!role||tr.dataset.role===role)&&(!status||tr.dataset.status===status)?'':'none';});}
 
@@ -7692,8 +7693,15 @@
           .adminDeleteSite(currentSessionToken, code);
       });
     }
+    function removeUserPhoto(){
+      const name=document.getElementById('userOriginalUsername').value,btn=document.getElementById('editPhotoDel'),err=document.getElementById('userModalError');
+      if(!confirm('Hapus foto profil '+name+'?'))return;
+      btn.disabled=true;err.classList.add('hidden');
+      window.KDPhoto.adminRemove(name).then(()=>{btn.hidden=true;},e=>{err.textContent=e.message;err.classList.remove('hidden');}).then(()=>{btn.disabled=false;});
+    }
     function openUserModal(index){
       const u=Number.isInteger(index)?adminUsersData[index]:null;
+      document.getElementById('editPhotoDel').hidden=!(u&&window.KDPhoto&&window.KDPhoto.has(u.username));
       document.getElementById('userModalTitle').textContent=u?'Edit User':'Tambah User';
       document.getElementById('userOriginalUsername').value=u?u.username:'';
       document.getElementById('editUsername').value=u?u.username:'';
@@ -8028,7 +8036,7 @@ Tindakan ini tidak dapat dibatalkan.`,
       if (document.getElementById('centerNoticeModal').classList.contains('open')) return;
       closeTopModal();
     });
-    ['sendResultModal','predictionSendModal','userEditModal'].forEach(id => {
+    ['sendResultModal','predictionSendModal','userEditModal','photoModal'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.addEventListener('mousedown', e => { if (e.target === el) closeTopModal(); });
     });

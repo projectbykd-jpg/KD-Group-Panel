@@ -24,7 +24,7 @@ export function resetPushFlag(): void {
 }
 
 export type PushSub = { endpoint: string; p256dh: string; auth: string };
-export type PushNote = { title: string; body: string; tag: string; open: string; force?: boolean };
+export type PushNote = { title: string; body: string; tag: string; open: string; force?: boolean; icon?: string };
 type Vapid = { jwk: JsonWebKey; pub: string };
 /** Kumpulan pekerjaan latar belakang (ctx.waitUntil): pengirim pesan tidak ikut menunggu layanan push. */
 export type Bg = (p: Promise<unknown>) => void;

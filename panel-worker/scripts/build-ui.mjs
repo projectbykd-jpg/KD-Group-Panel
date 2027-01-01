@@ -18,7 +18,7 @@ const src = (name) => readFileSync(resolve(root, "ui-src", name), "utf8");
 const indexHtml = src("Index.html");
 const stylesHtml = src("Styles.html");
 const scriptsHtml = src("Scripts.html");
-const fixesHtml = src("Chat.html") + src("Fixes.html") + src("Notif.html"); // Chat dulu: Fixes (Broadcast) memakai window.KDChat
+const fixesHtml = src("Sound.html") + src("Photo.html") + src("Chat.html") + src("Fixes.html") + src("Notif.html"); // Chat dulu: Fixes (Broadcast) memakai window.KDChat
 const liveResultFixHtml = src("LiveResultFix.html");
 const redesignCss = src("Redesign.css") + src("Chat.css");
 
@@ -40,6 +40,9 @@ const ARG_MAP = {
 	adminListUsers: ["token"],
 	adminSaveUser: ["token", "data"],
 	getBroadcasts: ["token"],
+	getPhotos: ["token"],
+	setMyPhoto: ["token", "image"],
+	removePhoto: ["token", "uid"],
 	pushInfo: ["token"],
 	pushSubscribe: ["token", "sub"],
 	pushUnsubscribe: ["token", "endpoint"],
@@ -192,7 +195,7 @@ const ARG_MAP = {
 
 // Aksi BACA murni (tidak mengubah data, tidak memicu kerja latar) -> aman diulang otomatis oleh shim bila gagal sesaat.
 const RETRY_READ_ACTIONS = Object.fromEntries([
-	"getBroadcasts", "pushInfo", "chatList", "chatMessages", "getBootstrapData", "getDashboardData", "homeInsights", "getLivePanelData", "getCurrentUserProfile",
+	"getBroadcasts", "pushInfo", "getPhotos", "chatList", "chatMessages", "getBootstrapData", "getDashboardData", "homeInsights", "getLivePanelData", "getCurrentUserProfile",
 	"adminListUsers", "adminListActiveSessions", "adminGetSystemSettings", "adminErrorList", "adminGetMasterData", "shioMapGet",
 	"adminGetIntegrations", "adminListSites", "autoInputGetState", "autoInputTotals", "autoInputAlerts", "autoInputTotoLog",
 	"autoInputJobStatus", "getPredictionStatusData", "investGetConfig", "investGetWarnings", "pgaPendingStatus", "wdListedGetList",
