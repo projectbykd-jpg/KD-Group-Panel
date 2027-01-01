@@ -196,6 +196,18 @@ describe("lapMotionServerTest (tes koneksi server -> Motion, hanya baca)", () =>
 		expect(h).toMatchObject({ Origin: "https://motionv2.com", Referer: "https://motionv2.com/riwayat-pga", "x-access-token": "eyJ.a.b" });
 		expect(JSON.parse(String(calls[1].init.body))).toMatchObject({ filter_game_id: "682e8b3daa0a12f996e44110", limit: 1, vendor_id: "" });
 	});
+	it("timeout BUKAN dicap DIBLOKIR: sesi 200 lalu data tidak menjawab -> TIDAK MENJAWAB", async () => {
+		vi.stubGlobal("fetch", async (url: string) => {
+			if (url.endsWith("/api/auth/session")) return json({ success: 1, data: { admin_param: { allowed_game: ["682e8b3daa0a12f996e44110"] } } });
+			throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+		});
+		const tok = await login(["HUGO"]);
+		await lapSaveConfig(env, tok, { tokenMotion: "eyJ.a.b" });
+		const r = (await lapMotionServerTest(env, tok, "HUGO")) as { ok: boolean; verdict: string };
+		expect(r.ok).toBe(false);
+		expect(r.verdict).toMatch(/TIDAK MENJAWAB/);
+		expect(r.verdict).not.toMatch(/DIBLOKIR/);
+	});
 	it("DIBLOKIR bila Motion membalas halaman tantangan WAF; token ditolak dijelaskan terpisah", async () => {
 		vi.stubGlobal("fetch", async () => new Response("<html>Just a moment...</html>", { status: 403, headers: { "content-type": "text/html" } }));
 		const tok = await login(["HUGO"]);
