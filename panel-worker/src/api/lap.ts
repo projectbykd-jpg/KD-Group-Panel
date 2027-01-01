@@ -594,7 +594,7 @@ export async function lapMotionServerTest(env: Env, token: string, website: unkn
 				method: body ? "POST" : "GET",
 				headers: { Accept: "application/json, text/plain, */*", Origin: MOTION_ORIGIN, Referer: MOTION_ORIGIN + referer, "x-access-token": mt, ...(body ? { "Content-Type": "application/json" } : {}) },
 				body: body ? JSON.stringify(body) : undefined,
-				signal: AbortSignal.timeout(15000),
+				signal: AbortSignal.timeout(25000),
 			});
 			const text = (await r.text()).slice(0, 6000);
 			let json: Record<string, unknown> | null = null;
@@ -624,7 +624,9 @@ export async function lapMotionServerTest(env: Env, token: string, website: unkn
 			sumOk = dep?.json?.success === 1;
 		} else steps.push({ name: "Total deposit hari ini", status: "-", ms: 0, note: "Game ID tidak ketemu (isi Game ID di Setting)" });
 	}
-	const blocked = steps.some((x) => x.note.includes("WAF") || x.status === 403 || x.status === 429 || x.status === 503 || x.status === "galat");
+	// Timeout BUKAN bukti blokir: Motion menjawab sesi (200) tetapi tidak menjawab total deposit dalam batas waktu. Dibedakan dari blokir WAF/403.
+	const timedOut = steps.some((x) => x.status === "galat" && /timeout|aborted/i.test(x.note));
+	const blocked = steps.some((x) => x.note.includes("WAF") || x.status === 403 || x.status === 429 || x.status === 503 || (x.status === "galat" && !/timeout|aborted/i.test(x.note)));
 	const ok = ses?.json?.success === 1 && sumOk;
 	const verdict = ok
 		? "LOLOS: server panel bisa bicara langsung ke Motion dengan token ini."
@@ -632,7 +634,9 @@ export async function lapMotionServerTest(env: Env, token: string, website: unkn
 			? "Motion membalas tetapi menolak token (kedaluwarsa/salah). Salin x-access-token terbaru ke Setting."
 			: blocked
 				? "DIBLOKIR: Motion menolak/menantang trafik dari server panel (WAF). Tarik data tetap lewat skrip Console."
-				: "Belum jelas: lihat rincian langkah.";
+				: timedOut
+					? "TIDAK MENJAWAB: sesi token diterima, tetapi Motion tidak membalas permintaan data dari server dalam 25 detik. Belum terbukti diblokir, tetapi penarikan dari server tidak bisa diandalkan; tetap pakai skrip Console."
+					: "Belum jelas: lihat rincian langkah.";
 	return { success: true, ok, verdict, steps };
 }
 

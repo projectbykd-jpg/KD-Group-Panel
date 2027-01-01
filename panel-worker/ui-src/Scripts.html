@@ -2388,7 +2388,12 @@
               if (r.status === 401 || r.status === 403) return { records: 'Err ' + r.status, amount: 'Err ' + r.status };
               if (!r.ok) { if (a < 2) { await sleep(800); continue; } return { records: 'Err ' + r.status, amount: 'Err ' + r.status }; }
               const j = await r.json();
-              if (j.success !== 1) { const m = String(j.message || j.msg || j.status || 'Err').slice(0, 40); return { records: m, amount: m }; }
+              if (j.success !== 1) {
+                const m = String(j.message || j.msg || j.status || 'Err');
+                // "Invalid response from PGA" = gateway di belakang Motion menjawab galat sesaat (vendor tsb punya transaksi). Diulang pelan-pelan, bukan dianggap 0.
+                if (/invalid response from pga/i.test(m)) { if (a < 2) { await sleep(1200 * (a + 1)); continue; } return { records: 'Gagal PGA', amount: 'Gagal PGA' }; }
+                return { records: m.slice(0, 40), amount: m.slice(0, 40) };
+              }
               const opt = j.data_optional || {}, dobj = (!Array.isArray(j.data) && j.data && typeof j.data === 'object') ? j.data : {};
               let rec = opt.total_records !== undefined ? opt.total_records : dobj.total_records !== undefined ? dobj.total_records : j.total_records !== undefined ? j.total_records : j.count;
               let amt = opt.total_amount !== undefined ? opt.total_amount : dobj.total_sum !== undefined ? dobj.total_sum : dobj.total_amount !== undefined ? dobj.total_amount : j.total_amount;
@@ -2401,11 +2406,21 @@
         };
         const many = async (reqs, label) => {
           const res = new Array(reqs.length);
-          for (let i = 0; i < reqs.length; i += 6) {
-            const part = await Promise.all(reqs.slice(i, i + 6).map(one));
+          for (let i = 0; i < reqs.length; i += 4) {
+            const part = await Promise.all(reqs.slice(i, i + 4).map(one));
             part.forEach((x, k) => { res[i + k] = x; });
-            say(label + ' ' + Math.min(i + 6, reqs.length) + '/' + reqs.length);
+            say(label + ' ' + Math.min(i + 4, reqs.length) + '/' + reqs.length);
           }
+          // Putaran ulang satu per satu untuk sel yang dijawab galat PGA (tanpa paralel, jeda 1,5 dtk).
+          let bad = []; res.forEach((x, i) => { if (x && x.records === 'Gagal PGA') bad.push(i); });
+          for (let rnd = 0; rnd < 2 && bad.length; rnd++) {
+            for (const i of bad.slice()) {
+              say(label + ' ulang ' + bad.length + ' sel'); await sleep(1500);
+              const x = await one(reqs[i]); res[i] = x;
+              if (x && x.records !== 'Gagal PGA') bad.splice(bad.indexOf(i), 1);
+            }
+          }
+          res.failed = bad.length;
           return res;
         };
         const isNum = x => typeof x === 'number';
@@ -2483,7 +2498,7 @@
           const vendors = rows.filter(r => nz(r.paidRec) || nz(r.paidAmt) || nz(r.createRec) || nz(r.createAmt));
           const jr = await send('deposit', { gameId, total, vendors, errRows, failedPages, newVendors: fresh });
           if (!jr.success) return 'DEPOSIT gagal dikirim ke panel: ' + (jr.message || '?');
-          return 'DEPOSIT OK \u00b7 ' + jr.vendors + ' baris vendor \u00b7 ' + jr.detail + ' error/beda tanggal' + (jr.failed ? ' \u00b7 ' + jr.failed + ' halaman gagal (jalankan ulang)' : '') + (jr.added ? ' \u00b7 +' + jr.added + ' vendor baru di Setting' : '');
+          return 'DEPOSIT OK \u00b7 ' + jr.vendors + ' baris vendor \u00b7 ' + jr.detail + ' error/beda tanggal' + (jr.failed ? ' \u00b7 ' + jr.failed + ' halaman gagal (jalankan ulang)' : '') + (res.failed ? ' \u00b7 ' + res.failed + ' sel vendor masih "Gagal PGA" (Motion/PGA error; jalankan ulang nanti)' : '') + (jr.added ? ' \u00b7 +' + jr.added + ' vendor baru di Setting' : '');
         };
 
         // ---------------- WITHDRAW ----------------
@@ -2510,7 +2525,7 @@
           const vendors = rows.filter(x => nz(x.paidRec) || nz(x.paidAmt) || nz(x.createRec) || nz(x.createAmt));
           const jr = await send('withdraw', { gameId, total, vendors, wdRows, failedPages: r.failed, newVendors: fresh });
           if (!jr.success) return 'WITHDRAW gagal dikirim ke panel: ' + (jr.message || '?');
-          return 'WITHDRAW OK \u00b7 ' + jr.vendors + ' baris vendor \u00b7 ' + jr.detail + ' baris detail' + (jr.failed ? ' \u00b7 ' + jr.failed + ' halaman gagal (jalankan ulang)' : '') + (jr.added ? ' \u00b7 +' + jr.added + ' vendor baru di Setting' : '');
+          return 'WITHDRAW OK \u00b7 ' + jr.vendors + ' baris vendor \u00b7 ' + jr.detail + ' baris detail' + (jr.failed ? ' \u00b7 ' + jr.failed + ' halaman gagal (jalankan ulang)' : '') + (res.failed ? ' \u00b7 ' + res.failed + ' sel vendor masih "Gagal PGA" (Motion/PGA error; jalankan ulang nanti)' : '') + (jr.added ? ' \u00b7 +' + jr.added + ' vendor baru di Setting' : '');
         };
 
         console.log('%cTarik data ala Apps Script | game ' + gameId + ' | ' + sd + ' -> ' + ed + ' | vendor aktif ' + active.length, 'color:#0ff;font-weight:bold');
@@ -2909,6 +2924,19 @@
     }
 
     // Baris vendor ditampilkan hanya bila ada hasil: angka bukan 0, atau pesan galat dari Motion (galat tidak boleh tersembunyi).
+    // Error "Beda Tanggal" = sudah Paid di periode tetapi dibuat di tanggal lain: SUDAH ikut di Total Paid (Below/Above), jadi dikurangkan.
+    // "Pending / Belum Paid" tidak punya paid_at -> tidak pernah ada di total itu, tidak dikurangkan.
+    function lapBelowAboveNet(api, errDp) {
+      if (!api.atDp || typeof api.belowAmount !== 'number' || typeof api.aboveAmount !== 'number') return '';
+      const bt = (errDp || []).filter(r => String(r.note || '').indexOf('Beda Tanggal') === 0);
+      if (!bt.length) return '';
+      const cut = bt.reduce((n, r) => n + (Number(r.amount) || 0), 0), gross = api.belowAmount + api.aboveAmount;
+      return '<tr><td>Jumlah Below + Above</td><td>' + lapFmt(gross) + '</td></tr>' +
+        '<tr><td class="text-rose-400">Error Beda Tanggal (' + bt.length + ' trx)</td><td class="text-rose-400">- ' + lapFmt(cut) + '</td></tr>' +
+        '<tr><td class="font-bold">Total Bersih (setelah error dikurangi)</td><td class="font-bold text-emerald-400">' + lapFmt(gross - cut) + '</td></tr>';
+    }
+    // Sel galat (teks) dihitung 0 di jumlah; beri tahu supaya total yang belum lengkap tidak disangka benar.
+    function lapBadCells(rows) { const n = rows.filter(r => ['paidRec', 'paidAmt', 'createRec', 'createAmt'].some(k => typeof r[k] === 'string' && r[k] !== '')).length; return n ? ' \u2014 ' + n + ' baris belum lengkap (galat, jalankan ulang)' : ''; }
     function lapVendorHasResult(r) { return ['paidRec', 'paidAmt', 'createRec', 'createAmt'].some(k => typeof r[k] !== 'number' ? (r[k] != null && r[k] !== '') : r[k] !== 0); }
     // Tes koneksi server panel -> Motion (baca saja), supaya "bisa tarik langsung dari server?" dijawab dengan bukti.
     function lapMotionServerTest() {
@@ -2981,6 +3009,7 @@
             <tr><th>Jenis</th><th>Jumlah</th></tr>
             <tr><td>Below 100K</td><td>${vfmt(api.belowAmount)}</td></tr>
             <tr><td>Above 100K</td><td>${vfmt(api.aboveAmount)}</td></tr>
+            ${lapBelowAboveNet(api, errDp)}
           </table>
           <div class="lap-kv-h mt-3">Setting Tanggal</div><table>
             <tr><td>Tanggal Mulai</td><td>${escapeHtml(String(api.range || '').split('|')[0] || '—')}</td></tr>
@@ -2991,11 +3020,11 @@
           ${vDep.length ? lapTable('motion_vendor_dep', ['VENDOR','KATEGORI','VENDOR ID','PAID - PAID','CREATE - PAID'], vDep,
             r => `<tr>${td(r.name,'font-bold text-cyan-300')}${tdRaw('<span class="' + (r.cat === 'above' ? 'text-fuchsia-300' : 'text-sky-300') + ' text-[10px] font-bold">' + (r.cat === 'above' ? 'Above 100K' : 'Below 100K') + '</span>','text-center')}${td(r.vendorId,'text-[9px] text-slate-500')}${tdRaw(vfmt(r.paidAmt),'text-right text-emerald-400')}${tdRaw(vfmt(r.createAmt),'text-right')}</tr>`,
             r => [r.name, r.cat === 'above' ? 'Above 100K' : 'Below 100K', r.vendorId, r.paidAmt, r.createAmt].join('\t'), ['name','vendorId','cat'],
-            {title:'Vendor Deposit', open:true, footer: lapMozFooter('TOTAL VENDOR DEPOSIT (PAID - PAID)', vDep.length, vsum(vDep,'paidAmt'))}) : ''}
+            {title:'Vendor Deposit', open:true, footer: lapMozFooter('TOTAL VENDOR DEPOSIT (PAID - PAID)' + lapBadCells(vDep), vDep.length, vsum(vDep,'paidAmt'))}) : ''}
           ${vWd.length ? lapTable('motion_vendor_wd', ['VENDOR','VENDOR ID','WD PAID (trx)','WD PAID','WD CREATE (trx)','WD CREATE'], vWd,
             r => `<tr>${td(r.name,'font-bold text-cyan-300')}${td(r.vendorId,'text-[9px] text-slate-500')}${tdRaw(vfmt(r.paidRec),'text-right')}${tdRaw(vfmt(r.paidAmt),'text-right text-purple-300')}${tdRaw(vfmt(r.createRec),'text-right')}${tdRaw(vfmt(r.createAmt),'text-right')}</tr>`,
             r => [r.name, r.vendorId, r.paidRec, r.paidAmt, r.createRec, r.createAmt].join('\t'), ['name','vendorId'],
-            {title:'Vendor Withdraw', open:true, footer: lapMozFooter('TOTAL VENDOR WITHDRAW (PAID)', vWd.length, vsum(vWd,'paidAmt'))}) : ''}
+            {title:'Vendor Withdraw', open:true, footer: lapMozFooter('TOTAL VENDOR WITHDRAW (PAID)' + lapBadCells(vWd), vWd.length, vsum(vWd,'paidAmt'))}) : ''}
           ${errDp.length ? lapTable('motion_err_dp', ['VENDOR','USER','INVOICE / REF NO','NOMINAL','CREATED AT','PAID AT','KETERANGAN ERROR'], errDp,
             r => `<tr class="bg-rose-950/10">${td(r.vendor,'text-[10px]')}${td(r.user,'font-bold text-rose-300')}${td(r.refNo,'text-[10px]')}${td(lapFmt(r.amount),'text-right')}${td(r.createdAt)}${td(r.paidAt)}${td(r.note,'text-rose-300 text-[10px]')}</tr>`,
             r => [r.vendor, r.user, r.refNo, r.amount, r.createdAt, r.paidAt, r.note].join('\t'), ['vendor','user','refNo','note'],
