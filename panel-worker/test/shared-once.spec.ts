@@ -41,4 +41,16 @@ describe("sharedOnce: pembuatan skema bersama tidak boleh membuat semua request 
 		await ensure(env);
 		expect(calls).toBe(2);
 	});
+
+	it("janji request lain ditolak 'created by a request that has since ended' -> request ini jalan sendiri, tidak gagal", async () => {
+		let calls = 0;
+		const ensure = sharedOnce(async () => {
+			calls++;
+			if (calls === 1) throw new Error("This promise was created by a request that has since ended, so it can never settle.");
+		}, 1000);
+		const a = ensure(env).catch(() => {}); // request A
+		await ensure(env); // request B ikut menunggu janji A yang mati
+		await a;
+		expect(calls).toBe(2);
+	});
 });

@@ -73,7 +73,15 @@ export function resetIntegrationsCache(): void {
 
 export async function loadIntegrations(env: Env): Promise<void> {
 	if (Date.now() - loadedAt < TTL_MS) return;
-	if (inflight) return inflight;
+	if (inflight) {
+		// janji buatan request lain bisa mati bersama requestnya -> jangan ikut gagal; nilai yang berlaku dipakai
+		try {
+			await inflight;
+		} catch {
+			inflight = null;
+		}
+		return;
+	}
 	inflight = (async () => {
 		try {
 			const rows = await env.DB.prepare(`SELECT key, value FROM settings WHERE key LIKE 'int\\_%' ESCAPE '\\'`).all<{ key: string; value: string }>();
