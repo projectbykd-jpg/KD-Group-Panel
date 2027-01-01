@@ -27,6 +27,7 @@ import {
 	adminPruneActivityLog,
 	adminResetUserLock,
 	adminSaveUser,
+	adminBulkSetMenus,
 	adminSetAutoPost,
 	pruneActivityLogCron,
 } from "./api/admin";
@@ -225,6 +226,7 @@ const ROUTES: Record<string, Handler> = {
 	// admin
 	adminListUsers: (env, b) => adminListUsers(env, s(b.token)),
 	adminSaveUser: (env, b) => adminSaveUser(env, s(b.token), (b.data ?? {}) as Record<string, unknown>),
+	adminBulkSetMenus: (env, b) => adminBulkSetMenus(env, s(b.token), b.usernames, b.menus, b.mode),
 	adminDeleteUser: (env, b) => adminDeleteUser(env, s(b.token), s(b.targetUsername)),
 	adminResetUserLock: (env, b) => adminResetUserLock(env, s(b.token), s(b.targetUsername)),
 	adminListActiveSessions: (env, b) => adminListActiveSessions(env, s(b.token)),

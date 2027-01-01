@@ -26,6 +26,7 @@ export async function getLivePanelData(
 		success: true;
 		ts: number;
 		maintenance: typeof session.maintenance;
+		menus: unknown;
 		activity?: unknown;
 		summary?: { stats: unknown; role: string };
 		sessions?: unknown;
@@ -34,6 +35,8 @@ export async function getLivePanelData(
 		success: true,
 		ts: Date.now(),
 		maintenance: session.maintenance,
+		// Akses Menu terbaru akun ini (null = semua) -> sidebar user ikut berubah tanpa login ulang saat admin mengubahnya.
+		menus: session.profile.role === "ADMIN" ? null : session.profile.menus,
 		errors: {},
 	};
 
