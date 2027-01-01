@@ -8,6 +8,14 @@
 // Aturan sekarang: yang MEMULAI menunggu janjinya sendiri (I/O miliknya). Yang hanya IKUT menunggu dibatasi `joinWaitMs`;
 // lewat batas -> janji lama dilepas dan request ini menjalankan pembuatan skemanya sendiri (idempoten: CREATE IF NOT EXISTS,
 // ALTER yang sudah ada diabaikan). Pemanggilan paralel di request yang sama tetap berbagi satu janji (hemat subrequest).
+/** Workers (compat date >= 2026-09, handle_cross_request_promise_resolution): janji buatan request yang sudah selesai TIDAK
+ *  bisa diselesaikan / ditunggu request lain -> menunggunya melempar galat ini. Itu bukan kegagalan I/O kita: cukup lepas janji
+ *  lama itu dan kerjakan sendiri di request ini. */
+export function isStaleCrossRequestPromise(e: unknown): boolean {
+	const m = e instanceof Error ? e.message : String(e ?? "");
+	return /created by a request that has since ended|cross_request_promise/i.test(m);
+}
+
 export interface SharedOnce {
 	(env: Env): Promise<void>;
 	/** Hanya untuk test (tiap test memakai database baru). */
@@ -40,7 +48,13 @@ export function sharedOnce(run: (env: Env) => Promise<void>, joinWaitMs: number,
 		if (!joined) return start(env);
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const timedOut = await Promise.race([
-			joined.then(() => false),
+			joined.then(
+				() => false,
+				(e) => {
+					if (isStaleCrossRequestPromise(e)) return true; // janji request lain sudah mati -> jalankan sendiri
+					throw e;
+				},
+			),
 			new Promise<boolean>((res) => {
 				timer = setTimeout(() => res(true), joinWaitMs);
 			}),

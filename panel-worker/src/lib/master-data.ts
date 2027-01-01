@@ -293,7 +293,8 @@ export async function loadMasterData(env: Env): Promise<void> {
 	const p = inflight ?? startLoad(env);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const timedOut = await Promise.race([
-		p.then(() => false),
+		// janji request lain yang sudah berakhir (galat lintas-request) diperlakukan seperti timeout: dilepas, lanjut dengan nilai berlaku
+		p.then(() => false, () => true),
 		new Promise<boolean>((res) => {
 			timer = setTimeout(() => res(true), MASTER_LOAD_TIMEOUT_MS);
 		}),
