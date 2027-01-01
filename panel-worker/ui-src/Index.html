@@ -51,18 +51,28 @@
 
   <div id="offline-banner" class="offline-banner" role="status" hidden><i class="fa-solid fa-wifi"></i>Tidak ada koneksi internet. Data &amp; pengiriman akan gagal sampai koneksi kembali.</div>
 
-  <!-- LOGIN SCREEN -->
-  <div id="login-screen" class="login-card w-full max-w-md flex flex-col gap-6 fade-in my-auto">
-    <div class="login-head">
-      <!-- Logo berlatar TRANSPARAN (PNG alpha): cukup object-contain, tanpa kotak tambahan. -->
-      <div class="login-logo">
-        <img src="/logo.png" width="72" height="72" decoding="async" fetchpriority="high" alt="KD-Group" onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement('span'),{className:'kd-logo-fallback',textContent:'KD'}))">
+  <!-- LOGIN SCREEN (dua kolom: brand + form; tanpa logo website) -->
+  <div id="login-screen" class="login-shell w-full fade-in my-auto">
+    <aside class="login-aside" aria-label="Tentang panel">
+      <div class="login-brand">
+        <!-- Logo berlatar TRANSPARAN (PNG alpha): cukup object-contain, tanpa kotak tambahan. -->
+        <span class="login-logo"><img src="/logo.png" width="48" height="48" decoding="async" fetchpriority="high" alt="KD-Group" onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement('span'),{className:'kd-logo-fallback',textContent:'KD'}))"></span>
+        <span class="login-brand-name"><b>KD-Group</b><span>Panel Operasional</span></span>
       </div>
-      <div class="login-kicker">PROJECT BY KD</div>
-      <h2 class="login-title">Masuk ke KD-Group Panel</h2>
-      <p class="login-sub">Gunakan akun operator yang diberikan admin.</p>
-    </div>
-
+      <h1 class="login-hero">Semua kerja harian tim, <em>satu panel</em>.</h1>
+      <p class="login-hero-sub">Result dan prediksi, laporan harian, serta live chat untuk seluruh operator, rapi dan terpantau.</p>
+      <ul class="login-points">
+        <li><i class="fa-solid fa-trophy"></i><div><b>Result &amp; Prediksi</b><span>Kirim dan jadwalkan otomatis per sesi</span></div></li>
+        <li><i class="fa-solid fa-chart-column"></i><div><b>Laporan Harian</b><span>Lap Admin, Motion, dan Mozart di satu tempat</span></div></li>
+        <li><i class="fa-solid fa-headset"></i><div><b>Live Chat</b><span>Sesi pelanggan dan template balasan</span></div></li>
+      </ul>
+      <p class="login-aside-foot"><span class="login-dot" aria-hidden="true"></span>Akses khusus tim &middot; Design by KD</p>
+    </aside>
+    <section class="login-card" aria-label="Form masuk">
+      <div class="login-head">
+        <h2 class="login-title">Selamat datang kembali</h2>
+        <p class="login-sub">Masuk dengan akun operator yang diberikan admin.</p>
+      </div>
     <div class="flex flex-col gap-4">
       <div class="login-field">
         <span class="login-label">Username</span>
@@ -83,10 +93,10 @@
       <button onclick="handleLogin()" id="btnLogin" class="login-btn">Masuk</button>
     </div>
     <p id="login-err" class="login-err" role="alert" aria-live="assertive"></p>
-    <div class="login-sites" aria-label="Website terhubung"><span class="login-sites-title">12 website terhubung</span><div class="login-sites-row"><img src="/HUGO.svg" width="34" height="34" alt="HUGO" loading="lazy" decoding="async"><img src="/FOLA.svg" width="34" height="34" alt="FOLA" loading="lazy" decoding="async"><img src="/LIMA.svg" width="34" height="34" alt="LIMA" loading="lazy" decoding="async"><img src="/SOHO.svg" width="34" height="34" alt="SOHO" loading="lazy" decoding="async"><img src="/RETRO.svg" width="34" height="34" alt="RETRO" loading="lazy" decoding="async"><img src="/YEL.svg" width="34" height="34" alt="YEL" loading="lazy" decoding="async"><img src="/DODO.svg" width="34" height="34" alt="DODO" loading="lazy" decoding="async"><img src="/AXIS.svg" width="34" height="34" alt="AXIS" loading="lazy" decoding="async"><img src="/REMBO.svg" width="34" height="34" alt="REMBO" loading="lazy" decoding="async"><img src="/HELEN.svg" width="34" height="34" alt="HELEN" loading="lazy" decoding="async"><img src="/XO.svg" width="34" height="34" alt="XO" loading="lazy" decoding="async"><img src="/SENJA.svg" width="34" height="34" alt="SENJA" loading="lazy" decoding="async"></div></div>
-    <p class="login-foot">KD Group Panel · Design by KD</p>
+      <p class="login-help"><i class="fa-solid fa-circle-question"></i>Lupa password atau akun terkunci? Hubungi admin.</p>
+    </section>
   </div>
-  <div id="login-bg" aria-hidden="true"><div class="login-bg-mark login-bg-mark-l"></div><div class="login-bg-mark login-bg-mark-r"></div><div class="login-bg-badge"><b>KD-GROUP</b><span>Project by KD &middot; Panel Operasional</span></div></div>
+  <div id="login-bg" aria-hidden="true"></div>
 
   <!-- MAIN WRAPPER -->
   <div id="app-container" class="w-full max-w-[1680px] flex flex-col lg:flex-row gap-5 items-start" style="display: none;">
