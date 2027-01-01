@@ -9,14 +9,10 @@ export async function getCurrentUserProfile(env: Env, token: string) {
 	return publicProfile(session.profile, String(token ?? ""), session.maintenance);
 }
 
-// Tab yang dibuka sebelum fitur update otomatis ada tidak mengirim versinya (`v`) dan tidak bisa memuat ulang sendiri. Satu-satunya layar
-// kunci yang dikenal kode lama adalah overlay maintenance -> dipakai untuk memaksa mereka menekan F5. ADMIN tidak pernah melihat overlay itu.
-const OLD_TAB_MESSAGE = "BUKAN MAINTENANCE: halaman ini masih versi lama. Tekan F5 (di HP: muat ulang halaman) sekali untuk memakai versi terbaru. Tidak perlu login lagi.";
-
 export async function getLivePanelData(
 	env: Env,
 	token: string,
-	opts: { activity?: unknown; sessions?: boolean; v?: unknown },
+	opts: { activity?: unknown; sessions?: boolean },
 ) {
 	let session;
 	try {
@@ -38,7 +34,7 @@ export async function getLivePanelData(
 	} = {
 		success: true,
 		ts: Date.now(),
-		maintenance: !opts.v && !session.maintenance.enabled && session.profile.role !== "ADMIN" ? { ...session.maintenance, enabled: true, message: OLD_TAB_MESSAGE } : session.maintenance,
+		maintenance: session.maintenance,
 		// Akses Menu terbaru akun ini (null = semua) -> sidebar user ikut berubah tanpa login ulang saat admin mengubahnya.
 		menus: session.profile.role === "ADMIN" ? null : session.profile.menus,
 		errors: {},

@@ -103,13 +103,11 @@ describe("broadcast", () => {
 });
 
 describe("update otomatis", () => {
-	it("tab lama (tanpa versi) dikunci supaya dimuat ulang; tab baru & admin tidak", async () => {
-		const m = async (t: string, o: object) => ((await getLivePanelData(ctx.env, t, o)) as { maintenance: { enabled: boolean; message: string } }).maintenance;
-		expect(await m(ani, {})).toMatchObject({ enabled: true, message: expect.stringContaining("Tekan F5") });
-		expect((await m(ani, { v: "7a1479f84bc5" })).enabled).toBe(false);
-		expect((await m(boss, {})).enabled).toBe(false);
-		ctx.db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('maintenance','TRUE'), ('maintenance_message','Server pindah')`).run();
-		expect(await m(ani, {})).toMatchObject({ enabled: true, message: "Server pindah" }); // maintenance asli tetap menang
+	it("update tidak pernah menyamar sebagai maintenance: layar maintenance hanya saat admin menyalakannya", async () => {
+		const m = async () => ((await getLivePanelData(ctx.env, ani, {})) as { maintenance: { enabled: boolean } }).maintenance.enabled;
+		expect(await m()).toBe(false);
+		ctx.db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('maintenance','TRUE')`).run();
+		expect(await m()).toBe(true);
 	});
 	it("sidik jari versi ditanam saat build dan /version.json tidak pernah di-cache", () => {
 		const build = String(readFileSync("scripts/build-ui.mjs", "utf8"));
