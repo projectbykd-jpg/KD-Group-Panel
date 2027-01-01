@@ -19,6 +19,7 @@ import { loadIntegrations } from "./integrations";
 import { getSys } from "./settings";
 import { setFetchTimeoutMs } from "./fetch-guard";
 import { MOTION_VENDOR_DEFAULT } from "./lap";
+import { MUSIC_LIST, MUSIC_SEED, normalizeSoundcloud } from "./music";
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -40,6 +41,30 @@ const fail = (error: string): { ok: false; error: string } => ({ ok: false, erro
 
 function replaceArray<T>(target: T[], next: T[]): void {
 	target.splice(0, target.length, ...next);
+}
+
+// ---- Musik (daftar putar SoundCloud) ------------------------------------------------------------------------
+// Pasangan [nama, link]. Link disimpan dalam bentuk baku https://soundcloud.com/...; link pendek (on.soundcloud.com) ditolak
+// karena pemutar tidak bisa memastikan tujuannya.
+function parseMusic(raw: unknown): Parsed<[string, string][]> {
+	const list = Array.isArray(raw) ? raw : [];
+	if (list.length > 40) return fail("Maksimal 40 lagu/playlist.");
+	const out: [string, string][] = [];
+	const seen = new Set<string>();
+	for (const it of list) {
+		const a = Array.isArray(it) ? it : [];
+		const name = str(a[0]).replace(/\s+/g, " ");
+		const rawUrl = str(a[1]);
+		if (!name && !rawUrl) continue;
+		if (name.length < 1 || name.length > 60) return fail(`Nama lagu harus 1-60 karakter (baris "${name.slice(0, 20)}").`);
+		if (/^https?:\/\/on\.soundcloud\.com\//i.test(rawUrl)) return fail(`Link pendek on.soundcloud.com untuk "${name}" tidak didukung: buka lagunya di SoundCloud lalu salin link lengkap soundcloud.com/...`);
+		const url = normalizeSoundcloud(rawUrl);
+		if (!url) return fail(`Link untuk "${name}" tidak valid: harus link lengkap https://soundcloud.com/... (maks 300 karakter).`);
+		if (seen.has(url)) return fail(`Link "${name}" sudah ada di daftar.`);
+		seen.add(url);
+		out.push([name, url]);
+	}
+	return { ok: true, value: out };
 }
 
 // ---- Vendor Motion (daftar bawaan Setting > Motion > Rekap Vendor) -------------------------------------------
@@ -309,6 +334,12 @@ export const MASTER_DEFS: MasterDef<any>[] = [
 			for (const k of Object.keys(MARKET_TO_PANEL)) delete MARKET_TO_PANEL[k];
 			Object.assign(MARKET_TO_PANEL, v);
 		},
+	},
+	{
+		key: "md_music", group: "Musik", title: "Daftar Putar Musik (SoundCloud)",
+		hint: "Lagu/playlist yang muncul di menu Musik untuk semua akun yang diizinkan. Satu baris satu entri: Nama = link lengkap soundcloud.com (lagu, playlist/set, atau profil artis). Kosong = menu Musik tetap bisa dipakai lewat 'tempel link' oleh pengguna.",
+		def: clone(MUSIC_SEED), parse: parseMusic,
+		apply: (v: [string, string][]) => replaceArray(MUSIC_LIST, v),
 	},
 	{
 		key: "md_invest_pasaran", group: "Pasaran", title: "Daftar Pasaran AutoCheck Invest",

@@ -1826,3 +1826,22 @@ html.kd-resume .fade-in, html.kd-resume .admin-panel.active { animation-duration
 .closed-chip-side:hover { background: rgba(var(--ui-warning-rgb), .16); }
 .closed-chip-side span { min-width: 0; line-height: 1.35; }
 .closed-chip { border-color: rgba(var(--ui-warning-rgb), .4) !important; color: var(--ui-warning) !important; background: rgba(var(--ui-warning-rgb), .10) !important; cursor: pointer; }
+
+/* ===== Menu Musik (SoundCloud): statis, tanpa glow/blur ===== */
+.music-now { font-size: 12px; color: var(--muted, #94a3b8); padding: 10px 14px; border-radius: 12px; border: 1px solid rgba(148,163,184,.18); background: rgba(15,23,42,.35); }
+.music-now b { color: #e2e8f0; word-break: break-word; }
+.music-player { border-radius: 14px; overflow: hidden; border: 1px solid rgba(148,163,184,.18); background: #0b1220; }
+.music-player iframe { display: block; width: 100%; border: 0; }
+.music-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 760px) { .music-grid { grid-template-columns: 1fr; } }
+.music-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.music-col-title { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #94a3b8; }
+.music-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
+.music-item { display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 12px; border-radius: 12px; font-size: 12px; font-weight: 700; color: #e2e8f0; border: 1px solid rgba(148,163,184,.16); background: rgba(15,23,42,.35); cursor: pointer; transition: background .15s, border-color .15s; }
+.music-item i { width: 14px; text-align: center; color: #22d3ee; font-size: 11px; }
+.music-item span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.music-item:hover { background: rgba(34,211,238,.08); border-color: rgba(34,211,238,.35); }
+.music-item.is-on { border-color: rgba(34,211,238,.55); background: rgba(34,211,238,.12); }
+.music-empty { font-size: 12px; color: #94a3b8; padding: 10px 2px; }
+.music-paste { display: flex; gap: 8px; flex-wrap: wrap; }
+.music-paste .md-input { flex: 1 1 200px; min-width: 0; }
