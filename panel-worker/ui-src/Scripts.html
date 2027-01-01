@@ -3597,7 +3597,7 @@
     }
 
     /* Menu admin: tampilkan satu panel per waktu (tidak numpuk scroll). */
-    const ADMIN_PANELS = ['users','sites','sesi','autopost','lapops','datamaster','integrasi','maintenance','menulock','errors'];
+    const ADMIN_PANELS = ['users','sites','sesi','autopost','lapops','datamaster','integrasi','maintenance','gdrive','menulock','errors'];
     // ---------- Admin: API key KHUSUS Asisten KD + provider cadangan ----------
     function asstCfgLoad() {
       const st = document.getElementById('asstCfgStatus');
@@ -4028,6 +4028,8 @@
         intLoad();
       } else if (key === 'maintenance') {
         loadMaintenanceState();
+      } else if (key === 'gdrive') {
+        backupLoad();
       } else if (key === 'menulock') {
         menuLockLoad();
       } else if (key === 'errors') {

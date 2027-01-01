@@ -1,0 +1,66 @@
+<script>
+/* ADMIN > BACKUP: backup otomatis terenkripsi ke Google Drive. Kunci pemulihan dibuat & dibaca di browser ini saja (backup-tools.js). */
+(function () {
+  var $ = function (id) { return document.getElementById(id); }, st = null, fresh = null, out = null, timer = 0, lib = null;
+  var esc = function (t) { return escapeHtml(String(t == null ? '' : t)); };
+  function api(op, data) { return new Promise(function (ok, no) { google.script.run.withSuccessHandler(function (r) { if (r && r.success) ok(r); else no(new Error((r && r.message) || 'Gagal.')); }).withFailureHandler(no).adminBackup(currentSessionToken, op, data || {}); }); }
+  function tools() {
+    return lib || (lib = new Promise(function (ok, no) { var s = document.createElement('script'); s.src = '/backup-tools.js'; s.onload = function () { ok(window.KDBackup); }; s.onerror = function () { lib = null; no(new Error('Alat backup gagal dimuat. Coba lagi.')); }; document.head.appendChild(s); }));
+  }
+  function save(name, text, type) { var a = document.createElement('a'), u = URL.createObjectURL(new Blob([text], { type: type })); a.href = u; a.download = name; a.click(); setTimeout(function () { URL.revokeObjectURL(u); }, 30000); }
+  var bad = function (e) { toast((e && e.message) || String(e)); };
+  function run(btn, p) { var b = $(btn); if (b) b.disabled = true; return p.catch(bad).then(function () { if (b) b.disabled = false; paint(); }); }
+  function done(r) { st = r; if (r.message) toast(r.message); paint(); }
+  function step(id, ok, text) { var e = $(id); e.className = 'blogger-pill ' + (ok ? 'is-ok' : 'is-unknown'); e.innerHTML = '<i class="fa-solid ' + (ok ? 'fa-circle-check' : 'fa-circle') + '"></i><span>' + esc(text) + '</span>'; }
+
+  function paint() {
+    if (!st || !$('bkState')) return;
+    var last = st.history[0], s = $('bkState'), ok = st.ready && st.enabled && (!last || last.ok);
+    s.className = 'blogger-pill ' + (ok ? 'is-ok' : st.ready || st.connected ? 'is-bad' : 'is-unknown');
+    s.innerHTML = '<i class="fa-solid fa-circle"></i><span>' + (!st.ready ? 'Belum disiapkan' : st.busy ? 'Sedang berjalan…' : last && !last.ok ? 'Backup terakhir gagal' : st.enabled ? 'Aktif' : 'Otomatis dimatikan') + '</span>';
+    $('bkInfo').innerHTML = (st.okAt ? 'Terakhir berhasil <b>' + esc(st.okAt) + ' WIB</b>. ' : 'Belum pernah ada backup. ') + (st.enabled ? 'Otomatis tiap hari mulai jam ' + ('0' + st.hour).slice(-2) + '.00 WIB, file disimpan ' + st.keep + ' hari.' : 'Backup otomatis dimatikan di Pengaturan Sistem.') + ' ' + (st.testedAt ? 'Uji pemulihan terakhir ' + esc(st.testedAt) + '.' : '<b>Pemulihan belum pernah diuji.</b>');
+    $('bkWarn').innerHTML = (!st.gh ? '<div>Token GitHub belum diisi di tab Integrasi. Tanpa itu backup tidak bisa dimulai dari panel.</div>' : '') + (st.until ? '<div>Izin Google ini mati sendiri sekitar <b>' + esc(st.until) + ' WIB</b> karena aplikasi Google masih berstatus <i>Testing</i>. Ubah ke <b>In production</b> di Google Auth Platform › Audience, lalu hubungkan ulang.</div>' : '');
+    $('bkWarn').hidden = !$('bkWarn').innerHTML;
+    step('bkS1', !!st.client, st.client ? 'Tersimpan ' + st.client : 'Belum');
+    step('bkS2', st.connected, st.connected ? (st.email || 'Terhubung') : 'Belum');
+    step('bkS3', !!st.fp, st.fp ? 'Aktif · ' + st.fp : 'Belum');
+    $('bkAuth').disabled = $('bkConnect').disabled = !st.client; $('bkTest').hidden = $('bkOff').hidden = !st.connected;
+    $('bkNow').disabled = !st.ready || st.busy; $('bkNow').textContent = st.busy ? 'SEDANG BERJALAN…' : 'BACKUP SEKARANG';
+    $('bkKeyConfirm').hidden = !fresh; $('bkNewKey').textContent = st.fp ? 'BUAT KUNCI BARU' : 'BUAT KUNCI';
+    $('bkFolder').hidden = !st.folder; if (st.folder) $('bkFolder').href = 'https://drive.google.com/drive/folders/' + encodeURIComponent(st.folder);
+    $('bkHist').innerHTML = st.history.length ? st.history.map(function (h) { return '<div class="flex flex-wrap gap-x-3 gap-y-1 py-2 border-t border-slate-700/40"><b class="' + (h.ok ? 'text-emerald-300' : 'text-rose-300') + '">' + (h.ok ? 'Berhasil' : 'Gagal') + '</b><span class="text-slate-400">' + esc(h.at) + '</span><span>' + (h.ok ? (h.bytes / 1048576).toFixed(1) + ' MB · ' + Number(h.rows).toLocaleString('id-ID') + ' baris · kunci ' + esc(h.fp) + (h.missing && h.missing.length ? ' · <b class="text-amber-300">tidak ikut: ' + esc(h.missing.join(', ')) + '</b>' : '') : esc(h.error)) + '</span></div>'; }).join('') : '<div class="text-slate-500 py-2">Belum ada.</div>';
+    $('bkSql').hidden = !out;
+    clearTimeout(timer); if (st.busy && $('bkState').offsetParent) timer = setTimeout(window.backupLoad, 15000);
+  }
+  window.backupLoad = function () { api('get').then(done, bad); };
+  window.backupClient = function (blogger) {
+    if (st && st.connected && !confirm('Mengganti client Google akan memutus Google Drive. Lanjutkan?')) return;
+    run('bkClientSave', api('client', blogger ? { blogger: true } : { id: $('bkId').value, secret: $('bkSecret').value }).then(function (r) { $('bkSecret').value = ''; done(r); }));
+  };
+  window.backupAuth = function () { var w = window.open('', '_blank'); run('bkAuth', api('auth').then(function (r) { if (w) { w.opener = null; w.location.href = r.url; } else toast('Izinkan pop-up untuk panel ini, lalu klik lagi.'); }, function (e) { if (w) w.close(); throw e; })); };
+  window.backupConnect = function () { run('bkConnect', api('connect', { code: $('bkCode').value }).then(function (r) { $('bkCode').value = ''; done(r); })); };
+  window.backupOp = function (op, btn) {
+    if (op === 'off' && !confirm('Putuskan Google Drive? Backup otomatis berhenti.')) return;
+    run(btn, api(op).then(done));
+  };
+  window.backupNewKey = function () {
+    if (st && st.fp && !confirm('Buat kunci baru? Backup lama tetap hanya bisa dibuka dengan kunci lama, jadi jangan hapus file kunci lama.')) return;
+    run('bkNewKey', tools().then(function (t) { return t.newKey(); }).then(function (k) { fresh = { fp: k.fp, pub: k.pub }; save('KUNCI-PEMULIHAN-KD-Agent-' + k.fp + '.json', k.file, 'application/json'); toast('File kunci diunduh. Pilih file itu untuk mengaktifkannya.'); }));
+  };
+  // Kunci baru aktif hanya setelah file yang DIUNDUH dibuka lagi: kunci yang gagal tersimpan tidak akan pernah dipakai mengunci backup.
+  window.backupUseKey = function (inp) {
+    var f = inp.files[0]; inp.value = ''; if (!f) return;
+    run('', Promise.all([tools(), f.text()]).then(function (a) { return a[0].readKey(a[1]); }).then(function (k) { if (!fresh || k.fp !== fresh.fp) throw new Error('Itu bukan file kunci yang baru dibuat.'); return api('key', { jwk: k.pub }); }).then(function (r) { fresh = null; done(r); }));
+  };
+  window.backupCheck = function () {
+    var f = $('bkFile').files[0], k = $('bkKeyFile').files[0], box = $('bkOut'); if (!f || !k) return toast('Pilih file backup (.kdbak) dan file kuncinya dulu.');
+    out = null; box.textContent = 'Membuka dan mencocokkan isi…';
+    run('bkCheck', Promise.all([tools(), f.arrayBuffer(), k.text()]).then(function (a) { return a[0].readKey(a[2]).then(function (key) { return a[0].check(a[1], key.jwk); }); }).then(function (r) {
+      out = r; box.innerHTML = '<b class="text-emerald-300">Utuh dan bisa dipulihkan.</b> Backup ' + esc(r.at) + ' WIB · ' + r.tables + ' tabel · ' + r.rows.toLocaleString('id-ID') + ' baris, semua cocok.' + (r.missing.length ? ' Tidak ikut: ' + esc(r.missing.join(', ')) + '.' : '');
+      return api('tested').then(done);
+    }, function (e) { box.innerHTML = '<b class="text-rose-300">Tidak bisa dibuka.</b> ' + esc(e && e.name === 'OperationError' ? 'File rusak atau kuncinya salah.' : (e && e.message) || e); }));
+  };
+  window.backupSql = function () { if (out && confirm('File .sql berisi data panel TANPA enkripsi. Hapus setelah selesai dipakai. Lanjutkan?')) Object.keys(out.sql).forEach(function (d, i) { setTimeout(function () { save('pulih-' + d + '.sql', out.sql[d], 'application/sql'); }, i * 800); }); };
+  window.addEventListener('kd:user-reset', function () { clearTimeout(timer); st = fresh = out = null; if ($('bkOut')) $('bkOut').textContent = ''; });
+})();
+</script>

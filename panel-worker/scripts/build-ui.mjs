@@ -5,6 +5,7 @@
 //
 // We inline Styles + Scripts and prepend a google.script.run -> fetch('/api') shim.
 import { createHash } from "node:crypto";
+import { buildSync } from "esbuild";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
@@ -18,7 +19,7 @@ const src = (name) => readFileSync(resolve(root, "ui-src", name), "utf8");
 const indexHtml = src("Index.html");
 const stylesHtml = src("Styles.html");
 const scriptsHtml = src("Scripts.html");
-const fixesHtml = src("Sound.html") + src("Photo.html") + src("Chat.html") + src("Fixes.html") + src("Notif.html"); // Chat dulu: Fixes (Broadcast) memakai window.KDChat
+const fixesHtml = src("Sound.html") + src("Photo.html") + src("Chat.html") + src("Fixes.html") + src("Notif.html") + src("Backup.html"); // Chat dulu: Fixes (Broadcast) memakai window.KDChat
 const liveResultFixHtml = src("LiveResultFix.html");
 const redesignCss = src("Redesign.css") + src("Chat.css");
 
@@ -48,6 +49,7 @@ const ARG_MAP = {
 	pushUnsubscribe: ["token", "endpoint"],
 	pushTest: ["token", "endpoint"],
 	chatList: ["token", "all"],
+	adminBackup: ["token", "op", "data"],
 	chatMessages: ["token", "conv", "before", "from"],
 	chatSearch: ["token", "conv", "q", "kind"],
 	chatForward: ["token", "id", "convs", "key"],
@@ -461,7 +463,7 @@ copyFileSync(resolve(root, "node_modules/animejs/lib/anime.min.js"), resolve(out
 // Cache aset statis (dulu: validasi ulang tiap kunjungan). Logo/ikon jarang berubah -> 1 hari; skrip bot Live Chat selalu segar.
 writeFileSync(
 	resolve(outDir, "_headers"),
-	["/vendor/*", "  Cache-Control: public, max-age=2592000, immutable", "/*.svg", "  Cache-Control: public, max-age=86400", "/logo.png", "  Cache-Control: public, max-age=86400", "/favicon.png", "  Cache-Control: public, max-age=86400", "/app-*.png", "  Cache-Control: public, max-age=86400", "/sw.js", "  Cache-Control: no-cache", "/version.json", "  Cache-Control: no-store", "/daylivechat-autobot.js", "  Cache-Control: no-cache", ""].join("\n"),
+	["/vendor/*", "  Cache-Control: public, max-age=2592000, immutable", "/*.svg", "  Cache-Control: public, max-age=86400", "/logo.png", "  Cache-Control: public, max-age=86400", "/favicon.png", "  Cache-Control: public, max-age=86400", "/app-*.png", "  Cache-Control: public, max-age=86400", "/sw.js", "  Cache-Control: no-cache", "/version.json", "  Cache-Control: no-store", "/daylivechat-autobot.js", "  Cache-Control: no-cache", "/backup-tools.js", "  Cache-Control: no-cache", ""].join("\n"),
 	"utf8",
 );
 // Bot Live Chat untuk BOOKMARKLET (tanpa Tampermonkey, tanpa file di laptop): kode yang sama dengan userscript,
@@ -473,6 +475,8 @@ writeFileSync(
 	const wrapped = `(function(){var f=document.getElementById("dgb-fab");if(window.__dgbLoaded||f){if(f)f.click();return;}window.__dgbLoaded=1;\n${shim}\n${body}\n})();`;
 	writeFileSync(resolve(outDir, "daylivechat-autobot.js"), wrapped, "utf8");
 }
+// Alat kunci & uji backup (Admin > Backup): kode yang sama persis dengan server/runner, dimuat hanya saat dipakai.
+buildSync({ entryPoints: [resolve(root, "src/browser/backup-tools.ts")], outfile: resolve(outDir, "backup-tools.js"), bundle: true, minify: true, format: "iife", globalName: "KDBackup", target: "es2022" });
 // Sidik jari versi: panel yang terbuka membandingkan miliknya dengan /version.json (file statis, tidak memakai kuota Worker) lalu memuat
 // ulang sendiri bila beda. Dihitung dari ISI halaman: deploy yang hanya mengubah server tidak memaksa refresh (logika server langsung berlaku).
 if (!out.includes('content="__KD_BUILD__"')) {

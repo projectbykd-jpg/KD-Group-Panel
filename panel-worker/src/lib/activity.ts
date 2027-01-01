@@ -1,6 +1,9 @@
 // Port logActivity_ -> INSERT ke tabel activity_log. Tidak pernah melempar error.
 import { tsNow } from "./time";
 
+/** Aksi log: admin membuka percakapan yang bukan miliknya (api/chat.ts). */
+export const CHAT_AUDIT = "BACA CHAT";
+
 export async function logActivity(
 	env: Env,
 	username: string,

@@ -39,6 +39,8 @@ import {
 	pruneActivityLogCron,
 } from "./api/admin";
 import { adminDailyReportSend, adminErrorAlertTest, adminErrorSelfTest, adminErrorDelete, adminErrorList, adminErrorSet, clientErrorReport } from "./api/error-log";
+import { adminBackup } from "./api/backup";
+import { backupRequest, backupTick } from "./lib/backup";
 import { cronFail, isUnexpectedError, pruneErrorLog, recordError } from "./lib/error-log";
 import { listTotoProxyUsers, logTotoEvent, totoDispatchTick, totoMacauRun, totoProxyDone, totoProxyNext } from "./lib/toto-macau";
 import {
@@ -341,6 +343,7 @@ const ROUTES: Record<string, Handler> = {
 
 	// retensi activity log (nama lama frontend: "backup"). Auto-retensi selalu
 	// aktif lewat cron harian -- tidak ada tombol "aktifkan" lagi.
+	adminBackup: (env, b) => adminBackup(env, s(b.token), b.op, b.data),
 	adminRunActivityBackup: (env, b) => adminPruneActivityLog(env, s(b.token)),
 
 	// invest
@@ -713,6 +716,7 @@ export default {
 		// Endpoint cron eksternal (fallback kalau Cron Trigger Cloudflare tidak jalan).
 		// Panggil tiap menit dari cron-job.org / GitHub Actions / UptimeRobot:
 		//   https://panel-worker.projectbykd.workers.dev/__cron?key=<CRON_KEY>&job=all
+		if (url.pathname === "/__backup") return backupRequest(request, env); // runner backup.yml; kunci di header, bukan di URL
 		if (url.pathname === "/__cron") {
 			if (!env.CRON_KEY || !constEq(url.searchParams.get("key") || "", env.CRON_KEY)) {
 				return json({ ok: false, message: "unauthorized" }, 401);
@@ -947,6 +951,7 @@ export default {
 			// Notifikasi admin ke Telegram: pindai kegagalan final (Auto Prediksi, Toto Macau), laporan harian, lalu kirim antrean.
 			await adminNotifyTick(env).catch(cronFail(env, "notifikasi admin"));
 			// Perpustakaan Lagu menu Musik: maks 2 playlist sumber jatuh tempo + penyegaran data (tanpa API key / tanpa pekerjaan = 0 panggilan YouTube).
+			await backupTick(env).catch(cronFail(env, "backup google drive"));
 			await musicMaintainTick(env).catch(cronFail(env, "perpustakaan musik"));
 		} else {
 			// Percobaan ulang otomatis Auto Prediksi (job gagal -> coba lagi tiap ±2 menit). Maks 1 job/tick; kalau jalan, pump Invest
