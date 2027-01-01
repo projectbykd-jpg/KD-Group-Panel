@@ -1303,6 +1303,12 @@ describe("Total Omset/Referal/Menang tersimpan & tampil di menu Result (DB + API
 		expect(r.rows).toHaveLength(1);
 		expect(r.rows[0]).toMatchObject({ website: "HUGOTOGEL", market: "FLORIDAEVE", period: "1630", omset: "21,700", referal: "0", menang: "0", note: "" });
 	});
+	it("autoInputTotals melaporkan saklar Auto Prediksi (enabled) supaya kartu Total Omset disembunyikan saat OFF", async () => {
+		expect(((await autoInputTotals(env, op)) as unknown as { enabled: boolean }).enabled).toBe(true);
+		await setEnabled(env, "Op", false);
+		expect(((await autoInputTotals(env, op)) as unknown as { enabled: boolean }).enabled).toBe(false);
+		await setEnabled(env, "Op", true);
+	});
 	it("gagal baca -> baris tersimpan dengan alasan; Ambil ulang membacanya lagi; ambil ulang gagal TIDAK menghapus angka yang sudah ada", async () => {
 		const m = mockSite({ prediksi: { lastPeriod: 1629 } });
 		await run(m);

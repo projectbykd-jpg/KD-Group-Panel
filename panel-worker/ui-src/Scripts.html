@@ -5172,7 +5172,7 @@
     }
 
     // ===== Result: Total Omset / Referal / Menang (dibaca Auto Prediksi dari menu Prediksi admin) =====
-    let omsetState = { rows: [], websites: [], at: 0, loading: false };
+    let omsetState = { rows: [], websites: [], at: 0, loading: false, enabled: true };
     function omsetAllowed() {
       const role = String((currentProfile && currentProfile.role) || '').trim().toUpperCase();
       return (role === 'ADMIN' || role === 'OPERATOR') && menuAllowed('auto-input');
@@ -5188,7 +5188,7 @@
         .withSuccessHandler(res => {
           omsetState.loading = false;
           if (apiFailed(res)) { if (!silent) toast(apiMessage(res)); return; }
-          omsetState = { rows: res.rows || [], websites: res.websites || [], at: Date.now(), loading: false };
+          omsetState = { rows: res.rows || [], websites: res.websites || [], at: Date.now(), loading: false, enabled: res.enabled !== false };
           renderOmsetTable();
         })
         .withFailureHandler(err => { omsetState.loading = false; if (!silent) toast((err && err.message) || 'Gagal memuat omset'); })
@@ -5209,6 +5209,8 @@
       const body = document.getElementById('omsetBody');
       const copy = document.getElementById('omsetCopy');
       if (!box || !body || !copy) return;
+      // Auto Prediksi OFF -> kartu Total Omset tidak tampil sama sekali (saklar di menu Auto Prediksi).
+      if (omsetState.enabled === false) { box.style.display = 'none'; return; }
       box.style.display = 'flex';
       const esc = escapeHtml;
       // Hanya hasil TERAKHIR per website (tanpa riwayat -- riwayat ada di Auto Prediksi > Riwayat Job > Keterangan).
@@ -5955,7 +5957,7 @@
 
     function autoInputToggle(on) {
       google.script.run
-        .withSuccessHandler(res => { if (apiFailed(res)) { toast(apiMessage(res)); return; } toast(on ? 'Auto Prediksi AKTIF' : 'Auto Prediksi dimatikan'); loadAutoInputPage(true); })
+        .withSuccessHandler(res => { if (apiFailed(res)) { toast(apiMessage(res)); return; } toast(on ? 'Auto Prediksi AKTIF' : 'Auto Prediksi dimatikan'); omsetState.enabled = !!on; omsetState.at = 0; loadOmsetTable(false); loadAutoInputPage(true); })
         .withFailureHandler(err => toast((err && err.message) || 'Gagal'))
         .autoInputSetEnabled(currentSessionToken, !!on);
     }
