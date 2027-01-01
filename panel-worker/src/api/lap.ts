@@ -15,6 +15,8 @@ import type { UserProfile } from "../lib/db";
 import {
 	LapCreds,
 	extractPureUsername,
+	lapAddMotionVendors,
+	normMotionCfg,
 	lapAdminSites,
 	lapLoadCreds,
 	lapLoadResultsModules,
@@ -536,6 +538,9 @@ export async function lapMotionVendorImport(env: Env, token: string, startDate: 
 			name: cap(v.name, 60), vendorId: cap(v.vendorId, 40), cat: cap(v.cat, 5),
 			paidRec: cell(v.paidRec), paidAmt: cell(v.paidAmt), createRec: cell(v.createRec), createAmt: cell(v.createAmt),
 		}));
+	// Vendor yang muncul di data Motion tapi belum ada di Setting -> otomatis ditambahkan (aktif) ke daftar Setting.
+	const found = (Array.isArray(d.newVendors) ? (d.newVendors as Rec[]) : []).slice(0, 60).map((v) => ({ i: cap(v.i, 40), n: cap(v.n, 60) }));
+	const added = found.length ? await lapAddMotionVendors(env, s.username, site, found) : [];
 	const toSave: Record<string, unknown[]> = {};
 	if (kind === "deposit") {
 		sum.paidRecords = cell(tot.paidRecords); sum.paidAmount = cell(tot.paidAmount);
@@ -562,9 +567,73 @@ export async function lapMotionVendorImport(env: Env, token: string, startDate: 
 	const detail = (toSave.motionErrDp ?? toSave.motionWdDetail).length;
 	const label = kind === "deposit" ? "deposit" : "withdraw";
 	const where = site ? ` [${siteBrand(site) ?? site}]` : "";
-	await logActivity(env, s.username, "LAP MOTION", `Tarik data ala Apps Script (${label}) ${startDate}..${endDate}${where} — ${fresh.length} baris vendor, ${detail} baris detail${failed ? `, ${failed} halaman gagal` : ""}`, "BERHASIL", "");
-	await recordLapImport(env, s.username, "motion", startDate, endDate, `Apps Script ${label} · ${fresh.length} baris vendor · ${detail} detail${failed ? ` · ${failed} halaman gagal` : ""}`, site);
-	return { success: true, vendors: fresh.length, detail, failed, part: kind, website: site };
+	await logActivity(env, s.username, "LAP MOTION", `Tarik data ala Apps Script (${label}) ${startDate}..${endDate}${where} — ${fresh.length} baris vendor, ${detail} baris detail${failed ? `, ${failed} halaman gagal` : ""}${added.length ? `, +${added.length} vendor baru ke Setting` : ""}`, "BERHASIL", "");
+	await recordLapImport(env, s.username, "motion", startDate, endDate, `Apps Script ${label} · ${fresh.length} baris vendor · ${detail} detail${failed ? ` · ${failed} halaman gagal` : ""}${added.length ? ` · +${added.length} vendor baru` : ""}`, site);
+	return { success: true, vendors: fresh.length, detail, failed, part: kind, website: site, added: added.length, addedNames: added.slice(0, 8).map((v) => v.n) };
+}
+
+// -------------------------------------------------------------------------
+// Tes koneksi SERVER -> Motion (hanya BACA, memakai Token Motion tersimpan di Setting).
+// Menjawab "apakah panel bisa menarik langsung seperti Apps Script?": Apps Script jalan di server Google; Worker di
+// Cloudflare. Tes ini memakai header yang sama dengan Apps Script (Origin, Referer, x-access-token) dan melaporkan apa
+// yang Motion balas, supaya keputusannya berdasarkan bukti (lolos / diblokir WAF), bukan tebakan.
+// -------------------------------------------------------------------------
+const MOTION_ORIGIN = "https://motionv2.com";
+export async function lapMotionServerTest(env: Env, token: string, website: unknown) {
+	const s = await requireSession(env, token, { ignoreMaintenance: true, menu: "lap-motion" });
+	const site = pickSite(s.profile, website);
+	const creds = await lapLoadCreds(env, s.username);
+	const row = site ? (await lapAdminSites(env, s.username, [site]))[0] : undefined;
+	const mt = String(row?.tokenMotion || creds.tokenMotion || "").trim();
+	if (!mt) return { success: false, message: "Token Motion belum diisi di Setting (isi x-access-token lalu SIMPAN)." };
+	const steps: { name: string; status: number | string; ms: number; note: string }[] = [];
+	const call = async (name: string, path: string, referer: string, body?: unknown) => {
+		const t0 = Date.now();
+		try {
+			const r = await fetch(MOTION_ORIGIN + path, {
+				method: body ? "POST" : "GET",
+				headers: { Accept: "application/json, text/plain, */*", Origin: MOTION_ORIGIN, Referer: MOTION_ORIGIN + referer, "x-access-token": mt, ...(body ? { "Content-Type": "application/json" } : {}) },
+				body: body ? JSON.stringify(body) : undefined,
+				signal: AbortSignal.timeout(15000),
+			});
+			const text = (await r.text()).slice(0, 6000);
+			let json: Record<string, unknown> | null = null;
+			try {
+				json = JSON.parse(text) as Record<string, unknown>;
+			} catch { /* bukan JSON: kemungkinan halaman tantangan WAF */ }
+			const waf = /just a moment|attention required|cf-chl|challenge-platform|access denied/i.test(text);
+			const note = json ? (json.success === 1 ? "JSON sukses" : "JSON, success=" + String(json.success ?? "?") + " " + cap(json.message ?? json.status ?? "", 60)) : waf ? "halaman tantangan/blokir WAF" : "bukan JSON (" + cap(text, 60) + ")";
+			steps.push({ name, status: r.status, ms: Date.now() - t0, note });
+			return { status: r.status, json, text, waf };
+		} catch (e) {
+			steps.push({ name, status: "galat", ms: Date.now() - t0, note: cap((e as Error)?.message ?? e, 80) });
+			return null;
+		}
+	};
+	const ses = await call("Sesi token (/api/auth/session)", "/api/auth/session", "/riwayat-pga");
+	let sumOk = false;
+	if (ses?.json?.success === 1) {
+		const cfgGame = (site ? normMotionCfg(row?.motionCfg ?? "").cfg.gameId : "") || normMotionCfg(creds.motionCfg).cfg.gameId;
+		const gameId = cfgGame || /allowed_game[^\]]*?"([a-f0-9]{24})"/.exec(ses.text)?.[1] || "";
+		if (gameId) {
+			const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+			const dep = await call("Total deposit hari ini", "/api/deposit/list/pga", "/riwayat-pga", {
+				page: 0, start: 0, limit: 1, count: 0, filter_game_id: gameId, date1: today + " 00:00:00", date2: today + " 23:59:59",
+				filter_status: "1", filter_by: "0", vendor_id: "", filter_transaction: "", sort: { field: "paid_at", order: "desc" },
+			});
+			sumOk = dep?.json?.success === 1;
+		} else steps.push({ name: "Total deposit hari ini", status: "-", ms: 0, note: "Game ID tidak ketemu (isi Game ID di Setting)" });
+	}
+	const blocked = steps.some((x) => x.note.includes("WAF") || x.status === 403 || x.status === 429 || x.status === 503 || x.status === "galat");
+	const ok = ses?.json?.success === 1 && sumOk;
+	const verdict = ok
+		? "LOLOS: server panel bisa bicara langsung ke Motion dengan token ini."
+		: ses?.json && ses.json.success !== 1
+			? "Motion membalas tetapi menolak token (kedaluwarsa/salah). Salin x-access-token terbaru ke Setting."
+			: blocked
+				? "DIBLOKIR: Motion menolak/menantang trafik dari server panel (WAF). Tarik data tetap lewat skrip Console."
+				: "Belum jelas: lihat rincian langkah.";
+	return { success: true, ok, verdict, steps };
 }
 
 // =========================================================================

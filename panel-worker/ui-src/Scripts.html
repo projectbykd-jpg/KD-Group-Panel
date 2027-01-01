@@ -2322,16 +2322,21 @@
     // ---------- MOTION: TARIK DATA ALA APPS SCRIPT ----------
     // Port dari skrip Google Sheets pemilik. Dijalankan di Console tab Motion (bukan server: Motion sering menolak IP datacenter).
     // Sumber skrip adalah fungsi di bawah (__kdMotionVendorRun) yang di-stringify apa adanya, jadi yang dijalankan persis yang tertulis.
-    //  - Menu RIWAYAT PGA        -> bagian DEPOSIT : ringkasan Paid/Create, rekap per vendor (above/below 100k), Detail Error Deposit
-    //  - Menu RIWAYAT WD PGA / WD REQUEST -> bagian WITHDRAW: ringkasan WD, rekap per vendor (by create/paid), Detail Withdraw PGA
-    // Aturan Detail Error Deposit sama dengan Apps Script: Pending/belum Paid, atau Beda Tanggal (create != paid atau di luar periode).
+    // SEKALI JALAN menarik Deposit DAN Withdraw (seperti Apps Script): tiap request membawa Referer menu yang benar
+    // (RIWAYAT PGA / RIWAYAT WD PGA), jadi tidak perlu berpindah menu. Bila satu bagian ditolak Motion, bagian itu dilewati dengan
+    // pesan jelas dan data lamanya tidak ditimpa.
+    //  - Ringkasan, Total Below/Above 100K, Detail Pending/Error Deposit (aturan Apps Script: belum Paid atau beda tanggal)
+    //  - Rekap per vendor: HANYA vendor yang benar-benar punya transaksi (dicari dari detail), bukan semua vendor di daftar
+    //  - Vendor yang muncul di data Motion tapi belum ada di Setting dikirim sebagai vendor baru (ditambahkan otomatis ke Setting)
     async function __kdMotionVendorRun(C) {
       const origTitle = document.title;
+      let box = null;
+      const say = m => { document.title = '[' + m + '] MOTION'; if (box) box.textContent = 'KD Panel \u00b7 ' + m; };
       try {
         const O = location.origin;
         if (!/motionv2/i.test(O)) { alert('Buka skrip ini di TAB MOTION (motionv2.com), bukan di sini.'); return; }
-        const isWd = /withdraw|\/wd/i.test(location.pathname);
-        const all = C.vendors || [], list = all.filter(v => v.a !== false); // hanya vendor AKTIF yang ditarik
+        const all = C.vendors || [], inList = {}; all.forEach(v => { inList[v.i] = v; });
+        const active = all.filter(v => v.a !== false);
         const isJwt = x => typeof x === 'string' && /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(x);
         const findToken = () => { try { for (const st of [localStorage, sessionStorage]) for (let i = 0; i < st.length; i++) {
           const v = st.getItem(st.key(i)); if (isJwt(v)) return v;
@@ -2342,11 +2347,16 @@
         const sd = prompt('Tanggal MULAI (YYYY-MM-DD)', today(new Date())); if (!sd) return;
         const ed = prompt('Tanggal AKHIR (YYYY-MM-DD)', sd); if (!ed) return;
         const d1 = sd + ' 00:00:00', d2 = ed + ' 23:59:59';
+        box = document.createElement('div');
+        box.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:2147483647;background:#0f172a;color:#e2e8f0;padding:8px 12px;border:1px solid #22d3ee;border-radius:8px;font:12px/1.4 system-ui,sans-serif;max-width:70vw';
+        document.body.appendChild(box);
         const H = { 'content-type': 'application/json', 'accept': 'application/json, text/plain, */*', 'x-access-token': MT };
+        const REF = { dep: '/riwayat-pga', wd: '/riwayat-withdraw-pga' };
         const fetchTO = async (url, opts, ms) => { const ac = new AbortController(), to = setTimeout(() => ac.abort(), ms); try { return await fetch(url, { ...opts, signal: ac.signal }); } finally { clearTimeout(to); } };
+        const post = (rq, ms) => fetchTO(O + rq.url, { method: 'POST', credentials: 'include', headers: H, referrer: REF[rq.ref], body: JSON.stringify(rq.body) }, ms);
         const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-        // 1) Game ID otomatis dari sesi token (/api/auth/session, sama dengan Apps Script); cadangan: isian Setting.
+        // Game ID otomatis dari sesi token (/api/auth/session, sama dengan Apps Script); cadangan: isian Setting.
         const pickId = g => typeof g === 'string' ? g : (g && (g.game_id || g._id || g.id)) || null;
         const findGame = j => {
           const d = (j && (j.data || j.result)) || j || {};
@@ -2361,34 +2371,21 @@
           return null; };
         let gameId = C.gameId || '';
         if (!gameId) {
-          try { const r = await fetchTO(O + '/api/auth/session', { method: 'GET', credentials: 'include', headers: H }, 30000);
+          say('Mencari Game ID');
+          try { const r = await fetchTO(O + '/api/auth/session', { method: 'GET', credentials: 'include', headers: H, referrer: REF.dep }, 30000);
             if (r.ok) { const j = await r.json(); if (j && j.success === 0) { alert('Token tidak valid / expired: ' + (j.message || j.status || 'auth gagal')); return; } gameId = findGame(j) || ''; } } catch (e) {}
         }
         if (!gameId) { alert('Game ID tidak ketemu otomatis. Isi "Game ID Motion" di menu Setting (Vendor Motion), lalu jalankan lagi.'); return; }
-        if (!list.length) { alert('Belum ada vendor AKTIF. Isi tabel Vendor Motion di Setting > Motion (atau klik "Isi dari daftar bawaan"), simpan, lalu salin skrip lagi.'); return; }
-        console.log('%cTarik data ala Apps Script | game ' + gameId + ' | ' + (isWd ? 'WITHDRAW' : 'DEPOSIT') + ' | ' + sd + ' -> ' + ed, 'color:#0ff;font-weight:bold');
+        if (!active.length) { alert('Belum ada vendor AKTIF. Isi tabel Vendor Motion di Setting > Motion (atau klik "Isi dari daftar bawaan"), simpan, lalu salin skrip lagi.'); return; }
 
-        // 2) Ringkasan + rekap per vendor (limit 1: hanya butuh total dari data_optional) -- body sama dengan Apps Script.
-        const dep = (fb, vid, tx, sf) => ({ url: '/api/deposit/list/pga', body: { page: 0, start: 0, limit: 1, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: fb, vendor_id: vid, filter_transaction: tx, sort: { field: sf, order: 'desc' } } });
-        const wdq = (fb, vid) => ({ url: '/api/withdraw/list/pga', body: { page: 0, start: 0, limit: 20, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: fb, vendor_id: vid } });
-        const reqs = [], meta = [];
-        const CATS = [['below', 'below 100k'], ['above', 'above 100k']];
-        if (!isWd) {
-          reqs.push(dep('0', '', '', 'paid_at')); meta.push({ t: 'paid' });
-          reqs.push(dep('1', '', '', 'created_at')); meta.push({ t: 'create' });
-          CATS.forEach(([c, tx]) => { reqs.push(dep('0', '', tx, 'paid_at')); meta.push({ t: 'cat', c }); });
-          list.forEach((v, i) => CATS.forEach(([c, tx], k) => {
-            reqs.push(dep('0', v.i, tx, 'paid_at')); meta.push({ t: 'vp', r: i * 2 + k });
-            reqs.push(dep('1', v.i, tx, 'created_at')); meta.push({ t: 'vc', r: i * 2 + k }); }));
-        } else {
-          reqs.push(wdq('0', '')); meta.push({ t: 'wd' });
-          list.forEach((v, i) => { reqs.push(wdq('0', v.i)); meta.push({ t: 'vp', r: i }); reqs.push(wdq('1', v.i)); meta.push({ t: 'vc', r: i }); });
-        }
+        const dep = (fb, vid, tx, sf) => ({ ref: 'dep', url: '/api/deposit/list/pga', body: { page: 0, start: 0, limit: 1, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: fb, vendor_id: vid, filter_transaction: tx, sort: { field: sf, order: 'desc' } } });
+        const wdq = (fb, vid) => ({ ref: 'wd', url: '/api/withdraw/list/pga', body: { page: 0, start: 0, limit: 20, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: fb, vendor_id: vid } });
+        // Satu request ringkasan (limit kecil: hanya butuh total dari data_optional) -- 3 percobaan; galat tampil apa adanya ("Err 403", "Timeout"), bukan 0.
         const one = async rq => {
           for (let a = 0; a < 3; a++) {
             try {
-              const r = await fetchTO(O + rq.url, { method: 'POST', credentials: 'include', headers: H, body: JSON.stringify(rq.body) }, 60000);
-              if (r.status === 401 || r.status === 403) return { records: 'Err ' + r.status, amount: 'Err ' + r.status, fatal: true };
+              const r = await post(rq, 60000);
+              if (r.status === 401 || r.status === 403) return { records: 'Err ' + r.status, amount: 'Err ' + r.status };
               if (!r.ok) { if (a < 2) { await sleep(800); continue; } return { records: 'Err ' + r.status, amount: 'Err ' + r.status }; }
               const j = await r.json();
               if (j.success !== 1) { const m = String(j.message || j.msg || j.status || 'Err').slice(0, 40); return { records: m, amount: m }; }
@@ -2402,31 +2399,26 @@
             } catch (e) { if (a === 2) { const m = (e && e.name === 'AbortError') ? 'Timeout' : 'Err'; return { records: m, amount: m }; } await sleep(800); }
           }
         };
-        const res = new Array(reqs.length);
-        for (let i = 0; i < reqs.length; i += 6) {
-          const part = await Promise.all(reqs.slice(i, i + 6).map(one));
-          part.forEach((x, k) => { res[i + k] = x; });
-          document.title = '[Ringkasan ' + Math.min(i + 6, reqs.length) + '/' + reqs.length + '] MOTION';
-          if (part.some(x => x && x.fatal)) { alert('Motion menolak token (401/403). Salin ulang x-access-token terbaru ke Setting, atau login ulang di tab Motion.'); document.title = origTitle; return; }
-        }
-        const total = {};
-        const vendors = isWd ? list.map(v => ({ name: v.n, vendorId: v.i, cat: 'wd' })) : list.flatMap(v => CATS.map(([c]) => ({ name: v.n, vendorId: v.i, cat: c })));
-        meta.forEach((m, k) => { const r = res[k] || { records: 'Err', amount: 'Err' };
-          if (m.t === 'paid') { total.paidRecords = r.records; total.paidAmount = r.amount; }
-          else if (m.t === 'create') { total.createRecords = r.records; total.createAmount = r.amount; }
-          else if (m.t === 'cat') { total[m.c + 'Records'] = r.records; total[m.c + 'Amount'] = r.amount; }
-          else if (m.t === 'wd') { total.wdRecords = r.records; total.wdAmount = r.amount; }
-          else if (m.t === 'vp') { vendors[m.r].paidRec = r.records; vendors[m.r].paidAmt = r.amount; }
-          else if (m.t === 'vc') { vendors[m.r].createRec = r.records; vendors[m.r].createAmt = r.amount; } });
+        const many = async (reqs, label) => {
+          const res = new Array(reqs.length);
+          for (let i = 0; i < reqs.length; i += 6) {
+            const part = await Promise.all(reqs.slice(i, i + 6).map(one));
+            part.forEach((x, k) => { res[i + k] = x; });
+            say(label + ' ' + Math.min(i + 6, reqs.length) + '/' + reqs.length);
+          }
+          return res;
+        };
+        const isNum = x => typeof x === 'number';
+        const nz = x => !isNum(x) || x !== 0; // galat (teks) dianggap "ada hasil" supaya terlihat, bukan disembunyikan
 
-        // 3) Detail (halaman demi halaman, 100 baris, 5 halaman paralel). Halaman yang gagal DIHITUNG & dilaporkan, bukan diam-diam dilewati.
+        // Detail halaman demi halaman (100 baris, 5 halaman paralel). Halaman yang gagal DIHITUNG & dilaporkan.
         const PS = 100, pagesOf = n => Math.ceil((Number(n) || 0) / PS);
-        const vmap = {}; (C.vmap || []).forEach(v => { vmap[v[0]] = v[1]; }); all.forEach(v => { if (!vmap[v.i]) vmap[v.i] = v.n; });
-        const detailOne = async (path, body) => {
+        const vmap = {}; (C.vmap || []).forEach(v => { vmap[v[0]] = v[1]; }); all.forEach(v => { vmap[v.i] = v.n; });
+        const detailOne = async (rq) => {
           for (let a = 0; a < 3; a++) {
             try {
-              const r = await fetchTO(O + path, { method: 'POST', credentials: 'include', headers: H, body: JSON.stringify(body) }, 90000);
-              if (r.status === 401 || r.status === 403) throw new Error('Motion menolak token (401/403) saat menarik detail.');
+              const r = await post(rq, 90000);
+              if (r.status === 401 || r.status === 403) throw new Error('Motion menolak token (' + r.status + ') saat menarik detail.');
               if (!r.ok) { await sleep(800); continue; }
               const j = await r.json(); if (j.success !== 1) { await sleep(800); continue; }
               return Array.isArray(j.data) ? j.data : ((j.data && Array.isArray(j.data.data)) ? j.data.data : []);
@@ -2434,52 +2426,101 @@
           }
           return null;
         };
-        const pullPages = async (path, mk, pages, label) => {
+        const pullPages = async (mk, pages, label) => {
           const out = []; let failed = 0;
           for (let i = 0; i < pages; i += 5) {
             const idx = []; for (let p = i; p < Math.min(i + 5, pages); p++) idx.push(p);
-            const rs = await Promise.all(idx.map(p => detailOne(path, mk(p))));
+            const rs = await Promise.all(idx.map(p => detailOne(mk(p))));
             rs.forEach(r => { if (r === null) failed++; else out.push(...r); });
-            document.title = '[' + label + ' hal ' + Math.min(i + 5, pages) + '/' + pages + ' \u00b7 ' + out.length + ' baris] MOTION';
+            say(label + ' hal ' + Math.min(i + 5, pages) + '/' + pages + ' \u00b7 ' + out.length + ' baris');
           }
           return { rows: out, failed };
         };
-        let failedPages = 0; const data = { gameId, total, vendors };
-        if (!isWd) {
-          const mk = (fb, sf) => p => ({ page: p, start: p * PS, limit: PS, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: fb, vendor_id: '', filter_transaction: '', sort: { field: sf, order: 'desc' } });
-          const seen = {}, errRows = [];
-          const classify = items => { for (const it of items) {
-            const ref = it.reference_no || it.invoice_no || (it.user + '_' + it.created_at); if (seen[ref]) continue;
-            const createdAt = String(it.created_at || '').trim(), paidAt = String(it.paid_at || '').trim();
-            const cDate = createdAt.substring(0, 10), pDate = paidAt.substring(0, 10);
-            let note = '';
-            if (!paidAt || it.paid_status != 1) note = 'Pending / Belum Paid';
-            else if (cDate < sd || cDate > ed || pDate < sd || pDate > ed || cDate !== pDate) note = 'Beda Tanggal (' + cDate + ' vs ' + pDate + ')';
-            if (note) { seen[ref] = true; errRows.push({ vendor: it.vendor_name || vmap[it.vendor_id] || it.merchant_name || '-', user: it.user || '-', refNo: it.reference_no || it.invoice_no || '-', amount: Number(it.amount || it.net_amount || 0), createdAt: createdAt || '-', paidAt: paidAt || '-', note }); } } };
+        const vidOk = id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(id);
+        const noteSeen = (seen, it) => { const id = String(it.vendor_id || '').trim(); if (!vidOk(id)) return; const nm = String(it.vendor_name || it.merchant_name || '').trim(); if (seen[id] === undefined || (!seen[id] && nm)) seen[id] = nm; };
+        // Vendor yang ditanyakan: vendor AKTIF yang punya transaksi + vendor BARU yang baru muncul di data. Bila data tidak memuat vendor_id, semua vendor aktif.
+        const pickVendors = seen => {
+          const ids = Object.keys(seen);
+          const q = active.filter(v => !ids.length || seen[v.i] !== undefined).map(v => ({ n: v.n, i: v.i }));
+          const fresh = ids.filter(i => !inList[i]).map(i => ({ i, n: seen[i] || ('Vendor ' + i.slice(-6)) }));
+          fresh.forEach(v => q.push({ n: v.n, i: v.i }));
+          return { q, fresh };
+        };
+        const send = async (part, data) => {
+          const x = await fetchTO(C.panel + '/api', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'lapMotionVendorImport', token: C.token, startDate: sd, endDate: ed, website: C.site, part, data }) }, 60000);
+          return x.json();
+        };
+        const report = [];
+        const CATS = [['below', 'below 100k'], ['above', 'above 100k']];
+
+        // ---------------- DEPOSIT ----------------
+        const runDeposit = async () => {
+          say('Deposit: ringkasan');
+          const rs = await Promise.all([dep('0', '', '', 'paid_at'), dep('1', '', '', 'created_at'), dep('0', '', 'below 100k', 'paid_at'), dep('0', '', 'above 100k', 'paid_at')].map(one));
+          if (!isNum(rs[0].records) && !isNum(rs[1].records)) return 'DEPOSIT dilewati: Motion membalas "' + rs[0].records + '". Token kedaluwarsa, atau buka menu RIWAYAT PGA lalu jalankan lagi. Data lama tidak ditimpa.';
+          const total = { paidRecords: rs[0].records, paidAmount: rs[0].amount, createRecords: rs[1].records, createAmount: rs[1].amount, belowRecords: rs[2].records, belowAmount: rs[2].amount, aboveRecords: rs[3].records, aboveAmount: rs[3].amount };
+          let failedPages = 0; const seen = {}, seenRef = {}, errRows = [];
+          const mk = (fb, sf) => pg => ({ ref: 'dep', url: '/api/deposit/list/pga', body: { page: pg, start: pg * PS, limit: PS, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: fb, vendor_id: '', filter_transaction: '', sort: { field: sf, order: 'desc' } } });
           for (const [ph, fb, sf, n] of [['paid', '0', 'paid_at', total.paidRecords], ['create', '1', 'created_at', total.createRecords]]) {
-            const r = await pullPages('/api/deposit/list/pga', mk(fb, sf), pagesOf(n), 'Deposit ' + ph); failedPages += r.failed; classify(r.rows); }
-          data.errRows = errRows;
-        } else {
-          const mk = p => ({ page: p, start: p * PS, limit: PS, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: '0', vendor_id: '' });
-          const r = await pullPages('/api/withdraw/list/pga', mk, pagesOf(total.wdRecords), 'Withdraw'); failedPages += r.failed;
-          const seen = {}, wdRows = [];
-          r.rows.forEach((it, j) => { const ref = it.reference_no || it.unique_id || (it.created_at + '_' + j); if (seen[ref]) return; seen[ref] = true;
+            const r = await pullPages(mk(fb, sf), pagesOf(n), 'Deposit ' + ph); failedPages += r.failed;
+            for (const it of r.rows) {
+              noteSeen(seen, it);
+              const ref = it.reference_no || it.invoice_no || (it.user + '_' + it.created_at); if (seenRef[ref]) continue;
+              const createdAt = String(it.created_at || '').trim(), paidAt = String(it.paid_at || '').trim();
+              const cDate = createdAt.substring(0, 10), pDate = paidAt.substring(0, 10);
+              let note = '';
+              if (!paidAt || it.paid_status != 1) note = 'Pending / Belum Paid';
+              else if (cDate < sd || cDate > ed || pDate < sd || pDate > ed || cDate !== pDate) note = 'Beda Tanggal (' + cDate + ' vs ' + pDate + ')';
+              if (note) { seenRef[ref] = true; errRows.push({ vendor: it.vendor_name || vmap[it.vendor_id] || seen[it.vendor_id] || it.merchant_name || '-', user: it.user || '-', refNo: it.reference_no || it.invoice_no || '-', amount: Number(it.amount || it.net_amount || 0), createdAt: createdAt || '-', paidAt: paidAt || '-', note }); }
+            }
+          }
+          const { q, fresh } = pickVendors(seen);
+          const reqs = [], meta = [];
+          q.forEach((v, i) => CATS.forEach(([c, tx], k) => { reqs.push(dep('0', v.i, tx, 'paid_at')); meta.push({ r: i * 2 + k, f: 'p' }); reqs.push(dep('1', v.i, tx, 'created_at')); meta.push({ r: i * 2 + k, f: 'c' }); }));
+          const res = await many(reqs, 'Deposit vendor');
+          const rows = q.flatMap(v => CATS.map(([c]) => ({ name: v.n, vendorId: v.i, cat: c })));
+          meta.forEach((m, k) => { const r = res[k] || { records: 'Err', amount: 'Err' }; if (m.f === 'p') { rows[m.r].paidRec = r.records; rows[m.r].paidAmt = r.amount; } else { rows[m.r].createRec = r.records; rows[m.r].createAmt = r.amount; } });
+          const vendors = rows.filter(r => nz(r.paidRec) || nz(r.paidAmt) || nz(r.createRec) || nz(r.createAmt));
+          const jr = await send('deposit', { gameId, total, vendors, errRows, failedPages, newVendors: fresh });
+          if (!jr.success) return 'DEPOSIT gagal dikirim ke panel: ' + (jr.message || '?');
+          return 'DEPOSIT OK \u00b7 ' + jr.vendors + ' baris vendor \u00b7 ' + jr.detail + ' error/beda tanggal' + (jr.failed ? ' \u00b7 ' + jr.failed + ' halaman gagal (jalankan ulang)' : '') + (jr.added ? ' \u00b7 +' + jr.added + ' vendor baru di Setting' : '');
+        };
+
+        // ---------------- WITHDRAW ----------------
+        const runWithdraw = async () => {
+          say('Withdraw: ringkasan');
+          const t = await one(wdq('0', ''));
+          if (!isNum(t.records)) return 'WITHDRAW dilewati: Motion membalas "' + t.records + '". Token kedaluwarsa, atau buka menu RIWAYAT WD PGA lalu jalankan lagi. Data lama tidak ditimpa.';
+          const total = { wdRecords: t.records, wdAmount: t.amount };
+          const mk = pg => ({ ref: 'wd', url: '/api/withdraw/list/pga', body: { page: pg, start: pg * PS, limit: PS, count: 0, filter_game_id: gameId, date1: d1, date2: d2, filter_status: '1', filter_by: '0', vendor_id: '' } });
+          const r = await pullPages(mk, pagesOf(total.wdRecords), 'Withdraw');
+          const seen = {}, seenRef = {}, wdRows = [];
+          r.rows.forEach((it, j) => { noteSeen(seen, it); const ref = it.reference_no || it.unique_id || (it.created_at + '_' + j); if (seenRef[ref]) return; seenRef[ref] = true;
             const cust = it.customer || {}, desc = String(it.description || '').trim();
             const payoutAt = String(it.payout_at || '').trim(), st = it.payout_description || (it.payout_status == 1 ? 'SUCCESS' : 'PENDING');
-            wdRows.push({ vendor: it.vendor_name || vmap[it.vendor_id] || it.merchant_name || '-', user: desc ? desc.split(/\s+/)[0] : (it.user || it.username || it.user_id || it.unique_id || '-'), refNo: it.reference_no || it.unique_id || '-',
+            wdRows.push({ vendor: it.vendor_name || vmap[it.vendor_id] || seen[it.vendor_id] || it.merchant_name || '-', user: desc ? desc.split(/\s+/)[0] : (it.user || it.username || it.user_id || it.unique_id || '-'), refNo: it.reference_no || it.unique_id || '-',
               bank: cust.bank_name || '-', rekNo: cust.bank_account_number ? String(cust.bank_account_number) : '-', rekName: cust.bank_account_name || cust.name || '-',
               amount: Number(it.amount || it.payout_amount || 0), createdAt: String(it.created_at || '-').trim(), payout: payoutAt ? (payoutAt + ' - ' + st) : st }); });
-          data.wdRows = wdRows;
-        }
-        data.failedPages = failedPages;
-        console.table(vendors);
+          const { q, fresh } = pickVendors(seen);
+          const reqs = [], meta = [];
+          q.forEach((v, i) => { reqs.push(wdq('0', v.i)); meta.push({ r: i, f: 'p' }); reqs.push(wdq('1', v.i)); meta.push({ r: i, f: 'c' }); });
+          const res = await many(reqs, 'Withdraw vendor');
+          const rows = q.map(v => ({ name: v.n, vendorId: v.i, cat: 'wd' }));
+          meta.forEach((m, k) => { const x = res[k] || { records: 'Err', amount: 'Err' }; if (m.f === 'p') { rows[m.r].paidRec = x.records; rows[m.r].paidAmt = x.amount; } else { rows[m.r].createRec = x.records; rows[m.r].createAmt = x.amount; } });
+          const vendors = rows.filter(x => nz(x.paidRec) || nz(x.paidAmt) || nz(x.createRec) || nz(x.createAmt));
+          const jr = await send('withdraw', { gameId, total, vendors, wdRows, failedPages: r.failed, newVendors: fresh });
+          if (!jr.success) return 'WITHDRAW gagal dikirim ke panel: ' + (jr.message || '?');
+          return 'WITHDRAW OK \u00b7 ' + jr.vendors + ' baris vendor \u00b7 ' + jr.detail + ' baris detail' + (jr.failed ? ' \u00b7 ' + jr.failed + ' halaman gagal (jalankan ulang)' : '') + (jr.added ? ' \u00b7 +' + jr.added + ' vendor baru di Setting' : '');
+        };
 
-        // 4) Kirim ke panel.
-        document.title = origTitle;
-        const x = await fetchTO(C.panel + '/api', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'lapMotionVendorImport', token: C.token, startDate: sd, endDate: ed, website: C.site, part: isWd ? 'withdraw' : 'deposit', data }) }, 60000);
-        const jr = await x.json(); console.log(jr);
-        alert(jr.success ? ('Motion (' + (isWd ? 'Withdraw' : 'Deposit') + ') terkirim ke panel OK\n' + jr.vendors + ' baris vendor \u00b7 ' + jr.detail + ' baris detail' + (jr.failed ? '\nPERHATIAN: ' + jr.failed + ' halaman detail gagal diambil (jalankan ulang).' : '') + '\n\nBuka panel -> Lap Motion -> Muat Ulang.') : ('Gagal: ' + (jr.message || '?')));
-      } catch (e) { document.title = origTitle; alert('Gagal: ' + ((e && e.message) || e)); console.error(e); }
+        console.log('%cTarik data ala Apps Script | game ' + gameId + ' | ' + sd + ' -> ' + ed + ' | vendor aktif ' + active.length, 'color:#0ff;font-weight:bold');
+        for (const [name, fn] of [['Deposit', runDeposit], ['Withdraw', runWithdraw]]) {
+          try { report.push(await fn()); } catch (e) { report.push(name.toUpperCase() + ' GAGAL (tahap: ' + document.title.replace(/ MOTION$/, '').replace(/^\[/, '').replace(/\]$/, '') + '): ' + ((e && e.message) || e)); console.error(e); }
+        }
+        box.remove(); box = null; document.title = origTitle;
+        console.log(report.join('\n'));
+        alert(report.join('\n\n') + '\n\nBuka panel -> Lap Motion -> Muat Ulang.');
+      } catch (e) { if (box) box.remove(); document.title = origTitle; alert('Gagal: ' + ((e && e.message) || e)); console.error(e); }
     }
     function lapMotionVendorScript() {
       const m = lapMotionSiteCfg();
@@ -2487,11 +2528,18 @@
       return '(' + __kdMotionVendorRun.toString() + ')(' + JSON.stringify(cfg) + ');';
     }
     function lapMotionVendorCopy() {
+      // Selalu ambil konfigurasi terbaru dari database (vendor baru yang ditambahkan otomatis ikut terbawa).
+      google.script.run.withSuccessHandler(res => {
+        if (res && res.success) lapConfig = res.config || {};
+        lapMotionVendorCopyNow();
+      }).withFailureHandler(() => lapMotionVendorCopyNow()).lapGetConfig(currentSessionToken);
+    }
+    function lapMotionVendorCopyNow() {
       const code = lapMotionVendorScript();
-      const done = () => toast('Skrip disalin. Buka RIWAYAT PGA (deposit) atau RIWAYAT WD PGA (withdraw) di tab Motion, F12 > Console, tempel, Enter.');
+      const done = () => toast('Skrip disalin. Buka tab Motion (sudah login), F12 > Console, tempel, Enter. Deposit dan Withdraw ditarik sekaligus.');
       navigator.clipboard.writeText(code).then(done).catch(() => {
         const ta = document.getElementById('lapMotionCodeVendor');
-        if (ta) { document.getElementById('lapMotionCodeWrap').hidden = false; ta.focus(); ta.select(); try { document.execCommand('copy'); done(); } catch (e) { toast('Salin manual dari kotak skrip'); } }
+        if (ta) { document.getElementById('lapMotionCodeWrapNew').hidden = false; ta.focus(); ta.select(); try { document.execCommand('copy'); done(); } catch (e) { toast('Salin manual dari kotak skrip'); } }
       });
     }
     function lapMotionCopyScript(mode) {
@@ -2860,6 +2908,18 @@
       }).withFailureHandler(e => toast('Gagal menghapus: ' + ((e && e.message) || e))).wdListedRemove(currentSessionToken, id);
     }
 
+    // Baris vendor ditampilkan hanya bila ada hasil: angka bukan 0, atau pesan galat dari Motion (galat tidak boleh tersembunyi).
+    function lapVendorHasResult(r) { return ['paidRec', 'paidAmt', 'createRec', 'createAmt'].some(k => typeof r[k] !== 'number' ? (r[k] != null && r[k] !== '') : r[k] !== 0); }
+    // Tes koneksi server panel -> Motion (baca saja), supaya "bisa tarik langsung dari server?" dijawab dengan bukti.
+    function lapMotionServerTest() {
+      const out = document.getElementById('lapMotionServerTestOut'); if (!out) return;
+      out.hidden = false; out.textContent = 'Menguji koneksi server ke Motion...';
+      google.script.run.withSuccessHandler(res => {
+        if (!res || !res.success) { out.textContent = (res && res.message) || 'Gagal menjalankan tes.'; return; }
+        out.innerHTML = '<div class="font-bold ' + (res.ok ? 'text-emerald-300' : 'text-amber-300') + '">' + escapeHtml(res.verdict) + '</div>' +
+          (res.steps || []).map(x => '<div class="text-[10px] text-slate-400">' + escapeHtml(x.name) + ' \u00b7 ' + escapeHtml(String(x.status)) + ' \u00b7 ' + x.ms + ' ms \u00b7 ' + escapeHtml(x.note) + '</div>').join('');
+      }).withFailureHandler(() => { out.textContent = 'Gagal menjalankan tes (server).'; }).lapMotionServerTest(currentSessionToken, lapCurSite());
+    }
     function lapRenderMotion(host) {
       const meta = (lapResults._motionMeta && lapResults._motionMeta[0]) || {};
       const sm = meta.summary || {};
@@ -2870,7 +2930,7 @@
       const codeWd = lapMotionConsoleScript('withdraw');
       const codeVendor = lapMotionVendorScript();
       const api = (lapResults.motionApiSum && lapResults.motionApiSum[0]) || {};
-      const vrows = lapResults.motionVendor || [], vDep = vrows.filter(r => r.cat === 'below' || r.cat === 'above'), vWd = vrows.filter(r => r.cat === 'wd'), errDp = lapResults.motionErrDp || [], wdDet = lapResults.motionWdDetail || [];
+      const vrows = lapResults.motionVendor || [], vDep = vrows.filter(r => (r.cat === 'below' || r.cat === 'above') && lapVendorHasResult(r)), vWd = vrows.filter(r => r.cat === 'wd' && lapVendorHasResult(r)), errDp = lapResults.motionErrDp || [], wdDet = lapResults.motionWdDetail || [];
       // Angka dari Motion atau pesan galat singkatnya ("Err 403", "Timeout"): galat tampil apa adanya, tidak disamarkan jadi 0.
       const vfmt = v => typeof v === 'number' ? lapFmt(v) : (v == null || v === '' ? '—' : escapeHtml(v));
       const hasOld = !!(Object.keys(sm).length || dp.length || pe.length || wd.length), hasNew = !!(api.paidRecords !== undefined || api.wdRecords !== undefined || vrows.length || errDp.length || wdDet.length);
@@ -2882,58 +2942,29 @@
       const sharedMods = Array.isArray(lapResults._motionShared) ? lapResults._motionShared : [];
       const sharedLabel = { _motionMeta: 'ringkasan', motionDpPga: 'Deposit', motionPendingError: 'Pending/Error', motionWd: 'Withdraw' };
       const sharedNote = curSite && sharedMods.length ? `<div class="callout callout-warn mt-2"><i class="fa-solid fa-layer-group"></i><span>${escapeHtml(sharedMods.map(m => sharedLabel[m] || m).join(', '))} di bawah masih <b>gabungan semua website</b> (data lama, atau ada baris Motion yang websitenya tidak terbaca). Jalankan skrip lagi untuk tanggal itu; bila tetap gabungan, isi <b>Vendor ID Motion per website</b> di Setting.</span></div>` : '';
-      host.innerHTML = lapHeaderCard('fa-bolt-lightning', 'Lap Motion' + (curSite && sites.length > 1 ? ' · ' + escapeHtml(curSite.brand) : ''), 'Motion DP PGA · PGA Pending/Error · PGA Withdraw', `
+      host.innerHTML = lapHeaderCard('fa-bolt-lightning', 'Lap Motion' + (curSite && sites.length > 1 ? ' · ' + escapeHtml(curSite.brand) : ''), 'Ringkasan · Vendor Deposit/Withdraw · Detail Pending/Error · tarik data cara Apps Script', `
         ${lapSiteBarHtml()}
-        ${sharedNote}
         ${lapJobsCardHtml('motion')}
-        <div class="glass-inner rounded-2xl p-4 border border-amber-500/20 text-[11px] text-slate-300 leading-relaxed">
-          <div class="font-bold text-amber-300 mb-1"><i class="fa-solid fa-shield-halved mr-1"></i>Motion kadang menolak trafik server</div>
-          <details class="lap-help"><summary>Lihat cara pakai</summary>
-          motionv2.com sesekali menantang/menolak request dari Worker (WAF) -- hasilnya data bisa muncul 0 padahal aslinya ada.
-          Tarik data Motion sekarang lewat <b>Console</b> tab Motion (browser asli, bukan server), sama seperti Lap Mozart --
-          Deposit &amp; Withdraw pakai <b>2 skrip terpisah</b> (endpoint deposit cuma mau nyaut kalau dibuka dari menu <b>RIWAYAT PGA</b>,
-          endpoint withdraw dari menu <b>WD REQUEST</b>/<b>RIWAYAT WD PGA</b>):
-          <ol class="list-decimal ml-4 mt-1.5 space-y-1">
-            <li>Buka tab <b>Motion</b> (motionv2.com), pastikan sudah login.</li>
-            <li>Untuk DEPOSIT: buka menu <b>RIWAYAT PGA</b> → klik <b>Salin Skrip Deposit</b> di bawah.</li>
-            <li>Untuk WITHDRAW: buka menu <b>WD REQUEST</b> (atau RIWAYAT WD PGA) → klik <b>Salin Skrip Withdraw</b>.</li>
-            <li>Tekan <b>F12</b> → tab <b>Console</b>. (Pertama kali Chrome minta ketik <code>allow pasting</code> lalu Enter.)</li>
-            <li>Tempel (Ctrl+V) → <b>Enter</b> → isi tanggal → tunggu muncul “terkirim ke panel OK”.</li>
-            <li>Boleh dijalankan salah satu dulu (mis. Withdraw saja) — yang belum dijalankan tetap simpan data lama, tidak ketimpa kosong.</li>
-            <li>Balik ke sini → <b>Muat Ulang</b>.</li>
-            <li><b>Tarik Data (cara Apps Script)</b>: isi tabel <b>Vendor Motion</b> (nama, ID, status) di <b>Setting › Motion</b>, klik <b>Salin Skrip Tarik Data</b>, jalankan di RIWAYAT PGA (bagian Deposit) dan di RIWAYAT WD PGA (bagian Withdraw) — satu skrip, dipilih otomatis menurut menu yang dibuka. Hasil sama seperti sheet: Ringkasan Transaksi, Total Below-Above, Vendor Deposit/Withdraw, Detail Pending/Error, Detail Withdraw PGA.</li>
-          </ol></details>
+        <div class="glass-inner rounded-2xl p-4 border border-cyan-500/25 text-[11px] text-slate-300 leading-relaxed">
+          <div class="font-bold text-cyan-300 mb-1"><i class="fa-solid fa-table-list mr-1"></i>Tarik data cara Apps Script</div>
+          <ol class="list-decimal ml-4 space-y-1">
+            <li>Setting › Motion: isi tabel <b>Vendor Motion</b> (nama, ID, status), klik SIMPAN.</li>
+            <li>Klik <b>Salin Skrip Tarik Data</b>. Buka tab <b>Motion</b> yang sudah login (menu mana saja), <b>F12</b> › <b>Console</b> › tempel › Enter › isi tanggal.</li>
+            <li>Skrip menarik <b>Deposit dan Withdraw sekaligus</b> dan hanya menampilkan vendor yang punya transaksi. Vendor baru di Motion otomatis masuk ke Setting. Selesai: <b>Muat Ulang</b>.</li>
+          </ol>
+          <div class="text-[10px] text-slate-400 mt-1.5">Bila satu bagian ditolak Motion, bagian itu dilewati dengan pesan jelas dan data lamanya tidak ditimpa; buka menu RIWAYAT PGA / RIWAYAT WD PGA lalu jalankan lagi.</div>
           <div class="flex flex-wrap gap-2 mt-3">
-            <button onclick="lapMotionVendorCopy()" class="bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-extrabold px-4 py-2 rounded-xl text-xs" title="Cara Apps Script: ringkasan + rekap vendor + detail (RIWAYAT PGA = deposit, RIWAYAT WD PGA = withdraw)"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Tarik Data</button>
+            <button onclick="lapMotionVendorCopy()" class="bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-extrabold px-4 py-2 rounded-xl text-xs"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Tarik Data</button>
             <button onclick="lapRefresh('lap-motion')" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-solid fa-rotate mr-1"></i>Muat Ulang</button>
-            <button onclick="document.getElementById('lapMotionCodeWrap').hidden=!document.getElementById('lapMotionCodeWrap').hidden" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-solid fa-code mr-1"></i>Lihat Skrip</button>
+            <button onclick="lapMotionServerTest()" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold" title="Hanya baca: apakah server panel boleh bicara langsung ke Motion dengan Token Motion di Setting?"><i class="fa-solid fa-plug-circle-check mr-1"></i>Tes Koneksi Server</button>
+            <button onclick="document.getElementById('lapMotionCodeWrapNew').hidden=!document.getElementById('lapMotionCodeWrapNew').hidden" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-solid fa-code mr-1"></i>Lihat Skrip</button>
           </div>
-          <details class="lap-help mt-2"><summary>Cara lama (Deposit &amp; Withdraw terpisah, hitungan DP PGA / Pending lama)</summary>
-            <div class="flex flex-wrap gap-2 mt-2">
-              <button onclick="lapMotionCopyScript('deposit')" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Deposit</button>
-              <button onclick="lapMotionCopyScript('withdraw')" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Withdraw</button>
-            </div>
-          </details>
-          ${(() => { const m = lapMotionSiteCfg(); return m.site ? `<div class="text-[10px] text-slate-400 mt-2">Skrip untuk <b class="text-slate-200">${escapeHtml(m.brand)}</b>: Vendor ID ${escapeHtml(m.vendor || '—')} (${m.own ? 'milik website ini — Deposit langsung masuk ' + escapeHtml(m.brand) : 'bawaan — hasil dipilah per website otomatis'}). Atur di Setting › tab ${escapeHtml(m.brand)}.</div>` : ''; })()}
-          <div id="lapMotionCodeWrap" hidden class="mt-2 space-y-2">
-            <div class="text-[10px] font-bold text-cyan-300 uppercase">Skrip Deposit</div>
-            <textarea id="lapMotionCodeDeposit" readonly onclick="this.select()" class="w-full h-32 glass-inner rounded-xl p-2 text-[10px] font-mono text-slate-200 leading-tight">${escCode(codeDepo)}</textarea>
-            <div class="text-[10px] font-bold text-emerald-300 uppercase">Skrip Tarik Data (Deposit &amp; Withdraw, otomatis menurut menu yang dibuka)</div>
+          <div id="lapMotionServerTestOut" hidden class="glass-inner rounded-xl p-2.5 mt-2 text-[11px] text-slate-300"></div>
+          <div id="lapMotionCodeWrapNew" hidden class="mt-2">
             <textarea id="lapMotionCodeVendor" readonly onclick="this.select()" class="w-full h-32 glass-inner rounded-xl p-2 text-[10px] font-mono text-slate-200 leading-tight">${escCode(codeVendor)}</textarea>
-            <div class="text-[10px] font-bold text-fuchsia-300 uppercase">Skrip Withdraw</div>
-            <textarea id="lapMotionCodeWithdraw" readonly onclick="this.select()" class="w-full h-32 glass-inner rounded-xl p-2 text-[10px] font-mono text-slate-200 leading-tight">${escCode(codeWd)}</textarea>
           </div>
         </div>
-        ${(hasOld || !hasNew) ? `<div class="lap-stat-grid mt-2">
-          ${lapStatCard('Transaksi Paid', lapFmt(sm.totalTransaksiPaid), 'text-cyan-400')}
-          ${lapStatCard('Total By Paid At', lapFmt(sm.totalNominalPaidAt), 'text-emerald-400')}
-          ${lapStatCard('Transaksi Create', lapFmt(sm.totalTransaksiCreate), 'text-indigo-400')}
-          ${lapStatCard('Total By Created At', lapFmt(sm.totalNominalCreatedAt), 'text-slate-100')}
-          ${lapStatCard('Pending / Error', lapFmt(sm.totalPendingErrorCount), 'text-rose-400')}
-          ${lapStatCard('Transaksi WD PGA', lapFmt(wdCnt), 'text-purple-300')}
-          ${lapStatCard('Total WD PGA', lapFmt(wdSum), 'text-purple-300')}
-        </div>` : ''}
-        ${hasNew ? `
+        ${`
         ${(api.failedDp || api.failedWd) ? `<div class="callout callout-warn mb-2"><i class="fa-solid fa-triangle-exclamation"></i><span>${api.failedDp ? api.failedDp + ' halaman detail Deposit gagal diambil. ' : ''}${api.failedWd ? api.failedWd + ' halaman detail Withdraw gagal diambil. ' : ''}Jalankan skrip lagi supaya detail lengkap.</span></div>` : ''}
         <div class="lap-kv-row mt-3">
           <div class="lap-kv"><div class="lap-kv-h">Ringkasan Transaksi</div><table>
@@ -2942,7 +2973,7 @@
             <tr><td>Total By Paid At Deposit</td><td>${vfmt(api.paidAmount)}</td></tr>
             <tr><td>Transaksi Create Deposit</td><td>${vfmt(api.createRecords)}</td></tr>
             <tr><td>Total By Created At Deposit</td><td>${vfmt(api.createAmount)}</td></tr>
-            <tr><td>Pending / Error Deposit</td><td class="${errDp.length ? 'text-rose-400' : ''}">${lapFmt(errDp.length)}</td></tr>
+            <tr><td>Pending / Error Deposit</td><td class="${errDp.length ? 'text-rose-400' : ''}">${api.atDp ? lapFmt(errDp.length) : '—'}</td></tr>
             <tr><td>Transaksi WD PGA</td><td>${vfmt(api.wdRecords)}</td></tr>
             <tr><td>Total WD PGA</td><td>${vfmt(api.wdAmount)}</td></tr>
           </table></div>
@@ -2955,7 +2986,7 @@
             <tr><td>Tanggal Mulai</td><td>${escapeHtml(String(api.range || '').split('|')[0] || '—')}</td></tr>
             <tr><td>Tanggal Akhir</td><td>${escapeHtml(String(api.range || '').split('|')[1] || '—')}</td></tr>
           </table>${api.gameId ? '<div class="lap-field-hint mt-2">Game ' + escapeHtml(String(api.gameId).slice(-6)) + '</div>' : ''}</div>
-        </div>` : ''}
+        </div>`}
         <div id="lapMotionTables">
           ${vDep.length ? lapTable('motion_vendor_dep', ['VENDOR','KATEGORI','VENDOR ID','PAID - PAID','CREATE - PAID'], vDep,
             r => `<tr>${td(r.name,'font-bold text-cyan-300')}${tdRaw('<span class="' + (r.cat === 'above' ? 'text-fuchsia-300' : 'text-sky-300') + ' text-[10px] font-bold">' + (r.cat === 'above' ? 'Above 100K' : 'Below 100K') + '</span>','text-center')}${td(r.vendorId,'text-[9px] text-slate-500')}${tdRaw(vfmt(r.paidAmt),'text-right text-emerald-400')}${tdRaw(vfmt(r.createAmt),'text-right')}</tr>`,
@@ -2973,10 +3004,59 @@
             r => `<tr>${td(r.vendor,'text-[10px]')}${td(r.user,'font-bold text-cyan-300')}${td(r.refNo,'text-[9px]')}${td(r.bank,'text-[10px]')}${td(r.rekNo,'text-[10px]')}${td(r.rekName,'text-[10px]')}${td(lapFmt(r.amount),'text-right text-purple-300')}${td(r.createdAt)}${td(r.payout,'text-[10px]')}</tr>`,
             r => [r.user, r.amount].join('\t'), ['vendor','user','refNo','bank','rekNo','rekName'],
             {title:'Detail Withdraw PGA', footer: lapMozFooter('TOTAL WD PGA', wdDet.length, vsum(wdDet,'amount'))}) : ''}
-          ${(hasOld || !hasNew) ? lapTable('motion_dp_pga', ['CREATED','PAID','USER','REF','WEBSITE','VENDOR','NOMINAL','FEE','STATUS'], dp,
+          ${(api.atDp && !vDep.length) ? '<div class="lap-empty"><i class="fa-solid fa-circle-info"></i> Vendor Deposit: tidak ada vendor yang punya transaksi pada periode ini.</div>' : ''}
+          ${(api.atWd && !vWd.length) ? '<div class="lap-empty"><i class="fa-solid fa-circle-info"></i> Vendor Withdraw: tidak ada vendor yang punya transaksi pada periode ini.</div>' : ''}
+          ${(!api.atDp && api.atWd) ? '<div class="callout callout-warn"><i class="fa-solid fa-triangle-exclamation"></i><span><b>Deposit belum ditarik.</b> Jalankan skrip lagi; bila Motion menolak Deposit, skrip menulis alasannya di pesan akhir (mis. buka menu RIWAYAT PGA lalu ulangi).</span></div>' : ''}
+          ${(api.atDp && !api.atWd) ? '<div class="callout callout-warn"><i class="fa-solid fa-triangle-exclamation"></i><span><b>Withdraw belum ditarik.</b> Jalankan skrip lagi (buka menu RIWAYAT WD PGA bila ditolak).</span></div>' : ''}
+          ${(!api.atDp && !api.atWd && !vDep.length && !vWd.length && !errDp.length && !wdDet.length) ? `<div class="lap-empty"><i class="fa-solid fa-circle-info"></i> Belum ada data cara Apps Script${curSite ? ' untuk ' + escapeHtml(curSite.brand) : ''}. Isi vendor di Setting › Motion, klik <b>Salin Skrip Tarik Data</b>, lalu jalankan di tab Motion.</div>` : ''}
+        </div>
+        <details class="lap-help mt-4"><summary>Cara lama (Deposit &amp; Withdraw terpisah: Motion DP PGA, PGA Pending/Error, PGA Withdraw)</summary>
+        ${sharedNote}
+        <div class="glass-inner rounded-2xl p-4 border border-slate-500/20 text-[11px] text-slate-300 leading-relaxed">
+          <div class="font-bold text-amber-300 mb-1"><i class="fa-solid fa-shield-halved mr-1"></i>Cara lama: dua skrip terpisah (Deposit / Withdraw)</div>
+          <details class="lap-help"><summary>Lihat cara pakai</summary>
+          motionv2.com sesekali menantang/menolak request dari Worker (WAF) -- hasilnya data bisa muncul 0 padahal aslinya ada.
+          Tarik data Motion sekarang lewat <b>Console</b> tab Motion (browser asli, bukan server), sama seperti Lap Mozart --
+          Deposit &amp; Withdraw pakai <b>2 skrip terpisah</b> (endpoint deposit cuma mau nyaut kalau dibuka dari menu <b>RIWAYAT PGA</b>,
+          endpoint withdraw dari menu <b>WD REQUEST</b>/<b>RIWAYAT WD PGA</b>):
+          <ol class="list-decimal ml-4 mt-1.5 space-y-1">
+            <li>Buka tab <b>Motion</b> (motionv2.com), pastikan sudah login.</li>
+            <li>Untuk DEPOSIT: buka menu <b>RIWAYAT PGA</b> → klik <b>Salin Skrip Deposit</b> di bawah.</li>
+            <li>Untuk WITHDRAW: buka menu <b>WD REQUEST</b> (atau RIWAYAT WD PGA) → klik <b>Salin Skrip Withdraw</b>.</li>
+            <li>Tekan <b>F12</b> → tab <b>Console</b>. (Pertama kali Chrome minta ketik <code>allow pasting</code> lalu Enter.)</li>
+            <li>Tempel (Ctrl+V) → <b>Enter</b> → isi tanggal → tunggu muncul “terkirim ke panel OK”.</li>
+            <li>Boleh dijalankan salah satu dulu (mis. Withdraw saja) — yang belum dijalankan tetap simpan data lama, tidak ketimpa kosong.</li>
+            <li>Balik ke sini → <b>Muat Ulang</b>.</li>
+          </ol></details>
+          <div class="flex flex-wrap gap-2 mt-3">
+            <button onclick="document.getElementById('lapMotionCodeWrap').hidden=!document.getElementById('lapMotionCodeWrap').hidden" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-solid fa-code mr-1"></i>Lihat Skrip</button>
+          </div>
+            <div class="flex flex-wrap gap-2 mt-2">
+              <button onclick="lapMotionCopyScript('deposit')" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Deposit</button>
+              <button onclick="lapMotionCopyScript('withdraw')" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-regular fa-copy mr-1"></i>Salin Skrip Withdraw</button>
+            </div>
+          ${(() => { const m = lapMotionSiteCfg(); return m.site ? `<div class="text-[10px] text-slate-400 mt-2">Skrip untuk <b class="text-slate-200">${escapeHtml(m.brand)}</b>: Vendor ID ${escapeHtml(m.vendor || '—')} (${m.own ? 'milik website ini — Deposit langsung masuk ' + escapeHtml(m.brand) : 'bawaan — hasil dipilah per website otomatis'}). Atur di Setting › tab ${escapeHtml(m.brand)}.</div>` : ''; })()}
+          <div id="lapMotionCodeWrap" hidden class="mt-2 space-y-2">
+            <div class="text-[10px] font-bold text-cyan-300 uppercase">Skrip Deposit</div>
+            <textarea id="lapMotionCodeDeposit" readonly onclick="this.select()" class="w-full h-32 glass-inner rounded-xl p-2 text-[10px] font-mono text-slate-200 leading-tight">${escCode(codeDepo)}</textarea>
+            <div class="text-[10px] font-bold text-fuchsia-300 uppercase">Skrip Withdraw</div>
+            <textarea id="lapMotionCodeWithdraw" readonly onclick="this.select()" class="w-full h-32 glass-inner rounded-xl p-2 text-[10px] font-mono text-slate-200 leading-tight">${escCode(codeWd)}</textarea>
+          </div>
+        </div>
+        ${(true) ? `<div class="lap-stat-grid mt-2">
+          ${lapStatCard('Transaksi Paid', lapFmt(sm.totalTransaksiPaid), 'text-cyan-400')}
+          ${lapStatCard('Total By Paid At', lapFmt(sm.totalNominalPaidAt), 'text-emerald-400')}
+          ${lapStatCard('Transaksi Create', lapFmt(sm.totalTransaksiCreate), 'text-indigo-400')}
+          ${lapStatCard('Total By Created At', lapFmt(sm.totalNominalCreatedAt), 'text-slate-100')}
+          ${lapStatCard('Pending / Error', lapFmt(sm.totalPendingErrorCount), 'text-rose-400')}
+          ${lapStatCard('Transaksi WD PGA', lapFmt(wdCnt), 'text-purple-300')}
+          ${lapStatCard('Total WD PGA', lapFmt(wdSum), 'text-purple-300')}
+        </div>` : ''}
+          <div id="lapMotionOldTables">
+          ${(true) ? lapTable('motion_dp_pga', ['CREATED','PAID','USER','REF','WEBSITE','VENDOR','NOMINAL','FEE','STATUS'], dp,
             r => `<tr>${td(r.createdAt)}${td(r.paidAt,'text-emerald-400')}${td(r.user,'font-bold text-cyan-300')}${td(r.refNo,'text-[10px]')}${td(r.game)}${td(r.vendor,'text-[10px]')}${td(lapFmt(r.amount),'text-right')}${td(lapFmt(r.fee),'text-right text-amber-400')}${td(r.status,'text-center text-emerald-400')}</tr>`,
             r => [r.createdAt,r.paidAt,r.user,r.refNo,r.game,r.vendor,r.amount,r.fee,r.status].join('\t'), ['user','refNo','game','vendor'], {title:'Motion DP PGA', open:true}) : ''}
-          ${(hasOld || !hasNew) ? lapTable('pga_pending_error', ['CREATED','PAID','USER','REF','WEBSITE','VENDOR','NOMINAL','KETERANGAN'], pe,
+          ${(true) ? lapTable('pga_pending_error', ['CREATED','PAID','USER','REF','WEBSITE','VENDOR','NOMINAL','KETERANGAN'], pe,
             r => `<tr class="bg-rose-950/10">${td(r.createdAt)}${td(r.paidAt)}${td(r.user,'font-bold text-rose-300')}${td(r.refNo,'text-[10px]')}${td(r.game)}${td(r.vendor,'text-[10px]')}${td(lapFmt(r.amount),'text-right')}${td(r.status,'text-center text-rose-300')}</tr>`,
             r => {
               // COPY khusus PGA PENDING/ERROR:
@@ -2996,11 +3076,13 @@
               const d2 = String(r.paidAt || '').match(/^(\d{4})-(\d{2})-(\d{2})/)?.[3] || '-';
               return [r.user || '-', 'PGA ' + type + ' DATE ' + d1 + ' - PRO DATE ' + d2, lapFmt(r.amount)].join('\t');
             }, ['user','refNo','game','status'], {title:'PGA Pending / Error'}) : ''}
-          ${(hasOld || !hasNew) ? lapTable('pga_withdraw', ['PAYOUT','CREATED','USER','BANK','REKENING','REF','NOMINAL','STATUS','ADMIN'], wd,
+          ${(true) ? lapTable('pga_withdraw', ['PAYOUT','CREATED','USER','BANK','REKENING','REF','NOMINAL','STATUS','ADMIN'], wd,
             r => `<tr>${td(r.payoutAt,'text-purple-300')}${td(r.createdAt)}${td(r.user,'font-bold text-cyan-300')}${td(r.bank,'text-[10px]')}${td(r.accountNumber,'text-[10px]')}${td(r.refNo,'text-[9px]')}${td(lapFmt(r.amount),'text-right text-purple-300')}${td(r.status,'text-center')}${td(r.adminName,'text-[10px]')}</tr>`,
             r => [r.user,r.amount].join('\t'), ['user','bank','accountNumber','refNo'],
             {title:'PGA Withdraw', footer: lapMozFooter('TOTAL WD PGA', wdCnt, wdSum)}) : ''}
-        </div>`);
+          </div>
+        </details>
+        `);
     }
 
     // ---------- MOZART ----------
