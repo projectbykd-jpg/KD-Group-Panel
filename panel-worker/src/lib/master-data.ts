@@ -19,7 +19,7 @@ import { loadIntegrations } from "./integrations";
 import { getSys } from "./settings";
 import { setFetchTimeoutMs } from "./fetch-guard";
 import { MOTION_VENDOR_DEFAULT } from "./lap";
-import { MUSIC_LIST, MUSIC_SEED, normalizeYoutube } from "./music";
+import { MUSIC_LIST, MUSIC_SEED, MUSIC_SOURCES, normalizeYoutube } from "./music";
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -59,6 +59,27 @@ function parseMusic(raw: unknown): Parsed<[string, string][]> {
 		const url = normalizeYoutube(rawUrl);
 		if (!url) return fail(`Link untuk "${name}" tidak valid: harus link video/playlist YouTube (youtube.com/watch?v=..., youtu.be/..., music.youtube.com/..., youtube.com/playlist?list=...).`);
 		if (seen.has(url)) return fail(`Link "${name}" sudah ada di daftar.`);
+		seen.add(url);
+		out.push([name, url]);
+	}
+	return { ok: true, value: out };
+}
+
+// Sumber Perpustakaan Lagu: [nama, link playlist baku]. Hanya link PLAYLIST (isinya diambil ke database, 1 unit/50 lagu).
+function parseMusicSources(raw: unknown): Parsed<[string, string][]> {
+	const list = Array.isArray(raw) ? raw : [];
+	if (list.length > 100) return fail("Maksimal 100 playlist sumber.");
+	const out: [string, string][] = [];
+	const seen = new Set<string>();
+	for (const it of list) {
+		const a = Array.isArray(it) ? it : [];
+		const name = str(a[0]).replace(/\s+/g, " ");
+		const rawUrl = str(a[1]);
+		if (!name && !rawUrl) continue;
+		if (name.length < 1 || name.length > 80) return fail(`Nama playlist harus 1-80 karakter (baris "${name.slice(0, 20)}").`);
+		const url = normalizeYoutube(rawUrl);
+		if (!url || !url.includes("/playlist?list=")) return fail(`Link untuk "${name}" harus link PLAYLIST YouTube (youtube.com/playlist?list=... atau music.youtube.com/playlist?list=...).`);
+		if (seen.has(url)) return fail(`Playlist "${name}" sudah ada di daftar.`);
 		seen.add(url);
 		out.push([name, url]);
 	}
@@ -338,6 +359,12 @@ export const MASTER_DEFS: MasterDef<any>[] = [
 		hint: "Lagu/playlist yang muncul di menu Musik untuk semua akun yang diizinkan. Satu baris satu entri: Nama = link YouTube (video, playlist, atau link YouTube Music). Kosong = menu Musik tetap bisa dipakai lewat Cari Judul.",
 		def: clone(MUSIC_SEED), parse: parseMusic,
 		apply: (v: [string, string][]) => replaceArray(MUSIC_LIST, v),
+	},
+	{
+		key: "md_music_src", group: "Musik", title: "Sumber Perpustakaan Musik (playlist YouTube)",
+		hint: "Playlist YouTube yang isinya diambil ke Perpustakaan Lagu menu Musik supaya Cari Judul bisa menemukan lagunya TANPA memotong kuota. Satu baris: Nama = link playlist YouTube. Murah: 1 unit kuota per 50 lagu; diperbarui otomatis (Pengaturan Sistem > Musik). Playlist di Daftar Putar otomatis ikut.",
+		def: [], parse: parseMusicSources,
+		apply: (v: [string, string][]) => replaceArray(MUSIC_SOURCES, v),
 	},
 	{
 		key: "md_invest_pasaran", group: "Pasaran", title: "Daftar Pasaran AutoCheck Invest",
