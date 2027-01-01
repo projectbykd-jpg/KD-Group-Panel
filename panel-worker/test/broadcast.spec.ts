@@ -6,6 +6,7 @@ vi.mock("../src/lib/turso", () => ({ getTurso: () => turso.current!.d1, tursoGen
 
 import { checkLogin } from "../src/api/auth";
 import { adminDeleteBroadcast, adminSendBroadcast, getBroadcasts, markBroadcastsRead, resetBroadcastFlag } from "../src/api/broadcast";
+import { getLivePanelData } from "../src/api/live";
 import { hashPassword } from "../src/lib/crypto";
 import { openLiveSocket } from "../src/lib/hub";
 import { resetSysCache } from "../src/lib/settings";
@@ -102,6 +103,14 @@ describe("broadcast", () => {
 });
 
 describe("update otomatis", () => {
+	it("tab lama (tanpa versi) dikunci supaya dimuat ulang; tab baru & admin tidak", async () => {
+		const m = async (t: string, o: object) => ((await getLivePanelData(ctx.env, t, o)) as { maintenance: { enabled: boolean; message: string } }).maintenance;
+		expect(await m(ani, {})).toMatchObject({ enabled: true, message: expect.stringContaining("Tekan F5") });
+		expect((await m(ani, { v: "7a1479f84bc5" })).enabled).toBe(false);
+		expect((await m(boss, {})).enabled).toBe(false);
+		ctx.db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('maintenance','TRUE'), ('maintenance_message','Server pindah')`).run();
+		expect(await m(ani, {})).toMatchObject({ enabled: true, message: "Server pindah" }); // maintenance asli tetap menang
+	});
 	it("sidik jari versi ditanam saat build dan /version.json tidak pernah di-cache", () => {
 		const build = String(readFileSync("scripts/build-ui.mjs", "utf8"));
 		expect(String(readFileSync("ui-src/Index.html", "utf8"))).toContain('<meta name="kd-build" content="__KD_BUILD__">');
