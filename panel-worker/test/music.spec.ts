@@ -4,7 +4,8 @@ const turso = vi.hoisted(() => ({ current: null as null | { d1: unknown; raw: im
 vi.mock("../src/lib/turso", () => ({ getTurso: () => turso.current!.d1, tursoGeneration: () => 0 }));
 
 import { adminSaveIntegrations, adminSaveMasterData } from "../src/api/master-data";
-import { getMusicList, resetMusicSearchCache, searchMusic } from "../src/api/music";
+import { adminMusicHide, adminMusicSyncNow, getMusicList, musicMaintainTick, musicPlayed, searchMusic, searchMusicLocal } from "../src/api/music";
+import { resetMusicLibraryFlag } from "../src/lib/music-library";
 import { checkLogin } from "../src/api/auth";
 import { setClosedMenus } from "../src/api/settings";
 import { hashPassword } from "../src/lib/crypto";
@@ -17,13 +18,13 @@ import { fakeEnv, fakeTurso } from "./helpers/fake-env";
 // Menu Musik (YouTube): Daftar Putar admin (Data Master), Cari Judul lewat YouTube Data API v3 resmi, akses dijaga di server.
 
 let ctx: ReturnType<typeof fakeEnv>;
-turso.current = fakeTurso();
 beforeEach(async () => {
 	ctx = fakeEnv();
+	turso.current = fakeTurso();
+	resetMusicLibraryFlag();
 	resetMasterCache();
 	resetIntegrationsCache();
 	resetSysCache();
-	resetMusicSearchCache();
 	vi.unstubAllGlobals();
 	for (const [u, p, r] of [["Boss", "pw-boss", "ADMIN"], ["Ani", "pw-ani", "OPERATOR"], ["Bot", "pw-bot", "BOT"]] as const)
 		ctx.db.prepare(`INSERT INTO users (username, username_lc, password_hash, role, status) VALUES (?, ?, ?, ?, 'AKTIF')`).run(u, u.toLowerCase(), await hashPassword(p), r);
@@ -59,7 +60,7 @@ describe("normalizeYoutube", () => {
 describe("Data Master > Daftar Putar Musik (YouTube)", () => {
 	it("admin menyimpan (link dibakukan), operator membaca; bawaan kosong dan bisa dikembalikan", async () => {
 		const boss = await tok("Boss", "pw-boss"), ani = await tok("Ani", "pw-ani");
-		expect(await getMusicList(ctx.env, ani)).toEqual({ success: true, items: [], searchReady: false });
+		expect(await getMusicList(ctx.env, ani)).toEqual({ success: true, items: [], searchReady: false, played: [], libraryCount: 0, searchLeft: 15 });
 		const r = (await adminSaveMasterData(ctx.env, boss, "md_music_yt", [["Santai", `https://youtu.be/${V}?si=1`], ["Playlist", "https://music.youtube.com/playlist?list=OLAK5uy_abcdefghijk"]])) as { success: boolean };
 		expect(r.success).toBe(true);
 		expect(await getMusicList(ctx.env, ani)).toMatchObject({ items: [{ name: "Santai", url: "https://www.youtube.com/watch?v=" + V }, { name: "Playlist", url: "https://www.youtube.com/playlist?list=OLAK5uy_abcdefghijk" }] });
@@ -133,7 +134,7 @@ describe("Cari Judul (YouTube Data API v3, fetch ditiru)", () => {
 		expect(r).toEqual({ success: true, items: [
 			{ title: "Lagu 'Satu'", artist: "Artis & Band", url: "https://www.youtube.com/watch?v=AAAAAAAAAAA", thumb: "https://i.ytimg.com/vi/AAAAAAAAAAA/mqdefault.jpg", duration: 185 },
 			{ title: "Tanpa Detail", artist: "Artis & Band", url: "https://www.youtube.com/watch?v=DDDDDDDDDDD", thumb: "https://i.ytimg.com/vi/DDDDDDDDDDD/mqdefault.jpg", duration: 0 },
-		] });
+		], searchLeft: 14 });
 		const [s, v] = calls;
 		const u = new URL(s.url);
 		expect(u.origin + u.pathname).toBe("https://www.googleapis.com/youtube/v3/search");
@@ -165,5 +166,92 @@ describe("Cari Judul (YouTube Data API v3, fetch ditiru)", () => {
 		const { boss, ani } = await setup();
 		mock(happy);
 		for (const r of [await getMusicList(ctx.env, ani), await getMusicList(ctx.env, boss), await searchMusic(ctx.env, boss, "x y")]) expect(JSON.stringify(r)).not.toContain("AIzaSy");
+	});
+
+	it("Perpustakaan: hasil YouTube tersimpan di database & dipakai bersama (kata beda ejaan = sama), cari lokal gratis, jatah per akun", async () => {
+		const { boss, ani } = await setup();
+		const calls = mock(happy);
+		await searchMusic(ctx.env, ani, "Lagu Cinta!");
+		expect(calls).toHaveLength(2);
+		// akun lain, ejaan lain -> dari database, tanpa memanggil Google dan tanpa memotong jatah
+		ctx.db.prepare(`INSERT INTO users (username, username_lc, password_hash, role, status) VALUES ('Cici', 'cici', ?, 'OPERATOR', 'AKTIF')`).run(await hashPassword("pw-cici"));
+		const cici = await tok("Cici", "pw-cici");
+		expect(await searchMusic(ctx.env, cici, "  lagu   CINTA ")).toMatchObject({ success: true, cached: true, searchLeft: 15 });
+		expect(calls).toHaveLength(2);
+		// pencarian lokal: semua kata harus cocok, tanpa fetch
+		expect(await searchMusicLocal(ctx.env, cici, "satu artis")).toMatchObject({ success: true, items: [{ title: "Lagu 'Satu'", artist: "Artis & Band", plays: 0 }] });
+		expect(await searchMusicLocal(ctx.env, cici, "satu tidakada")).toMatchObject({ success: true, items: [] });
+		expect(calls).toHaveLength(2);
+		expect(await getMusicList(ctx.env, cici)).toMatchObject({ libraryCount: 2, searchLeft: 15 });
+		// jatah habis -> ditolak jelas, admin tidak dibatasi
+		ctx.db.prepare(`INSERT INTO settings (key, value) VALUES ('sys_music_user_daily', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run();
+		resetSysCache();
+		expect(await searchMusic(ctx.env, ani, "lagu baru")).toMatchObject({ success: false, limited: true, searchLeft: 0, message: expect.stringMatching(/Jatah Cari di YouTube Anda hari ini sudah habis/) });
+		expect(await searchMusic(ctx.env, boss, "lagu baru")).toMatchObject({ success: true });
+		expect(await getMusicList(ctx.env, boss)).toMatchObject({ searchLeft: null });
+	});
+
+	it("Sudah Diputar: tiap putaran tercatat (link tempelan lewat oEmbed gratis), putar ulang <60 dtk tidak dobel, admin bisa menyembunyikan", async () => {
+		const { boss, ani } = await setup();
+		mock(happy);
+		await searchMusic(ctx.env, ani, "lagu cinta");
+		const oembed: string[] = [];
+		mock((c) => {
+			if (c.url.startsWith("https://www.youtube.com/oembed")) {
+				oembed.push(c.url);
+				if (c.url.includes("BLOCKEDVIDX")) return json({}, 401);
+				return json({ title: "Judul Tempelan", author_name: "Channel X" });
+			}
+			return json({}, 500);
+		});
+		expect(await musicPlayed(ctx.env, ani, "https://youtu.be/AAAAAAAAAAA?si=1")).toMatchObject({ success: true, track: { title: "Lagu 'Satu'", plays: 1 } });
+		expect(await musicPlayed(ctx.env, ani, "https://www.youtube.com/watch?v=AAAAAAAAAAA")).toMatchObject({ track: { plays: 1 } });
+		expect(await musicPlayed(ctx.env, boss, "https://www.youtube.com/watch?v=AAAAAAAAAAA")).toMatchObject({ track: { plays: 2 } });
+		expect(oembed).toHaveLength(0);
+		expect(await musicPlayed(ctx.env, ani, "https://www.youtube.com/watch?v=ZZZZZZZZZZZ")).toMatchObject({ success: true, track: { title: "Judul Tempelan", artist: "Channel X", plays: 1, thumb: "https://i.ytimg.com/vi/ZZZZZZZZZZZ/mqdefault.jpg" } });
+		expect(await musicPlayed(ctx.env, ani, "https://www.youtube.com/watch?v=BLOCKEDVIDX")).toMatchObject({ success: false, message: expect.stringMatching(/melarang diputar di luar YouTube/) });
+		expect(await musicPlayed(ctx.env, ani, "https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG")).toEqual({ success: true, skipped: true });
+		expect(await musicPlayed(ctx.env, ani, "https://evil.com/watch?v=AAAAAAAAAAA")).toMatchObject({ success: false });
+		const list = (await getMusicList(ctx.env, ani)) as { played: { title: string; plays: number }[] };
+		expect(list.played.map((t) => [t.title, t.plays])).toEqual([["Judul Tempelan", 1], ["Lagu 'Satu'", 2]]);
+		// admin menyembunyikan -> hilang dari Sudah Diputar & cari lokal; operator tidak boleh
+		await expect(adminMusicHide(ctx.env, ani, "AAAAAAAAAAA", true)).rejects.toThrow(/ADMIN/);
+		expect(await adminMusicHide(ctx.env, boss, "AAAAAAAAAAA", true)).toMatchObject({ success: true });
+		expect(((await getMusicList(ctx.env, ani)) as { played: unknown[] }).played).toHaveLength(1);
+		expect(await searchMusicLocal(ctx.env, ani, "satu")).toMatchObject({ items: [] });
+	});
+
+	it("Sumber Perpustakaan: playlist diambil murah (playlistItems + videos), video tak bisa ditanam/privat/diblokir dibuang, kuota dicatat; cron tanpa key tidak memanggil apa pun", async () => {
+		const boss = await tok("Boss", "pw-boss"), ani = await tok("Ani", "pw-ani");
+		const calls0 = mock(() => json({}));
+		await musicMaintainTick(ctx.env);
+		expect(calls0).toHaveLength(0);
+		expect(((await adminSaveIntegrations(ctx.env, boss, { int_yt_api_key: KEY })) as { success: boolean }).success).toBe(true);
+		expect(await adminSaveMasterData(ctx.env, boss, "md_music_src", [["Bukan playlist", "https://youtu.be/AAAAAAAAAAA"]])).toMatchObject({ success: false, message: expect.stringMatching(/harus link PLAYLIST/) });
+		expect(await adminSaveMasterData(ctx.env, boss, "md_music_src", [["Top Indo", "https://music.youtube.com/playlist?list=PLtopindo_0001"]])).toMatchObject({ success: true });
+		const vid = (id: string, extra: Record<string, unknown> = {}) => ({ id, snippet: { title: "Lagu " + id.slice(0, 3), channelTitle: "Ch", liveBroadcastContent: "none", thumbnails: { medium: { url: `https://i.ytimg.com/vi/${id}/mqdefault.jpg` } } }, contentDetails: { duration: "PT3M" }, status: { embeddable: true, privacyStatus: "public" }, ...extra });
+		const calls = mock((c) => {
+			const u = new URL(c.url);
+			if (u.pathname.endsWith("/playlistItems")) {
+				expect(u.searchParams.get("playlistId")).toBe("PLtopindo_0001");
+				return u.searchParams.get("pageToken") ? json({ items: [{ contentDetails: { videoId: "EEEEEEEEEEE" } }, { contentDetails: { videoId: "AAAAAAAAAAA" } }] })
+					: json({ items: ["AAAAAAAAAAA", "BBBBBBBBBBB", "CCCCCCCCCCC", "DDDDDDDDDDD"].map((v) => ({ contentDetails: { videoId: v } })), nextPageToken: "NEXT1" });
+			}
+			if (u.pathname.endsWith("/videos")) return json({ items: [vid("AAAAAAAAAAA"), vid("BBBBBBBBBBB", { status: { embeddable: false, privacyStatus: "public" } }), vid("CCCCCCCCCCC", { contentDetails: { duration: "PT1M", regionRestriction: { blocked: ["ID"] } } }), vid("EEEEEEEEEEE", { status: { embeddable: true, privacyStatus: "private" } })] });
+			return json({}, 404);
+		});
+		const r = (await adminMusicSyncNow(ctx.env, boss)) as { success: boolean; message: string; units: number; libraryCount: number; sources: { tracks: number }[] };
+		expect(r).toMatchObject({ success: true, message: "Top Indo: 1 lagu", units: 3, libraryCount: 1, sources: [{ tracks: 1 }] });
+		expect(calls.every((c) => !c.url.includes(KEY))).toBe(true);
+		expect(await searchMusicLocal(ctx.env, ani, "lagu aaa")).toMatchObject({ items: [{ url: "https://www.youtube.com/watch?v=AAAAAAAAAAA", duration: 180 }] });
+		expect(await getMusicList(ctx.env, boss)).toMatchObject({ quotaUsed: 3, sources: [{ name: "Top Indo", tracks: 1, error: "" }] });
+		// cron: belum jatuh tempo -> tidak memanggil playlistItems lagi
+		const n = calls.length;
+		await musicMaintainTick(ctx.env);
+		expect(calls.slice(n).filter((c) => c.url.includes("/playlistItems"))).toHaveLength(0);
+		// playlist privat -> galat tersimpan, lagu lama tetap
+		mock(() => json({ error: { code: 404 } }, 404));
+		expect(await adminMusicSyncNow(ctx.env, boss)).toMatchObject({ message: expect.stringMatching(/Top Indo: gagal \(Playlist tidak ditemukan/) });
+		expect(await getMusicList(ctx.env, boss)).toMatchObject({ libraryCount: 1, sources: [{ tracks: 1, error: expect.stringMatching(/tidak ditemukan/) }] });
 	});
 });

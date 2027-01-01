@@ -649,13 +649,18 @@
           <div class="music-layout">
             <div class="music-screen">
               <div id="musicStage" class="music-stage">
-                <div id="musicStageIdle" class="music-stage-idle"><i class="fa-brands fa-youtube"></i><b>Layar Musik</b><span>Pilih lagu dari Cari Judul atau Daftar Putar untuk memutar di sini.</span></div>
+                <div id="musicStageIdle" class="music-stage-idle"><i class="fa-brands fa-youtube"></i><b>Layar Musik</b><span>Pilih lagu dari Cari Judul, Daftar Putar, atau Sudah Diputar untuk memutar di sini.</span></div>
               </div>
               <div id="musicNow" class="music-now">Belum ada yang diputar.</div>
             </div>
             <div class="music-col music-side">
-              <div class="music-col-title">Daftar Putar</div>
+              <div class="music-tabs" role="tablist">
+                <button type="button" id="musicTabList" class="music-tab is-on" onclick="musicTab('list')" role="tab">Daftar Putar</button>
+                <button type="button" id="musicTabPlayed" class="music-tab" onclick="musicTab('played')" role="tab">Sudah Diputar <span id="musicPlayedCount" class="music-tab-n"></span></button>
+              </div>
+              <input id="musicFilter" class="md-input music-filter" type="search" maxlength="60" placeholder="Cari lagu di daftar ini…" aria-label="Cari lagu di Daftar Putar / Sudah Diputar" autocomplete="off" oninput="musicPaint()">
               <div id="musicList" class="music-list"><div class="music-empty">Memuat…</div></div>
+              <div id="musicPlayed" class="music-list" hidden></div>
               <div class="md-hint" id="musicAdminHint" hidden>Admin: tambah lagu di Admin &rsaquo; Data Master &rsaquo; Daftar Putar Musik (satu baris: <code>Nama = link YouTube</code>).</div>
             </div>
           </div>
@@ -665,8 +670,15 @@
               <input id="musicQuery" class="md-input" type="search" maxlength="80" placeholder="Ketik judul lagu atau nama artis" aria-label="Cari judul lagu" autocomplete="off">
               <button type="submit" id="musicSearchBtn" class="bg-gradient-to-r from-cyan-400 to-blue-600 text-slate-950 px-4 py-2 rounded-xl text-xs font-extrabold"><i class="fa-solid fa-magnifying-glass mr-2"></i>CARI</button>
             </form>
+            <div id="musicSearchInfo" class="md-hint"></div>
             <div id="musicQuota" class="md-hint" hidden></div>
             <div id="musicResults" class="music-list music-results"><div class="music-empty">Ketik judul lalu tekan CARI atau Enter. Klik hasil untuk memutar.</div></div>
+            <div id="musicYtMore" class="music-yt-more" hidden></div>
+            <form class="music-paste music-paste-link" onsubmit="event.preventDefault(); musicPasteLink();">
+              <input id="musicLink" class="md-input" type="url" maxlength="300" placeholder="Atau tempel link YouTube di sini (tanpa kuota, tanpa batas)" aria-label="Tempel link YouTube" autocomplete="off">
+              <button type="submit" class="glass-inner px-4 py-2 rounded-xl text-xs font-bold"><i class="fa-solid fa-play mr-2"></i>PUTAR LINK</button>
+            </form>
+            <div id="musicLibAdmin" class="music-lib-admin" hidden></div>
           </div>
         </div>
       </div>

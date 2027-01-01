@@ -66,7 +66,7 @@ import {
 } from "./api/auto-input";
 import { adminDeleteSite, adminListSites, adminSaveSite } from "./api/sites";
 import { getClosedMenus, setClosedMenus, setMaintenance } from "./api/settings";
-import { getMusicList, searchMusic } from "./api/music";
+import { adminMusicHide, adminMusicSyncNow, getMusicList, musicMaintainTick, musicPlayed, searchMusic, searchMusicLocal } from "./api/music";
 import { getCurrentUserProfile, getLivePanelData } from "./api/live";
 import {
 	adminGetAutoPostWebhook,
@@ -249,6 +249,10 @@ const ROUTES: Record<string, Handler> = {
 	getClosedMenus: (env, b) => getClosedMenus(env, s(b.token)),
 	getMusicList: (env, b) => getMusicList(env, s(b.token)),
 	searchMusic: (env, b) => searchMusic(env, s(b.token), b.query),
+	searchMusicLocal: (env, b) => searchMusicLocal(env, s(b.token), b.query),
+	musicPlayed: (env, b) => musicPlayed(env, s(b.token), b.url),
+	adminMusicHide: (env, b) => adminMusicHide(env, s(b.token), b.id, b.hidden),
+	adminMusicSyncNow: (env, b) => adminMusicSyncNow(env, s(b.token)),
 	setClosedMenus: (env, b) => setClosedMenus(env, s(b.token), b.menus, s(b.message), b.until),
 
 	// kelola website (site_accounts)
@@ -902,6 +906,8 @@ export default {
 			}
 			// Notifikasi admin ke Telegram: pindai kegagalan final (Auto Prediksi, Toto Macau), laporan harian, lalu kirim antrean.
 			await adminNotifyTick(env).catch(cronFail(env, "notifikasi admin"));
+			// Perpustakaan Lagu menu Musik: maks 2 playlist sumber jatuh tempo + penyegaran data (tanpa API key / tanpa pekerjaan = 0 panggilan YouTube).
+			await musicMaintainTick(env).catch(cronFail(env, "perpustakaan musik"));
 		} else {
 			// Percobaan ulang otomatis Auto Prediksi (job gagal -> coba lagi tiap ±2 menit). Maks 1 job/tick; kalau jalan, pump Invest
 			// menunggu tick berikutnya supaya tidak berebut batas 50 subrequest per invocation.
