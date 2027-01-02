@@ -209,4 +209,13 @@ button.session-user { border: 0; background: none; padding: 3px 6px 3px 3px; mar
 #phZoomRow { display: flex; align-items: center; gap: 10px; width: 240px; color: var(--ui-text-2); }
 #phHint { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ui-text-2); } #phMsg { margin: 0; font-size: 12.5px; color: var(--ui-text); }
 .ph-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; } .ph-btns .bc-btn { padding: 10px 18px; } .ph-btns .is-off { background: transparent; border: 1px solid var(--ui-line-strong); color: var(--ui-text); }
+/* Kotak konfirmasi (kdAsk): di tengah jendela chat, atau di tengah layar (.is-page) */
+.kd-ask { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: rgba(4, 7, 12, .6); animation: kdAskIn .12s ease-out; }
+.kd-ask.is-page { position: fixed; z-index: 1000001; }
+.kd-ask-card { width: min(340px, 100%); max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 20px; border: 1px solid var(--ui-line-strong); border-radius: 18px; background: #18222e; box-shadow: 0 10px 28px rgba(0, 0, 0, .5); }
+.kd-ask-card p { margin: 0; color: #eaf0f6; font-size: 14.5px; line-height: 1.5; text-align: center; white-space: pre-line; overflow-wrap: anywhere; }
+.kd-ask-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .kd-ask-btns button { min-height: 44px; padding: 8px 12px; border: 1px solid var(--ui-line-strong); border-radius: 12px; background: transparent; color: #c3d0dd; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.kd-ask-btns .kd-ask-yes { border-color: transparent; background: #22d3ee; color: #04121c; } .kd-ask-btns .kd-ask-yes.is-danger { background: #d93644; color: #fff; } .kd-ask-btns button:focus-visible { outline: 2px solid #eaf0f6; outline-offset: 2px; }
+@keyframes kdAskIn { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .kd-ask { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .kc-msg, .kc-msg.is-new, .kc-menu, .kc-dots i, .kc-rec i { animation: none; transition: none; } }

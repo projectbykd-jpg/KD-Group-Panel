@@ -555,9 +555,9 @@
   $('bcPopX').addEventListener('click', function () { $('bcPop').hidden = true; });
   $('bcPopOpen').addEventListener('click', function () { $('bcPop').hidden = true; if (window.KDAssistant) window.KDAssistant.openBroadcast(false); });
   $('bcList').addEventListener('click', function (e) {
-    var b = e.target.closest('[data-bc-del]'); if (!b || !confirm('Hapus broadcast ini dari semua akun?')) return;
-    b.disabled = true;
-    google.script.run.withSuccessHandler(function (r) { toast((r && r.message) || 'Gagal menghapus.'); load(); }).withFailureHandler(function (x) { b.disabled = false; toast('Gagal: ' + ((x && x.message) || x)); }).adminDeleteBroadcast(token, Number(b.getAttribute('data-bc-del')));
+    var b = e.target.closest('[data-bc-del]'); if (!b) return;
+    kdAsk('Hapus broadcast ini dari semua akun?', { chat: true, ok: 'Hapus', danger: true }).then(function (y) { if (!y) return; b.disabled = true;
+    google.script.run.withSuccessHandler(function (r) { toast((r && r.message) || 'Gagal menghapus.'); load(); }).withFailureHandler(function (x) { b.disabled = false; toast('Gagal: ' + ((x && x.message) || x)); }).adminDeleteBroadcast(token, Number(b.getAttribute('data-bc-del'))); });
   });
   $('bcForm').addEventListener('submit', function (e) {
     e.preventDefault();

@@ -552,6 +552,8 @@
   function closeView() { viewing = 0; $('kcView').hidden = true; $('kcViewBody').innerHTML = ''; }
 
   /* ---------- tombol & masukan ---------- */
+  // Konfirmasi di tengah jendela chat. Percakapan terlanjur berganti (mis. lewat notifikasi) -> batal, supaya tidak mengenai yang lain.
+  function sure(text, yes, go) { var at = cur; kdAsk(text, { chat: true, ok: yes, danger: true }).then(function (y) { if (y && cur === at) go(); }); }
   root.addEventListener('click', function (e) {
     var b = e.target.closest('button'), sk = e.target.closest('[data-seek]'), inMenu = e.target.closest('#kcMenu');
     if (sk) { var sb = sk.getBoundingClientRect(); playVoice(Number(sk.getAttribute('data-seek')), Math.min(.99, Math.max(0, (e.clientX - sb.left) / sb.width))); return; }
@@ -576,11 +578,11 @@
     else if (g('view')) openView(Number(g('view')));
     else if (g('reply')) { replies[cur] = msg(g('reply')); paintReply(); $('kcText').focus(); }
     else if (g('copy')) navigator.clipboard.writeText(msg(g('copy')).text).then(function () { toast('Pesan disalin'); }, function () { toast('Gagal menyalin.'); });
-    else if (g('del')) { if (confirm('Hapus pesan ini untuk semua orang? Tidak bisa dikembalikan.')) { var id = Number(g('del')), at = cur; call('chatDeleteMessage', [id], function (x) { toast(x.message); push({ t: 'del', c: at, id: id }); }); } }
+    else if (g('del')) { var id = Number(g('del')), at = cur; sure('Hapus pesan ini untuk semua orang? Tidak bisa dikembalikan.', 'Hapus', function () { call('chatDeleteMessage', [id], function (x) { toast(x.message); push({ t: 'del', c: at, id: id }); }); }); }
     else if (g('jump')) { $('kcFound').hidden = true; jump(Number(g('jump'))); }
     else if (g('retry')) { var p = (pend[cur] || []).find(function (x) { return x.cid === g('retry'); }); if (p) { p.err = ''; p.pct = 0; queue.push(p); paintRoom(); pump(); } }
     else if (g('cancel')) { pend[cur] = (pend[cur] || []).filter(function (x) { if (x.cid === g('cancel')) { x.gone = true; return false; } return true; }); paintRoom(); }
-    else if (g('kick')) { if (confirm('Keluarkan ' + name(g('kick')) + ' dari grup?')) update('remove', Number(g('kick'))); }
+    else if (g('kick')) { var out = Number(g('kick')); sure('Keluarkan ' + name(out) + ' dari grup?', 'Keluarkan', function () { update('remove', out); }); }
     else if (g('untray')) { var f = tray.splice(Number(g('untray')), 1)[0]; if (f && f.prev) URL.revokeObjectURL(f.prev); paintTray(); }
     else if (g('emo')) { var rcn = recents().filter(function (x) { return x !== g('emo'); }); rcn.unshift(g('emo')); try { localStorage.setItem('kd_chat_emo', rcn.slice(0, 16).join(' ')); } catch (x) {} insert(g('emo')); }
     else if (g('copyimg')) copyImg(msg(g('copyimg')));
@@ -594,8 +596,8 @@
       case 'emoji': var em = $('kcEmoji'); if (em.hidden) em.innerHTML = (recents().length ? [['Sering dipakai', recents().join(' ')]] : []).concat(EMOJI).map(function (x) { return '<b>' + x[0] + '</b>' + x[1].split(' ').map(function (y) { return '<button type="button" data-emo="' + y + '">' + y + '</button>'; }).join(''); }).join(''); em.hidden = !em.hidden; em.scrollTop = 0; if (atEnd) $('kcMsgs').scrollTop = $('kcMsgs').scrollHeight; break;
       case 'find': if ($('kcFind').hidden) openFind(); else closeFind(); break; case 'nofind': closeFind(); break; case 'norec': stopRec(false); break;
       case 'more': if ($('kcMenu').hidden) { var hr = b.getBoundingClientRect(); convMenu(conv(cur), hr.right - 210, hr.bottom + 4); } else closeMenu(); break;
-      case 'leave': if (confirm('Keluar dari grup ini?')) update('leave', 0, closeRoom); break;
-      case 'delconv': var dc = cur; if (confirm('Hapus seluruh percakapan ini beserta foto & videonya untuk SEMUA orang? Tidak bisa dikembalikan.')) call('chatDeleteConv', [dc], function (x) { push({ t: 'gone', c: dc }); toast(x.message); }); break;
+      case 'leave': sure('Keluar dari grup ini?', 'Keluar', function () { update('leave', 0, closeRoom); }); break;
+      case 'delconv': var dc = cur; sure('Hapus seluruh percakapan ini beserta foto & videonya untuk SEMUA orang? Tidak bisa dikembalikan.', 'Hapus semua', function () { call('chatDeleteConv', [dc], function (x) { push({ t: 'gone', c: dc }); toast(x.message); }); }); break;
       case 'pickgo': if (fwd) { forward(b); break; } var ids = Object.keys(picked).map(Number); b.disabled = true;
         if (pickFor) update('add', ids, function () { setView('room'); }); else call('chatCreateGroup', [$('kcGName').value, ids], function (x) { var nx = function () { if (conv(x.id)) openRoom(x.id); else setTimeout(nx, 200); }; sync(); nx(); }, function (m) { toast('Gagal: ' + m); paintPick(); }); break;
     }

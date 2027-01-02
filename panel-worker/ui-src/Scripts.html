@@ -4597,6 +4597,44 @@
     });
 
     let toastHideTimer = null;
+    /* Pengganti confirm()/prompt() bawaan browser (kotak putih di atas layar). Hasil: true/false, atau teks/null bila opts.input diisi.
+       opts.chat = tampil di tengah jendela KD Chat; selain itu di tengah layar. Satu kotak pada satu waktu. */
+    let kdAskClose = null;
+    function kdAsk(text, opts) {
+      const o = opts || {}, ask = o.input != null, no = ask ? null : false;
+      if (kdAskClose) kdAskClose();
+      return new Promise(resolve => {
+        const host = (o.chat && document.querySelector('#kd-assistant[data-state="open"] .kda-panel')) || document.body;
+        const back = document.activeElement, box = document.createElement('div');
+        box.className = 'kd-ask' + (host === document.body ? ' is-page' : '');
+        box.innerHTML = '<form class="kd-ask-card" role="alertdialog" aria-modal="true" aria-labelledby="kdAskText"><p id="kdAskText"></p>' + (ask ? '<input class="cfg-input" autocomplete="off" spellcheck="false" aria-labelledby="kdAskText">' : '') + '<div class="kd-ask-btns"><button type="button" class="kd-ask-no"></button><button type="submit" class="kd-ask-yes' + (o.danger ? ' is-danger' : '') + '"></button></div></form>';
+        const input = box.querySelector('input'), cancel = box.querySelector('.kd-ask-no'), yes = box.querySelector('.kd-ask-yes');
+        box.querySelector('p').textContent = text; cancel.textContent = o.no || 'Batal'; yes.textContent = o.ok || 'Lanjutkan';
+        const done = v => {
+          window.removeEventListener('keydown', key, true); kdAskClose = null; box.remove();
+          if (back && back.isConnected && back.focus) back.focus({ preventScroll: true });
+          resolve(v);
+        };
+        const key = e => {
+          if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(no); }
+          else if (e.key === 'Tab') { // fokus tetap di dalam kotak
+            const f = [input, cancel, yes].filter(Boolean), i = f.indexOf(document.activeElement);
+            e.preventDefault(); f[(i + (e.shiftKey ? f.length - 1 : 1)) % f.length].focus();
+          }
+        };
+        kdAskClose = () => done(no);
+        // Klik di kotak ini tidak boleh diteruskan ke penangan klik panel di belakangnya.
+        box.addEventListener('click', e => { e.stopPropagation(); if (e.target === box) done(no); });
+        cancel.addEventListener('click', () => done(no));
+        box.querySelector('form').addEventListener('submit', e => { e.preventDefault(); done(ask ? input.value : true); });
+        window.addEventListener('keydown', key, true);
+        host.appendChild(box);
+        if (input) { input.value = o.input; input.select(); } else yes.focus({ preventScroll: true });
+      });
+    }
+    window.addEventListener('kd:user-reset', () => { if (kdAskClose) kdAskClose(); });
+    const kdCopyManual = (label, text) => kdAsk(label + ' tidak bisa disalin otomatis. Tekan Ctrl+C:', { input: text, ok: 'Selesai', no: 'Tutup' });
+
     function toast(message) {
       const text = String(message || '').replace(/^[^\wÀ-ÿ]+/u, '').trim();
       const lower = text.toLowerCase();
@@ -6042,10 +6080,10 @@
         .autoInputClearJob(currentSessionToken, id);
     }
 
-    function autoInputTest(i) {
+    async function autoInputTest(i) {
       const w = autoInputState && autoInputState.websites[i];
       if (!w) return;
-      const market = (prompt('Uji pasaran apa di ' + w.website + '? (mis. OREGON06)\nHanya membaca & memvalidasi, TIDAK mengirim apa pun.', '') || '').trim();
+      const market = (await kdAsk('Uji pasaran apa di ' + w.website + '? (mis. OREGON06)\nHanya membaca & memvalidasi, TIDAK mengirim apa pun.', { input: '', ok: 'Uji' }) || '').trim();
       if (!market) return;
       showActionPopup('LOADING', 'Menguji ' + w.website, 'Membaca halaman Nomor Keluar ' + market + '...', 'fa-vial');
       google.script.run
@@ -6706,8 +6744,8 @@
       inp.value = '';
       musicStart(url, url.indexOf('/playlist?') > 0 ? 'Playlist YouTube' : 'Link YouTube');
     }
-    function musicHide(id) {
-      if (!confirm('Sembunyikan lagu ini dari Perpustakaan dan Sudah Diputar untuk semua akun?')) return;
+    async function musicHide(id) {
+      if (!await kdAsk('Sembunyikan lagu ini dari Perpustakaan dan Sudah Diputar untuk semua akun?', { ok: 'Sembunyikan', danger: true })) return;
       google.script.run.withSuccessHandler(r => {
         toast((r && r.message) || 'Selesai.');
         if (!r || !r.success) return;
@@ -7515,9 +7553,9 @@
         errState.sel.clear(); errLoad(true);
       }).withFailureHandler(e => toast('Gagal: ' + ((e && e.message) || e))).adminErrorSet(currentSessionToken, ids, status);
     }
-    function errDelete(ids, scope) {
+    async function errDelete(ids, scope) {
       if (!scope && !ids.length) return;
-      if (!confirm(scope === 'done' ? 'Hapus semua catatan yang sudah Selesai/Diabaikan?' : 'Hapus ' + ids.length + ' catatan terpilih?')) return;
+      if (!await kdAsk(scope === 'done' ? 'Hapus semua catatan yang sudah Selesai/Diabaikan?' : 'Hapus ' + ids.length + ' catatan terpilih?', { ok: 'Hapus', danger: true })) return;
       google.script.run.withSuccessHandler(r => {
         if (!r || !r.success) { toast(apiMessage(r)); return; }
         toast((r.removed || 0) + ' catatan dihapus'); errState.sel.clear(); errLoad(true);
@@ -7695,9 +7733,9 @@
           .adminDeleteSite(currentSessionToken, code);
       });
     }
-    function removeUserPhoto(){
+    async function removeUserPhoto(){
       const name=document.getElementById('userOriginalUsername').value,btn=document.getElementById('editPhotoDel'),err=document.getElementById('userModalError');
-      if(!confirm('Hapus foto profil '+name+'?'))return;
+      if(!await kdAsk('Hapus foto profil '+name+'?',{ok:'Hapus',danger:true}))return;
       btn.disabled=true;err.classList.add('hidden');
       window.KDPhoto.adminRemove(name).then(()=>{btn.hidden=true;},e=>{err.textContent=e.message;err.classList.remove('hidden');}).then(()=>{btn.disabled=false;});
     }
@@ -7831,12 +7869,12 @@
       const btn = document.getElementById('bulkMenuApplyBtn');
       if (btn) btn.disabled = !n || ((mode === 'add' || mode === 'remove') && !keys.length);
     }
-    function applyBulkMenus() {
+    async function applyBulkMenus() {
       const btn = document.getElementById('bulkMenuApplyBtn'), err = document.getElementById('bulkMenuError');
       err.classList.add('hidden');
       const users = Array.from(bulkMenuPicked), mode = bulkMenuMode(), keys = bulkMenuKeys();
       if (!users.length) return;
-      if (mode === 'set' && !keys.length && !confirm('Tidak ada menu dicentang: ' + users.length + ' user hanya bisa membuka Dashboard. Lanjutkan?')) return;
+      if (mode === 'set' && !keys.length && !await kdAsk('Tidak ada menu dicentang: ' + users.length + ' user hanya bisa membuka Dashboard. Lanjutkan?')) return;
       btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i>MENERAPKAN...';
       const done = () => { btn.innerHTML = '<i class="fa-solid fa-check mr-2"></i>TERAPKAN'; syncBulkMenuSummary(); };
       google.script.run.withSuccessHandler(res => {
@@ -8959,10 +8997,10 @@ Tindakan ini tidak dapat dibatalkan.`,
       const p = (botAiData && botAiData.providers || []).find(x => x.id === id);
       if (p) botAiCall('botAiSave', { id, enabled: p.enabled ? '0' : '1' }, p.enabled ? 'Provider dimatikan' : 'Provider diaktifkan');
     }
-    function botAiTopUp(id) {
+    async function botAiTopUp(id) {
       const p = (botAiData && botAiData.providers || []).find(x => x.id === id);
       if (!p) return;
-      const raw = prompt(`Top-up ${p.name}: tambah berapa token?\n(Masa aktif dihitung ulang mulai hari ini${p.valid_days ? ', ' + p.valid_days + ' hari' : ', 28 hari'}.)`, '100000000');
+      const raw = await kdAsk(`Top-up ${p.name}: tambah berapa token?\n(Masa aktif dihitung ulang mulai hari ini${p.valid_days ? ', ' + p.valid_days + ' hari' : ', 28 hari'}.)`, { input: '100000000', ok: 'Tambah' });
       if (raw == null) return;
       const add = String(raw).replace(/[^\d]/g, '');
       if (!add) { toast('Jumlah token tidak valid'); return; }
@@ -9350,7 +9388,7 @@ Tindakan ini tidak dapat dibatalkan.`,
       google.script.run.withSuccessHandler(s=>{if(apiFailed(s)){toast('Gagal: '+apiMessage(s));return;}toast('Sumber ditambah');document.getElementById('botSrcName').value='';document.getElementById('botSrcUrl').value='';applyBotNews(s);}).withFailureHandler(e=>toast('Gagal: '+((e&&e.message)||e))).botNewsAddSource(currentSessionToken,data);
     }
     function toggleBotSource(id,active){ google.script.run.withSuccessHandler(applyBotNews).withFailureHandler(e=>toast('Gagal: '+((e&&e.message)||e))).botNewsToggleSource(currentSessionToken,{id:id,active:String(active)}); }
-    function deleteBotSource(id){ if(!confirm('Hapus sumber ini?'))return; google.script.run.withSuccessHandler(applyBotNews).withFailureHandler(e=>toast('Gagal: '+((e&&e.message)||e))).botNewsDeleteSource(currentSessionToken,{id:id}); }
+    async function deleteBotSource(id){ if(!await kdAsk('Hapus sumber ini?',{ok:'Hapus',danger:true}))return; google.script.run.withSuccessHandler(applyBotNews).withFailureHandler(e=>toast('Gagal: '+((e&&e.message)||e))).botNewsDeleteSource(currentSessionToken,{id:id}); }
     function skipBotArticle(id){ google.script.run.withSuccessHandler(applyBotNews).withFailureHandler(e=>toast('Gagal: '+((e&&e.message)||e))).botNewsSkip(currentSessionToken,{id:id}); }
     // Tombol lama "PROSES KE BLOGGER"/"PROSES KE SITUS SENDIRI" (sinkron,
     // dibatasi maks 5 artikel/klik krn limit Cloudflare) sudah dihapus dari
@@ -9448,8 +9486,8 @@ Tindakan ini tidak dapat dibatalkan.`,
     function livechatCopyConsole() {
       const code = livechatConsoleCode();
       const done = () => toast('Kode disalin. Di halaman DayLiveChat: F12 → Console → tempel (Ctrl+V) → Enter.');
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(done, () => prompt('Salin kode ini:', code));
-      else prompt('Salin kode ini:', code);
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(done, () => kdCopyManual('Kode', code));
+      else kdCopyManual('Kode', code);
     }
     // Kunci Bot milik pengguna ini (diturunkan di server; tidak disimpan di browser).
     let livechatKeyShown = false;
@@ -9471,8 +9509,8 @@ Tindakan ini tidak dapat dibatalkan.`,
     function livechatKeyCopy() {
       const done = key => {
         const ok = () => toast('Kunci Bot disalin. Tempel di tombol 🤖 pada halaman DayLiveChat.');
-        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(key).then(ok, () => prompt('Salin kunci ini:', key));
-        else prompt('Salin kunci ini:', key);
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(key).then(ok, () => kdCopyManual('Kunci', key));
+        else kdCopyManual('Kunci', key);
       };
       const box = document.getElementById('livechatKeyBox');
       if (box && box.value) done(box.value); else livechatKeyLoad(done);
@@ -9639,8 +9677,8 @@ Tindakan ini tidak dapat dibatalkan.`,
       }).withFailureHandler(e => toast((e && e.message) || String(e))).livechatSaveTemplate(currentSessionToken, data);
     }
 
-    function deleteLivechatTemplate(id) {
-      if (!confirm('Hapus balasan ini?')) return;
+    async function deleteLivechatTemplate(id) {
+      if (!await kdAsk('Hapus balasan ini?', { ok: 'Hapus', danger: true })) return;
       google.script.run.withSuccessHandler(r => {
         if (!r || r.success === false) { toast((r && r.message) || 'Gagal menghapus balasan'); return; }
         toast('Balasan dihapus');
