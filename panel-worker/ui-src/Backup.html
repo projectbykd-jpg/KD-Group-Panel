@@ -10,6 +10,7 @@
   function save(name, text, type) { var a = document.createElement('a'), u = URL.createObjectURL(new Blob([text], { type: type })); a.href = u; a.download = name; a.click(); setTimeout(function () { URL.revokeObjectURL(u); }, 30000); }
   var bad = function (e) { toast((e && e.message) || String(e)); };
   function run(btn, p) { var b = $(btn); if (b) b.disabled = true; return p.catch(bad).then(function () { if (b) b.disabled = false; paint(); }); }
+  function sure(text, yes, go) { if (text) kdAsk(text, { ok: yes }).then(function (y) { if (y) go(); }); else go(); }
   function done(r) { st = r; if (r.message) toast(r.message); paint(); }
   function step(id, ok, text) { var e = $(id); e.className = 'blogger-pill ' + (ok ? 'is-ok' : 'is-unknown'); e.innerHTML = '<i class="fa-solid ' + (ok ? 'fa-circle-check' : 'fa-circle') + '"></i><span>' + esc(text) + '</span>'; }
 
@@ -34,18 +35,15 @@
   }
   window.backupLoad = function () { api('get').then(done, bad); };
   window.backupClient = function (blogger) {
-    if (st && st.connected && !confirm('Mengganti client Google akan memutus Google Drive. Lanjutkan?')) return;
-    run('bkClientSave', api('client', blogger ? { blogger: true } : { id: $('bkId').value, secret: $('bkSecret').value }).then(function (r) { $('bkSecret').value = ''; done(r); }));
+    sure(st && st.connected && 'Mengganti client Google akan memutus Google Drive. Lanjutkan?', 'Ganti', function () { run('bkClientSave', api('client', blogger ? { blogger: true } : { id: $('bkId').value, secret: $('bkSecret').value }).then(function (r) { $('bkSecret').value = ''; done(r); })); });
   };
   window.backupAuth = function () { var w = window.open('', '_blank'); run('bkAuth', api('auth').then(function (r) { if (w) { w.opener = null; w.location.href = r.url; } else toast('Izinkan pop-up untuk panel ini, lalu klik lagi.'); }, function (e) { if (w) w.close(); throw e; })); };
   window.backupConnect = function () { run('bkConnect', api('connect', { code: $('bkCode').value }).then(function (r) { $('bkCode').value = ''; done(r); })); };
   window.backupOp = function (op, btn) {
-    if (op === 'off' && !confirm('Putuskan Google Drive? Backup otomatis berhenti.')) return;
-    run(btn, api(op).then(done));
+    sure(op === 'off' && 'Putuskan Google Drive? Backup otomatis berhenti.', 'Putuskan', function () { run(btn, api(op).then(done)); });
   };
   window.backupNewKey = function () {
-    if (st && st.fp && !confirm('Buat kunci baru? Backup lama tetap hanya bisa dibuka dengan kunci lama, jadi jangan hapus file kunci lama.')) return;
-    run('bkNewKey', tools().then(function (t) { return t.newKey(); }).then(function (k) { fresh = { fp: k.fp, pub: k.pub }; save('KUNCI-PEMULIHAN-KD-Agent-' + k.fp + '.json', k.file, 'application/json'); toast('File kunci diunduh. Pilih file itu untuk mengaktifkannya.'); }));
+    sure(st && st.fp && 'Buat kunci baru? Backup lama tetap hanya bisa dibuka dengan kunci lama, jadi jangan hapus file kunci lama.', 'Buat kunci', function () { run('bkNewKey', tools().then(function (t) { return t.newKey(); }).then(function (k) { fresh = { fp: k.fp, pub: k.pub }; save('KUNCI-PEMULIHAN-KD-Agent-' + k.fp + '.json', k.file, 'application/json'); toast('File kunci diunduh. Pilih file itu untuk mengaktifkannya.'); })); });
   };
   // Kunci baru aktif hanya setelah file yang DIUNDUH dibuka lagi: kunci yang gagal tersimpan tidak akan pernah dipakai mengunci backup.
   window.backupUseKey = function (inp) {
@@ -60,7 +58,7 @@
       return api('tested').then(done);
     }, function (e) { box.innerHTML = '<b class="text-rose-300">Tidak bisa dibuka.</b> ' + esc(e && e.name === 'OperationError' ? 'File rusak atau kuncinya salah.' : (e && e.message) || e); }));
   };
-  window.backupSql = function () { if (out && confirm('File .sql berisi data panel TANPA enkripsi. Hapus setelah selesai dipakai. Lanjutkan?')) Object.keys(out.sql).forEach(function (d, i) { setTimeout(function () { save('pulih-' + d + '.sql', out.sql[d], 'application/sql'); }, i * 800); }); };
+  window.backupSql = function () { var o = out; if (o) sure('File .sql berisi data panel TANPA enkripsi. Hapus setelah selesai dipakai. Lanjutkan?', 'Unduh', function () { Object.keys(o.sql).forEach(function (d, i) { setTimeout(function () { save('pulih-' + d + '.sql', o.sql[d], 'application/sql'); }, i * 800); }); }); };
   window.addEventListener('kd:user-reset', function () { clearTimeout(timer); st = fresh = out = null; if ($('bkOut')) $('bkOut').textContent = ''; });
 })();
 </script>
