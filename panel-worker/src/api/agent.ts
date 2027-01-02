@@ -19,6 +19,9 @@ import { lapJobResult, lapJobStart } from "./lap";
 import type { MenuKey } from "../lib/menus";
 import { investAgentFlags, investAgentPlan, investAgentReport, investAgentSavePasaran, investAgentTestDone, investAgentTestTarget, type InvestAgentReport } from "../lib/invest-scan";
 
+export const agentStoppedMessage = (by: string, at: string) =>
+	`Agen laptop DIMATIKAN dari panel${by ? " oleh " + by : ""}${at ? " (" + at + " WIB)" : ""}. Agen menutup diri total. Untuk menyalakan lagi: klik "Izinkan nyala" di panel, lalu jalankan kd-agent.cmd di laptop.`;
+
 const BAD_KEY = "Kunci agen tidak valid atau sudah dicabut. Buat kunci baru di menu Auto Prediksi > Jalur Kedua (Laptop kantor), lalu jalankan kd-agent.cmd di laptop dan tempel kunci baru di popup.";
 
 type Authed = { ok: true; agent: AgentInfo; lap: boolean; invest: boolean } | { ok: false; code: string; message: string };
@@ -26,6 +29,8 @@ type Authed = { ok: true; agent: AgentInfo; lap: boolean; invest: boolean } | { 
 async function auth(env: Env, key: string, ip: string, ver: string, menu: MenuKey = "auto-input"): Promise<Authed> {
 	const agent = await agentByKey(env, key);
 	if (!agent) return { ok: false, code: "bad_key", message: BAD_KEY };
+	// Dimatikan dari panel: agen di laptop menutup dirinya TOTAL begitu menerima kode ini (lihat runner/laptop-agent.ts).
+	if (agent.stopAt) return { ok: false, code: "stopped", message: agentStoppedMessage(agent.stopBy, agent.stopAt) };
 	const p = await getUserProfile(env, agent.username);
 	if (!p) return { ok: false, code: "bad_key", message: BAD_KEY };
 	if (p.status !== "AKTIF") return { ok: false, code: "account", message: `Akun ${agent.username} sedang ${String(p.status || "NONAKTIF").toLowerCase()} — agen berhenti mengambil job.` };

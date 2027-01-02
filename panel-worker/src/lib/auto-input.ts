@@ -142,6 +142,9 @@ async function ensureAutoInputTablesOnce(env: Env): Promise<void> {
 		// sites = website (JSON) yang pakai Jalur Kedua untuk AUTO PREDIKSI (kosong = semua). lap_sites = untuk LAP ADMIN (kosong = TIDAK ada / jalur normal).
 		// via = cara Jalur Kedua menjangkau admin: 'proxy' (runner GitHub lewat proxy user) atau 'agent' (agen di laptop kantor ber-IP terdaftar).
 		auto_input_proxy: [["sites", "TEXT NOT NULL DEFAULT '[]'"], ["lap_sites", "TEXT NOT NULL DEFAULT '[]'"], ["via", "TEXT NOT NULL DEFAULT 'proxy'"]],
+		// stop_at/stop_by = agen DIMATIKAN dari panel (tombol Matikan agen). Selama terisi, panel menolak agen dengan kode "stopped"
+		// dan agen di laptop menutup dirinya total (CMD tidak menyala ulang). Dikosongkan oleh tombol Izinkan nyala.
+		auto_input_agent: [["stop_at", "TEXT NOT NULL DEFAULT ''"], ["stop_by", "TEXT NOT NULL DEFAULT ''"]],
 	});
 }
 
@@ -211,6 +214,8 @@ export interface ConfigAgent {
 	seenAt: string;
 	seenIp: string;
 	ver: string;
+	stopAt: string;
+	stopBy: string;
 }
 export async function getConfig(env: Env, username: string): Promise<{ enabled: boolean; disabledMarkets: string[]; proxy: UserProxy | null; agent: ConfigAgent | null }> {
 	await ensureAutoInputTables(env);
@@ -218,7 +223,7 @@ export async function getConfig(env: Env, username: string): Promise<{ enabled: 
 		.prepare(
 			`SELECT c.enabled AS enabled, c.disabled_markets AS disabled_markets, p.username AS p_user, p.enabled AS p_enabled, p.scheme AS p_scheme, p.host AS p_host,
 			        p.port AS p_port, p.proxy_user AS p_proxy_user, p.proxy_pass AS p_proxy_pass, p.sites AS p_sites, p.lap_sites AS p_lap_sites, p.via AS p_via,
-			        a.username AS a_user, a.created_at AS a_created, a.seen_at AS a_seen, a.seen_ip AS a_ip, a.agent_ver AS a_ver
+			        a.username AS a_user, a.created_at AS a_created, a.seen_at AS a_seen, a.seen_ip AS a_ip, a.agent_ver AS a_ver, a.stop_at AS a_stop_at, a.stop_by AS a_stop_by
 			 FROM (SELECT ? AS u) x
 			 LEFT JOIN auto_input_config c ON c.username = x.u
 			 LEFT JOIN auto_input_proxy p ON p.username = x.u
@@ -246,7 +251,7 @@ export async function getConfig(env: Env, username: string): Promise<{ enabled: 
 			}
 		: null;
 	const agent: ConfigAgent | null = row?.a_user
-		? { username: String(row.a_user), createdAt: String(row.a_created || ""), seenAt: String(row.a_seen || ""), seenIp: String(row.a_ip || ""), ver: String(row.a_ver || "") }
+		? { username: String(row.a_user), createdAt: String(row.a_created || ""), seenAt: String(row.a_seen || ""), seenIp: String(row.a_ip || ""), ver: String(row.a_ver || ""), stopAt: String(row.a_stop_at || ""), stopBy: String(row.a_stop_by || "") }
 		: null;
 	return { enabled: !!Number(row?.enabled ?? 0), disabledMarkets, proxy, agent };
 }

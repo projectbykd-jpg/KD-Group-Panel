@@ -12,6 +12,8 @@ import { tsNow, tsPlusMinutes } from "../lib/time";
 import { checkNewPassword, makeTempPassword } from "../lib/password-policy";
 import { seedNewUserSettings, seedSummary } from "../lib/account-setup";
 import { SYS_SETTINGS, getAllSys, getSys, saveSys } from "../lib/settings";
+import { agentAgeSec, listAgents, setAgentStop } from "../lib/agent-key";
+import { AGENT_RESTART_HINT } from "./auto-input";
 
 const OFFSET_MS = 7 * 60 * 60 * 1000;
 const msToWIB = (ms: number): string =>
@@ -500,3 +502,48 @@ export async function adminSaveSystemSettings(env: Env, token: string, values: u
 	return { ...(await adminGetSystemSettings(env, token)), message: "Pengaturan sistem tersimpan." };
 }
 export const SYSTEM_SETTING_KEYS = SYS_SETTINGS.map((d) => d.key);
+
+// --- Agen laptop (kd-agent.cmd di laptop kantor): daftar + matikan total dari panel -----------------------------------------
+/** Semua agen laptop: pemilik, detak terakhir, IP, versi, status (ONLINE/OFFLINE/DIMATIKAN). Tanpa kunci. */
+export async function adminListAgents(env: Env, token: string) {
+	await requireSession(env, token, { admin: true });
+	const [agents, offlineSec] = await Promise.all([listAgents(env), getSys(env, "sys_agent_offline_sec")]);
+	return {
+		success: true,
+		agents: agents.map((a) => {
+			const ageSec = agentAgeSec(a.seenAt);
+			return {
+				username: a.username,
+				seenAt: a.seenAt,
+				ageSec,
+				ip: a.seenIp,
+				ver: a.ver,
+				stopAt: a.stopAt,
+				stopBy: a.stopBy,
+				state: a.stopAt ? "DIMATIKAN" : ageSec >= 0 && ageSec <= offlineSec ? "ONLINE" : a.seenAt ? "OFFLINE" : "BELUM TERSAMBUNG",
+			};
+		}),
+	};
+}
+
+/**
+ * stop=true: matikan agen (target = username; "" = SEMUA agen). Agen di laptop menutup diri total dalam ±10 dtk dan tidak menyala
+ * ulang. stop=false: izinkan nyala lagi (agen harus dijalankan ulang di laptop -- proses yang sudah tertutup tidak bisa dihidupkan
+ * dari jarak jauh).
+ */
+export async function adminAgentStop(env: Env, token: string, target: string, stop: boolean) {
+	const admin = await requireSession(env, token, { admin: true });
+	const t = String(target ?? "").trim();
+	const names = t ? [t] : (await listAgents(env)).filter((a) => (stop ? !a.stopAt : !!a.stopAt)).map((a) => a.username);
+	let n = 0;
+	for (const u of names) if (await setAgentStop(env, u, stop ? admin.username : "")) n++;
+	await logActivity(env, admin.username, "AGEN LAPTOP", (stop ? "Matikan agen laptop " : "Izinkan nyala agen laptop ") + (t || "SEMUA"), "BERHASIL", n + " agen");
+	if (!n) return { success: t ? false : true, changed: 0, message: t ? "Akun itu belum punya kunci agen." : stop ? "Tidak ada agen yang perlu dimatikan." : "Tidak ada agen yang sedang dimatikan." };
+	return {
+		success: true,
+		changed: n,
+		message: stop
+			? `${n} agen dimatikan. Agen yang sedang tersambung menutup diri total dalam ±10 detik dan tidak menyala ulang.`
+			: `${n} agen diizinkan nyala lagi. ${AGENT_RESTART_HINT}`,
+	};
+}

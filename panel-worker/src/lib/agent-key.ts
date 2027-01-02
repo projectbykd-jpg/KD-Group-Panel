@@ -29,6 +29,9 @@ export interface AgentInfo {
 	seenAt: string;
 	seenIp: string;
 	ver: string;
+	/** Diisi = agen dimatikan dari panel (waktu WIB) oleh stopBy. Kosong = boleh jalan. */
+	stopAt: string;
+	stopBy: string;
 }
 
 function randomKey(): string {
@@ -46,6 +49,8 @@ const rowToInfo = (r: Record<string, unknown>): AgentInfo => ({
 	seenAt: String(r.seen_at ?? ""),
 	seenIp: String(r.seen_ip ?? ""),
 	ver: String(r.agent_ver ?? ""),
+	stopAt: String(r.stop_at ?? ""),
+	stopBy: String(r.stop_by ?? ""),
 });
 
 /** Buat kunci baru untuk akun ini (kunci lama langsung tidak berlaku). Kunci asli HANYA dikembalikan di sini. */
@@ -104,4 +109,24 @@ export function agentAgeSec(seenAt: string, nowMs = Date.now()): number {
 	if (!seenAt) return -1;
 	const t = Date.parse(seenAt.replace(" ", "T") + "+07:00");
 	return Number.isFinite(t) ? Math.max(0, Math.round((nowMs - t) / 1000)) : -1;
+}
+
+/**
+ * Matikan (by = nama yang mematikan) / izinkan nyala lagi (by = "") agen akun ini. Membuat ulang kunci TIDAK menghapus tanda ini:
+ * agen yang dimatikan admin tidak bisa dihidupkan diam-diam dengan kunci baru. false = akun belum punya kunci agen.
+ */
+export async function setAgentStop(env: Env, username: string, by: string): Promise<boolean> {
+	await ensureAutoInputTables(env);
+	const r = await getTurso(env)
+		.prepare(`UPDATE auto_input_agent SET stop_at = ?, stop_by = ? WHERE username = ?`)
+		.bind(by ? tsNow() : "", String(by).slice(0, 64), username)
+		.run();
+	return (r.meta?.changes ?? 0) > 0;
+}
+
+/** Semua agen (untuk Admin): tanpa kunci/hash. */
+export async function listAgents(env: Env): Promise<AgentInfo[]> {
+	await ensureAutoInputTables(env);
+	const r = await getTurso(env).prepare(`SELECT * FROM auto_input_agent ORDER BY username`).all<Record<string, unknown>>();
+	return (r.results ?? []).map(rowToInfo);
 }

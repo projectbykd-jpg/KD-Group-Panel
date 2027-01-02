@@ -150,7 +150,26 @@ async function api(cfg: Cfg, key: string, action: string, body: Json = {}, timeo
 		throw new Error(`Balasan panel bukan JSON (HTTP ${res.status}): ${txt.slice(0, 100)}`);
 	}
 	if (!res.ok && j.ok === undefined) throw new Error(`Panel menolak (HTTP ${res.status}): ${String(j.message ?? "").slice(0, 160)}`);
+	// Dimatikan dari panel (tombol "Matikan agen"): dicatat per kunci; loop utama melepas akun itu dan, bila tak ada akun tersisa,
+	// agen menutup diri TOTAL (agentStoppedExit). Berlaku untuk balasan endpoint mana pun (poll, Lap Admin, Invest, Toto).
+	if (j.code === "stopped") stoppedKeys.set(key, String(j.message ?? "Agen dimatikan dari panel."));
 	return j;
+}
+/** kunci -> pesan "dimatikan dari panel" */
+const stoppedKeys = new Map<string, string>();
+
+/** Semua akun agen ini dimatikan dari panel: beri tahu pemakai laptop, lalu keluar dengan kode 2 -> kd-agent.cmd TIDAK
+ *  memulai ulang agen (cmd v2: keluar; cmd lama: berhenti menunggu tombol). Nyala lagi = izinkan di panel + jalankan kd-agent.cmd. */
+function agentStoppedExit(msg: string): never {
+	log(`⛔ ${msg}`);
+	writeStatus("error", msg);
+	alertUser("stopped", msg, 0);
+	try {
+		writeFileSync(PID_FILE, "{}");
+	} catch {
+		/* abaikan */
+	}
+	process.exit(2);
 }
 
 // ---------------------------------------------------------------------------
@@ -187,6 +206,7 @@ async function autoCycle(cfg: Cfg, a: Acct): Promise<void> {
 	for (let i = 0; i < 30; i++) {
 		const r = await api(cfg, a.key, "agentPoll");
 		if (!r.ok) {
+			if (r.code === "stopped") return; // ditangani loop utama (agen menutup diri)
 			reportErr(a, String(r.message ?? "Panel menolak agen."));
 			if (r.code === "bad_key" || r.code === "account") {
 				writeStatus("error", String(r.message ?? ""));
@@ -710,6 +730,14 @@ async function main(): Promise<void> {
 			if (a.user && !a.netFails && Date.now() >= a.nextToto) {
 				await totoCycle(cfg, a).catch((e) => reportErr(a, `Toto: ${errMsg(e)}`));
 			}
+		}
+		// Akun yang dimatikan dari panel dilepas; tidak ada akun tersisa = agen menutup diri total.
+		for (let i = accts.length - 1; i >= 0; i--) {
+			const m = stoppedKeys.get(accts[i].key);
+			if (m === undefined) continue;
+			if (accts.length > 1) log(`⛔ ${accts[i].label}: ${m} (akun lain di agen ini tetap jalan)`);
+			accts.splice(i, 1);
+			if (!accts.length) agentStoppedExit(m);
 		}
 		if (Date.now() >= nextUpdate) {
 			nextUpdate = Date.now() + UPDATE_CHECK_MS;
