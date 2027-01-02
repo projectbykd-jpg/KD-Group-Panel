@@ -7867,7 +7867,7 @@
       document.getElementById('editPassword').value='';
       document.getElementById('editPassword').placeholder=u?'Kosongkan jika tidak diubah (diisi = password sementara, user wajib ganti)':'Kosongkan = dibuat otomatis (disarankan)';
       if(window.KDAccount)KDAccount.fillCopyFrom(u);
-      document.getElementById('editWebsite').value=u?u.websites:'';
+      openUserSitePicker(u?u.websites:'');
       document.getElementById('editDisplayName').value=u?u.displayName:'';
       document.getElementById('editRole').value=u?u.role:'OPERATOR';
       document.getElementById('editStatus').value=u?u.status:'AKTIF';
@@ -7879,16 +7879,82 @@
       document.getElementById('userModalError').classList.add('hidden');
       document.getElementById('userEditModal').style.display='flex';document.body.classList.add('modal-open');
     }
+    // ----- Pilihan Website di modal user: chip yang diklik (bukan diketik). Nilai tetap disimpan di #editWebsite "HUGO,FOLA". -----
+    // Pilihan = website di tab Website + website yang sudah dipegang akun mana pun (supaya kode lama tidak hilang) + milik akun ini.
+    const userSitePicked = [];
+    function userSiteOptions() {
+      const map = new Map();
+      (sitesData || []).forEach(x => map.set(String(x.website).toUpperCase(), { code: String(x.website).toUpperCase(), name: x.display_name || '', reg: true }));
+      const extra = c => { c = String(c || '').trim().toUpperCase(); if (c && !map.has(c)) map.set(c, { code: c, name: '', reg: false }); };
+      (adminUsersData || []).forEach(u => String(u.websites || '').split(',').forEach(extra));
+      userSitePicked.forEach(extra);
+      return Array.from(map.values()).sort((a, b) => a.code.localeCompare(b.code));
+    }
+    function openUserSitePicker(csv) {
+      userSitePicked.length = 0;
+      String(csv || '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean).forEach(c => { if (!userSitePicked.includes(c)) userSitePicked.push(c); });
+      const q = document.getElementById('editWebsiteSearch'); if (q) q.value = '';
+      renderUserSitePicker();
+      if (!sitesData.length) { // daftar tab Website belum pernah dimuat -> muat sekali, lalu gambar ulang
+        google.script.run.withSuccessHandler(res => { if (res && res.success && Array.isArray(res.sites)) { sitesData = res.sites; renderUserSitePicker(); } }).withFailureHandler(() => {}).adminListSites(currentSessionToken);
+      }
+    }
+    function renderUserSitePicker() {
+      const box = document.getElementById('editWebsitePick'); if (!box) return;
+      const all = userSiteOptions();
+      const search = document.getElementById('editWebsiteSearch');
+      if (search) search.hidden = all.length <= 12;
+      const q = search && !search.hidden ? String(search.value || '').trim().toLowerCase() : '';
+      const list = all.filter(o => !q || (o.code + ' ' + o.name).toLowerCase().includes(q));
+      box.innerHTML = !all.length ? '<div class="up-empty">Belum ada website. Tambahkan dulu di tab <b>Website</b>.</div>'
+        : !list.length ? '<div class="up-empty">Tidak ada website yang cocok.</div>'
+        : list.map(o => {
+          const on = userSitePicked.includes(o.code);
+          return '<button type="button" class="up-site' + (on ? ' is-on' : '') + (o.reg ? '' : ' is-unreg') + '" aria-pressed="' + on + '" data-site="' + escapeHtml(o.code) + '"' +
+            (o.reg ? (o.name ? ' title="' + escapeHtml(o.name) + '"' : '') : ' title="Belum terdaftar di tab Website"') + '><i class="fa-solid ' + (on ? 'fa-circle-check' : 'fa-circle') + '"></i><span>' + escapeHtml(o.code) + '</span>' +
+            (o.reg ? '' : '<em>belum terdaftar</em>') + '</button>';
+        }).join('');
+      box.querySelectorAll('[data-site]').forEach(b => { b.onclick = () => toggleUserSite(b.dataset.site); });
+      syncUserSiteValue();
+    }
+    function toggleUserSite(code) {
+      const i = userSitePicked.indexOf(code);
+      if (i >= 0) userSitePicked.splice(i, 1); else userSitePicked.push(code);
+      renderUserSitePicker();
+    }
+    function pickAllUserSites(on) {
+      userSitePicked.length = 0;
+      if (on) userSiteOptions().filter(o => o.reg).forEach(o => userSitePicked.push(o.code));
+      renderUserSitePicker();
+    }
+    function syncUserSiteValue() {
+      const order = userSiteOptions().map(o => o.code);
+      const picked = userSitePicked.slice().sort((a, b) => order.indexOf(a) - order.indexOf(b));
+      document.getElementById('editWebsite').value = picked.join(',');
+      const cnt = document.getElementById('editWebsiteCount');
+      if (cnt) { cnt.textContent = picked.length ? picked.length + ' dipilih' : 'belum dipilih'; cnt.classList.toggle('is-zero', !picked.length); }
+    }
+
     // Checklist "Akses Menu" di modal user. null = semua menu (default).
+    const MENU_ACCESS_ICONS = { result: 'fa-trophy', prediction: 'fa-wand-magic-sparkles', invest: 'fa-magnifying-glass-dollar', 'auto-input': 'fa-robot', 'lap-admin': 'fa-table-list', 'lap-motion': 'fa-bolt-lightning', 'pga-pending': 'fa-hourglass-half', 'lap-mozart': 'fa-cubes-stacked', activity: 'fa-clock-rotate-left', music: 'fa-music', 'livechat-sessions': 'fa-inbox', 'livechat-templates': 'fa-comment-dots' };
     function renderUserMenuAccess(menus) {
       const list = document.getElementById('editMenusList');
       if (!list) return;
       const all = !Array.isArray(menus);
       const groups = [];
       MENU_ACCESS_ITEMS.forEach(m => { let g = groups.find(x => x.name === m.group); if (!g) groups.push(g = { name: m.group, items: [] }); g.items.push(m); });
-      list.innerHTML = groups.map(g => '<div class="menu-access-group"><div class="menu-access-group-name">' + escapeHtml(g.name) + '</div>' +
-        g.items.map(m => '<label class="menu-access-item"><input type="checkbox" value="' + escapeHtml(m.key) + '"' + (all || menus.includes(m.key) ? ' checked' : '') +
-          ' onchange="syncUserMenusAllBox()"><span>' + escapeHtml(m.label) + '</span></label>').join('') + '</div>').join('');
+      list.innerHTML = groups.map((g, gi) => '<div class="menu-access-group" data-group="' + gi + '"><div class="menu-access-group-head"><span class="menu-access-group-name">' + escapeHtml(g.name) + '</span><span class="up-gcount"></span>' +
+        '<button type="button" class="up-gall" data-gall="' + gi + '">Semua</button></div>' +
+        g.items.map(m => '<label class="menu-access-item"><i class="fa-solid ' + (MENU_ACCESS_ICONS[m.key] || 'fa-circle') + ' up-mi"></i><span>' + escapeHtml(m.label) + '</span><input type="checkbox" value="' + escapeHtml(m.key) + '"' + (all || menus.includes(m.key) ? ' checked' : '') +
+          ' onchange="syncUserMenusAllBox()"><i class="up-sw" aria-hidden="true"></i></label>').join('') + '</div>').join('');
+      list.querySelectorAll('[data-gall]').forEach(b => {
+        b.onclick = () => {
+          const boxes = Array.from(list.querySelectorAll('[data-group="' + b.dataset.gall + '"] input[type=checkbox]'));
+          const on = !boxes.every(x => x.checked);
+          boxes.forEach(x => { if (!x.disabled) x.checked = on; });
+          syncUserMenusAllBox();
+        };
+      });
       syncUserMenusAllBox();
       syncUserMenuAccessState();
     }
@@ -7903,6 +7969,12 @@
       const n = boxes.filter(b => b.checked).length;
       allBox.checked = n === boxes.length;
       allBox.indeterminate = n > 0 && n < boxes.length;
+      const cnt = document.getElementById('editMenusCount'); if (cnt) cnt.textContent = n + '/' + boxes.length;
+      document.querySelectorAll('#editMenusList [data-group]').forEach(g => {
+        const bx = Array.from(g.querySelectorAll('input[type=checkbox]')), k = bx.filter(b => b.checked).length;
+        const c = g.querySelector('.up-gcount'); if (c) c.textContent = k + '/' + bx.length;
+        const btn = g.querySelector('.up-gall'); if (btn) btn.textContent = k === bx.length ? 'Lepas semua' : 'Semua';
+      });
     }
     function syncUserMenuAccessState() {
       const role = String((document.getElementById('editRole') || {}).value || '').toUpperCase();
@@ -7910,7 +7982,7 @@
       const hint = document.getElementById('editMenuAccessHint');
       const locked = role === 'ADMIN' || role === 'BOT';
       if (box) box.classList.toggle('is-locked', locked);
-      document.querySelectorAll('#editMenuAccess input[type=checkbox]').forEach(cb => { cb.disabled = locked; });
+      document.querySelectorAll('#editMenuAccess input[type=checkbox], #editMenuAccess .up-gall').forEach(cb => { cb.disabled = locked; });
       if (hint) hint.textContent = role === 'ADMIN' ? 'ADMIN selalu bisa membuka semua menu di sini. Untuk menutup menu termasuk untuk Admin, pakai tab Tutup Menu.'
         : role === 'BOT' ? 'Akun BOT hanya bisa membuka menu BOT.'
         : 'Centang menu yang boleh dibuka akun ini saja (Admin tidak terpengaruh). Untuk menutup menu bagi SEMUA akun termasuk Admin, pakai tab Tutup Menu.';
