@@ -23,7 +23,7 @@ import { agentAgeSec, agentByKey, isAgentKeyFormat } from "../src/lib/agent-key"
 import { adminFetcherFor, getJobById, resetAutoInputTablesFlag, saveSession, setEnabled, startJob } from "../src/lib/auto-input";
 import { hashPassword } from "../src/lib/crypto";
 import { listTotoProxyUsers, totoProxyNext } from "../src/lib/toto-macau";
-import { adminFetch } from "../runner/agent-fetch";
+import { adminFetch, netFetch, resetDnsCache, resolveHost } from "../runner/agent-fetch";
 import { fakeD1, fakeEnv } from "./helpers/fake-env";
 
 // Nilai sesi PALSU untuk test -- jangan pernah menaruh PHPSESSID asli di repo.
@@ -242,5 +242,40 @@ describe("adminFetch agen (server HTTP sungguhan)", () => {
 		expect(ok.headers.get("content-encoding")).toBeNull();
 		expect(ok.headers.get("content-length")).toBeNull();
 		expect(await ok.text()).toBe(`<html>ua=Mozilla/5.0 Chrome/159.0.0.0 cookie=${SID}</html>`);
+	});
+});
+
+describe("DNS aman agen (DoH) -- DNS ISP yang membelokkan workers.dev tidak dipakai", () => {
+	let doh: Server, app: Server;
+	const asked: string[] = [];
+	beforeEach(async () => {
+		resetDnsCache();
+		doh = createServer((req, res) => {
+			const name = new URL(req.url ?? "/", "http://x").searchParams.get("name") ?? "";
+			asked.push(name);
+			res.writeHead(200, { "content-type": "application/dns-json" });
+			res.end(JSON.stringify(name === "panel.kd-uji.invalid" ? { Status: 0, Answer: [{ type: 5, data: "alias." }, { type: 1, data: "127.0.0.1" }] } : { Status: 3 }));
+		});
+		app = createServer((req, res) => {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ host: req.headers.host, ok: true }));
+		});
+		await Promise.all([doh, app].map((s) => new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r()))));
+		process.env.KD_AGENT_DOH = `http://127.0.0.1:9/mati?name=,http://127.0.0.1:${(doh.address() as { port: number }).port}/resolve?type=A&name=`;
+	});
+	afterEach(async () => {
+		delete process.env.KD_AGENT_DOH;
+		resetDnsCache();
+		await Promise.all([doh, app].map((s) => new Promise<void>((r) => s.close(() => r()))));
+	});
+	it("nama host dicari lewat DoH (penyedia pertama mati -> berikutnya); header Host tetap nama aslinya; hasil di-cache", async () => {
+		const port = (app.address() as { port: number }).port;
+		const r = await netFetch(`http://panel.kd-uji.invalid:${port}/api`, { method: "POST", body: "{}", headers: { "content-type": "application/json" } });
+		expect(await r.json()).toEqual({ host: `panel.kd-uji.invalid:${port}`, ok: true });
+		expect((await resolveHost("panel.kd-uji.invalid")).via).toBe("doh");
+		expect(asked.filter((n) => n === "panel.kd-uji.invalid").length).toBe(1);
+	});
+	it("DoH tidak kenal & DNS sistem juga gagal -> galat jelas (bukan menggantung)", async () => {
+		await expect(resolveHost("tidak-ada.kd-uji.invalid")).rejects.toThrow(/tidak ditemukan/);
 	});
 });

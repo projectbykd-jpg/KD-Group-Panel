@@ -5742,7 +5742,7 @@
           ${offlineWarn}
           <ol class="ai-steps text-[11px] text-slate-400 mt-2">
             <li>Pasang <b>Node.js LTS</b> di laptop kantor (sekali saja) dari nodejs.org.</li>
-            <li>Klik <b>Unduh kd-agent.cmd</b>, simpan di satu folder (mis. folder Documents › KD-Agen). Bila Chrome/Windows memperingatkan, pilih <b>Simpan</b> / <b>Tetap jalankan</b>.</li>
+            <li>Klik <b>Unduh kd-agent.cmd</b> dan <b>Unduh kd-agent.mjs</b>, simpan keduanya di <b>folder yang sama</b> (mis. Documents › KD-Agen). Bila Chrome/Windows memperingatkan, pilih <b>Simpan</b> / <b>Tetap jalankan</b>. Agen memakai DNS aman, jadi tetap jalan walau internet kantor memblokir alamat panel.</li>
             <li>Klik <b>Buat kunci agen</b> lalu <b>Salin</b>. Klik dua kali kd-agent.cmd di laptop, tempel kuncinya, Enter.</li>
             <li>Klik <b>Cek agen</b>: harus <b>ONLINE</b> dan IP laptop = IP kantor yang di-whitelist admin. Lalu <b>SIMPAN &amp; AKTIFKAN</b>.</li>
             <li>Supaya jalan sendiri: Win+R › <b>shell:startup</b> › taruh shortcut kd-agent.cmd. Setel laptop agar <b>tidak tidur</b> (Sleep: Never).</li>
@@ -5751,6 +5751,7 @@
           <div id="aiAgentKeyOut">${aiAgentKeyHtml()}</div>
           <div class="ai-site-actions mt-2">
             <a class="ai-btn" href="/kd-agent.cmd" download="kd-agent.cmd"><i class="fa-solid fa-download"></i>Unduh kd-agent.cmd</a>
+            <a class="ai-btn" href="/kd-agent.mjs" download="kd-agent.mjs"><i class="fa-solid fa-download"></i>Unduh kd-agent.mjs</a>
             <button onclick="autoInputAgentKey(${a.hasKey ? 'true' : 'false'})" class="ai-btn"><i class="fa-solid fa-key"></i>${a.hasKey ? 'Buat ulang kunci' : 'Buat kunci agen'}</button>
             <button onclick="autoInputProxyTest('agent')" class="ai-btn"><i class="fa-solid fa-stethoscope"></i>Cek agen</button>
             <button onclick="autoInputAgentRevoke()" class="ai-btn danger" ${a.hasKey ? '' : 'disabled'}><i class="fa-solid fa-ban"></i>Cabut kunci</button>
