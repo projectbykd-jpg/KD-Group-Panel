@@ -2045,3 +2045,82 @@ input:disabled + .up-sw { opacity: .5; }
 .up-mi { width: 16px; text-align: center; font-size: 12px; color: var(--ui-text-3); }
 #editMenuAccess .menu-access-item:has(input:checked) .up-mi { color: var(--ui-accent); }
 #editMenuAccess.is-locked .menu-access-grid { opacity: .5; }
+
+/* ==========================================================================
+   DESAIN v2 (Jan 2027): sidebar, header, kartu, tabel, HP dirapikan jadi satu bahasa visual.
+   Hanya tampilan: tidak ada id/kelas/perilaku yang diubah. Tanpa glow/neon, tanpa backdrop-filter,
+   animasi <= .15s.
+   ========================================================================== */
+
+/* ---- Sidebar ---- */
+.app-sidebar { background: #0d1219 !important; }
+.sidebar-brand { background: #0d1219 !important; }
+.app-sidebar .nav-groups { padding: 12px 10px 16px !important; }
+.nav-group { margin-top: 14px; }
+.app-sidebar .nav-group-head { padding: 6px 10px 6px !important; font-size: 10.5px !important; letter-spacing: .09em !important; color: #5d6b80 !important; }
+.app-sidebar .nav-group-head:hover { color: var(--ui-text-2) !important; }
+.app-sidebar .nav-group-head span i { opacity: .8; }
+.app-sidebar .sidebar-nav, body .app-sidebar .sidebar-nav {
+  position: relative; min-height: 38px !important; padding: 0 12px 0 14px !important; border-radius: 9px !important;
+  transition: background .12s ease, color .12s ease !important;
+}
+.app-sidebar .sidebar-nav i { font-size: 14.5px !important; transition: color .12s ease; }
+.app-sidebar .sidebar-nav:hover, body .app-sidebar .sidebar-nav:hover { background: rgba(255, 255, 255, .035) !important; }
+.app-sidebar .sidebar-nav.nav-active, body.theme-dynamic .app-sidebar .sidebar-nav.nav-active {
+  background: rgba(var(--ui-accent-rgb), .10) !important; color: #fff !important;
+}
+.app-sidebar .sidebar-nav.nav-active::before {
+  content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: var(--ui-accent);
+}
+.app-sidebar .sidebar-nav:focus-visible { outline: 2px solid rgba(var(--ui-accent-rgb), .6); outline-offset: -2px; }
+.sidebar-credit { font-size: 10.5px; letter-spacing: .04em; color: #56637a; padding: 12px 18px; }
+
+/* ---- Header: garis gradasi setengah diganti garis penuh yang tenang ---- */
+.topbar::after { display: none !important; }
+.topbar { background: rgba(10, 14, 20, .97) !important; }
+.topbar-title { font-size: 16.5px; }
+
+/* ---- Kartu & judul bagian ---- */
+.glass-card, body.theme-dynamic .glass-card { border-radius: 14px !important; border-color: var(--ui-line) !important; }
+.panel-section-title, body.theme-dynamic .panel-section-title { letter-spacing: .02em !important; }
+
+/* ---- Tabel: baris bergaris tipis, hover halus, angka sejajar. :where() = spesifisitas nol, jadi warna sel khusus
+   (selisih merah/hijau, dll.) di tabel lain tetap menang. ---- */
+:where(.app-main) table { font-variant-numeric: tabular-nums; }
+:where(.app-main table thead) th { font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #7c8aa2; white-space: nowrap; }
+:where(.app-main table tbody tr:nth-child(even)) > td { background: rgba(255, 255, 255, .014); }
+:where(.app-main table tbody tr:hover) > td { background: rgba(var(--ui-accent-rgb), .05); }
+:where(.app-main table tbody) td { vertical-align: middle; }
+
+/* Tabel Users: kolom Aksi dulu terpotong (harus geser). Lebar kolom disesuaikan agar muat penuh. */
+.admin-users-table { min-width: 1040px !important; table-layout: auto !important; }
+.admin-users-table th:nth-child(6), .admin-users-table td:nth-child(6),
+.admin-users-table th:nth-child(7), .admin-users-table td:nth-child(7),
+.admin-users-table th:nth-child(8), .admin-users-table td:nth-child(8) { width: 64px !important; text-align: center; }
+.admin-users-table th:nth-child(10), .admin-users-table td:nth-child(10) { width: 158px !important; white-space: nowrap; }
+.admin-users-table .admin-action-group { flex-wrap: nowrap !important; gap: 6px !important; }
+.admin-icon-btn { transition: border-color .12s, color .12s, background .12s; }
+.admin-icon-edit:hover, .admin-icon-key:hover, .admin-icon-unlock:hover { color: var(--ui-accent) !important; border-color: rgba(var(--ui-accent-rgb), .5) !important; }
+
+/* ---- Fokus kolom input: cincin tipis warna aksen (tanpa glow) ---- */
+:where(.app-main) :is(select, input, textarea):focus-visible { outline: none; border-color: rgba(var(--ui-accent-rgb), .6); box-shadow: 0 0 0 3px rgba(var(--ui-accent-rgb), .12); }
+
+/* ---- Scrollbar tipis di seluruh panel ---- */
+.app-main ::-webkit-scrollbar, .app-sidebar ::-webkit-scrollbar { width: 8px; height: 8px; }
+.app-main ::-webkit-scrollbar-thumb, .app-sidebar ::-webkit-scrollbar-thumb { background: #243043; border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+.app-main ::-webkit-scrollbar-track, .app-sidebar ::-webkit-scrollbar-track { background: transparent; }
+
+/* ---- HP ---- */
+@media (max-width: 1023px) {
+  /* notifikasi tidak lagi menimpa judul halaman */
+  .floating-toast, #toast { top: calc(var(--ui-topbar-h) + 8px) !important; }
+  .home-stat-card { padding: 14px !important; gap: 10px !important; }
+  .home-stat-icon { width: 34px !important; height: 34px !important; font-size: 14px !important; }
+  .home-stat-value { font-size: 22px !important; }
+  .home-stat-card .home-stat-sub, .home-stat-card small { font-size: 11px !important; }
+}
+
+/* Kolom tanggal: dulu tampil 2 ikon kalender (ikon kiri + ikon bawaan browser di kanan). Ikon bawaan dibuat
+   transparan selebar kolom, jadi klik di mana saja membuka kalender dan hanya ikon kiri yang terlihat. */
+.date-shell { position: relative; }
+.date-shell input[type=date]::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; opacity: 0; cursor: pointer; }
