@@ -16,6 +16,17 @@ import {
 	investSetState,
 	investWarningCount,
 } from "../lib/invest";
+import { investAgentTestRequest, investAgentTestResult, investUsesAgent } from "../lib/invest-scan";
+import { getProxy } from "../lib/auto-input";
+import { agentStatus } from "./auto-input";
+
+/** Info Jalur Invest untuk menu: viaAgent dicentang? Jalur Kedua akun = Laptop kantor? agen online? */
+async function investJalur(env: Env, user: string, viaAgent: boolean) {
+	const px = await getProxy(env, user).catch(() => null);
+	const agentMode = px?.via === "agent";
+	const ag = agentMode ? await agentStatus(env, user).catch(() => null) : null;
+	return { viaAgent, agentMode, active: viaAgent && agentMode, online: !!ag?.online, hasKey: !!ag?.hasKey, ip: ag?.ip ?? "" };
+}
 
 async function investUser(env: Env, token: string): Promise<string> {
 	const s = await requireSession(env, token, { ignoreMaintenance: true, menu: "invest" });
@@ -34,6 +45,7 @@ export async function investGetConfig(env: Env, token: string) {
 	return {
 		success: true,
 		config: investConfigForClient(cfg),
+		jalur: await investJalur(env, user, cfg.VIA_AGENT),
 		state,
 		warningCount,
 	};
@@ -47,7 +59,7 @@ export async function investSaveConfig(env: Env, token: string, data: Record<str
 			env,
 			user,
 			"INVEST SIMPAN SETTING",
-			`BASE_URL: ${cfg.BASE_URL} | PHPSESSID ${cfg.PHPSESSID ? "terisi (" + cfg.PHPSESSID.length + " char)" : "kosong"}` +
+			`BASE_URL: ${cfg.BASE_URL} | jalur: ${cfg.VIA_AGENT ? "laptop kantor" : "server panel"} | PHPSESSID ${cfg.PHPSESSID ? "terisi (" + cfg.PHPSESSID.length + " char)" : "kosong"}` +
 				` | limit 2D/3D/4D: ${cfg.LIMIT_2D}/${cfg.LIMIT_3D}/${cfg.LIMIT_4D}`,
 			"BERHASIL",
 			"",
@@ -55,11 +67,24 @@ export async function investSaveConfig(env: Env, token: string, data: Record<str
 	} catch {
 		/* abaikan */
 	}
-	return { success: true, config: investConfigForClient(cfg) };
+	return { success: true, config: investConfigForClient(cfg), jalur: await investJalur(env, user, cfg.VIA_AGENT) };
 }
 
 export async function investTestSession(env: Env, token: string) {
 	const user = await investUser(env, token);
+	const cfg0 = await investLoadConfig(env, user);
+	if (await investUsesAgent(env, user, cfg0)) {
+		// Lewat agen laptop kantor: server TIDAK menyentuh admin (sesi terikat IP). Agen mengambil permintaan ini saat poll berikutnya.
+		if (!cfg0.PHPSESSID && !cfg0.COOKIE_EXTRA) return { success: false, message: "PHPSESSID kosong — isi & simpan dulu di menu INVEST." };
+		const nonce = await investAgentTestRequest(env, user);
+		const until = Date.now() + 28_000;
+		while (Date.now() < until) {
+			await new Promise((r) => setTimeout(r, 2000));
+			const res = await investAgentTestResult(env, user, nonce);
+			if (res) return { success: res.ok, message: (res.ok ? "Lewat laptop kantor: " : "Lewat laptop kantor — ") + res.message };
+		}
+		return { success: false, message: "Agen laptop kantor belum menjawab dalam 28 detik — pastikan agen ONLINE (menu Auto Prediksi › Jalur Kedua › Cek agen), lalu coba lagi." };
+	}
 	try {
 		const html = await investFetch(await investLoadConfig(env, user), "agentoverview.php");
 		return { success: true, message: `Session valid (${html.length} bytes diterima).` };
@@ -132,7 +157,8 @@ export async function investStartScan(env: Env, token: string) {
 		warningCount: 0,
 		message: "Scan dijadwalkan…",
 	});
-	await dispatchInvestTurbo(env, user);
+	const viaAgent = await investUsesAgent(env, user, cfg);
+	if (!viaAgent) await dispatchInvestTurbo(env, user); // lewat agen: runner GitHub/Worker tidak menyentuh admin
 	try {
 		await logActivity(
 			env,
@@ -145,7 +171,7 @@ export async function investStartScan(env: Env, token: string) {
 	} catch {
 		/* abaikan */
 	}
-	return { success: true, message: "Scan dijadwalkan — worker akan memprosesnya di latar belakang.", state };
+	return { success: true, message: viaAgent ? "Scan dijadwalkan — dikerjakan agen laptop kantor (IP kantor)." : "Scan dijadwalkan — worker akan memprosesnya di latar belakang.", state };
 }
 
 export async function investContinueScan(env: Env, token: string) {
@@ -153,7 +179,8 @@ export async function investContinueScan(env: Env, token: string) {
 	const cur = await investGetState(env, user);
 	if (cur.state === "running") return { success: false, message: "Scan kamu sedang berjalan." };
 	const state = await investSetState(env, user, { state: "running", message: "Melanjutkan scan…" });
-	await dispatchInvestTurbo(env, user);
+	const viaAgent = await investUsesAgent(env, user);
+	if (!viaAgent) await dispatchInvestTurbo(env, user);
 	try {
 		await logActivity(
 			env,
@@ -166,7 +193,7 @@ export async function investContinueScan(env: Env, token: string) {
 	} catch {
 		/* abaikan */
 	}
-	return { success: true, message: "Scan dilanjutkan — worker akan memprosesnya di latar belakang.", state };
+	return { success: true, message: viaAgent ? "Scan dilanjutkan — dikerjakan agen laptop kantor." : "Scan dilanjutkan — worker akan memprosesnya di latar belakang.", state };
 }
 
 export async function investResetScan(env: Env, token: string) {

@@ -10,7 +10,8 @@ import { logActivity } from "../lib/activity";
 import { tsNow, tsPlusMinutes } from "../lib/time";
 import { getTurso } from "../lib/turso"; // tabel lap_* ada di Turso, bukan D1
 import { rawJson } from "../lib/respond";
-import { cookieHeader, getProxy, getSessions, lapProxyUsesSite, parsePhpSessId, saveLapProxySites, siteBrand } from "../lib/auto-input";
+import { adminUserAgentFor, cookieHeader, getProxy, getSessions, lapAgentUsesSite, lapProxyUsesSite, parsePhpSessId, saveLapProxySites, siteBrand } from "../lib/auto-input";
+import { agentStatus } from "./auto-input";
 import type { UserProfile } from "../lib/db";
 import {
 	LapCreds,
@@ -91,7 +92,18 @@ export async function lapGetConfig(env: Env, token: string) {
 	const creds = await lapLoadCreds(env, s.username);
 	// Jalur Kedua untuk Lap Admin (terpisah dari Auto Prediksi). proxyConfigured = host/port sudah diisi di kartu Jalur Kedua (menu Auto Prediksi).
 	const px = await getProxy(env, s.username).catch(() => null);
-	const proxyLap = { configured: !!(px?.host && px?.port), host: px?.host ?? "", port: px?.port || "", scheme: px?.scheme ?? "", lapSites: px?.lapSites ?? [], websites: sites };
+	const viaAgent = px?.via === "agent";
+	const agent = viaAgent ? await agentStatus(env, s.username).catch(() => null) : null;
+	const proxyLap = {
+		configured: viaAgent || !!(px?.host && px?.port),
+		via: viaAgent ? "agent" : "proxy",
+		agent: agent ? { hasKey: agent.hasKey, online: agent.online, ip: agent.ip, ageSec: agent.ageSec } : null,
+		host: viaAgent ? "" : (px?.host ?? ""),
+		port: viaAgent ? "" : px?.port || "",
+		scheme: viaAgent ? "" : (px?.scheme ?? ""),
+		lapSites: px?.lapSites ?? [],
+		websites: sites,
+	};
 	return { success: true, config: { ...credsForClient(creds), adminSites: await adminSitesForClient(env, s.username, sites), proxyLap, vendorDefault: MOTION_VENDOR_DEFAULT } };
 }
 
@@ -102,7 +114,8 @@ export async function lapSaveProxySites(env: Env, token: string, sites: unknown)
 	const own = (await adminSitesForClient(env, s.username, lapUserSites(s.profile))).map((x) => String(x.website).toUpperCase());
 	const clean = (Array.isArray(sites) ? sites : []).map((x) => String(x).trim().toUpperCase()).filter((x) => own.includes(x));
 	await saveLapProxySites(env, s.username, clean);
-	await logActivity(env, s.username, "LAP ADMIN JALUR KEDUA", clean.length ? "Pakai proxy untuk: " + clean.join(", ") : "Semua website jalur normal", "BERHASIL", "");
+	const px = await getProxy(env, s.username).catch(() => null);
+	await logActivity(env, s.username, "LAP ADMIN JALUR KEDUA", clean.length ? (px?.via === "agent" ? "Pakai agen laptop kantor untuk: " : "Pakai proxy untuk: ") + clean.join(", ") : "Semua website jalur normal", "BERHASIL", "");
 	return { success: true, lapSites: clean };
 }
 
@@ -860,6 +873,7 @@ export async function lapMozartImport(
 // LAP ADMIN — via GitHub Actions (scraper berat)
 // =========================================================================
 const GH_API = "https://api.github.com";
+const AGENT_WAIT_MSG = "Menunggu agen laptop kantor...";
 
 function queueKeyFor(kind: "admin" | "mozart", sourceUrl: string): string {
 	const raw = String(sourceUrl || "").trim();
@@ -876,8 +890,9 @@ async function dispatchScrapeJob(
 	endDate: string,
 	sourceUrl: string,
 	website = "",
+	viaAgent = false,
 ) {
-	if (!ghToken(env) || !ghRepo(env)) {
+	if (!viaAgent && (!ghToken(env) || !ghRepo(env))) {
 		return { success: false as const, message: "GitHub Actions belum dikonfigurasi (token/repo GitHub). Isi di Admin > Integrasi." };
 	}
 	const running = await getTurso(env).prepare(
@@ -891,13 +906,16 @@ async function dispatchScrapeJob(
 
 	const jobId = crypto.randomUUID().replace(/-/g, "");
 	const key = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
-	const params = JSON.stringify({ kind, startDate, endDate, key, ...(website ? { website } : {}) });
+	const params = JSON.stringify({ kind, startDate, endDate, key, ...(website ? { website } : {}), ...(viaAgent ? { via: "agent" } : {}) });
 	await getTurso(env).prepare(
 		`INSERT INTO lap_job (id, username, kind, status, params, message, created_at, updated_at)
-		 VALUES (?, ?, ?, 'pending', ?, 'Menunggu GitHub Actions...', ?, ?)`,
+		 VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)`,
 	)
-		.bind(jobId, username, kind, params, tsNow(), tsNow())
+		.bind(jobId, username, kind, params, viaAgent ? AGENT_WAIT_MSG : "Menunggu GitHub Actions...", tsNow(), tsNow())
 		.run();
+	// Jalur Kedua lewat LAPTOP KANTOR: job cukup menunggu di database -- agen di laptop yang mengambilnya (agentLapNext),
+	// menarik data langsung dari IP kantor, lalu melapor (agentLapDone). GitHub Actions tidak dipicu.
+	if (viaAgent) return { success: true as const, jobId, message: "Dikerjakan agen laptop kantor — mulai dalam ~10 detik bila agen ONLINE." };
 
 	const callback = publicUrl(env);
 	let resp: Response;
@@ -992,7 +1010,7 @@ export async function lapJobs(env: Env, token: string) {
 	const jobs = rows
 		.filter((r) => hasMenu(s.profile, JOB_MENU[String(r.kind)] || "lap-admin"))
 		.map((r) => {
-			let p: { startDate?: string; endDate?: string; source?: string; website?: string } = {};
+			let p: { startDate?: string; endDate?: string; source?: string; website?: string; via?: string } = {};
 			try {
 				p = JSON.parse(r.params || "{}");
 			} catch {
@@ -1002,7 +1020,10 @@ export async function lapJobs(env: Env, token: string) {
 			let message = String(r.message || "");
 			if (status === "pending" && String(r.created_at) < stalePending) {
 				status = "stale";
-				message = `Tidak mulai dalam ${JOB_STALE_PENDING_MIN} menit -- GitHub Actions kemungkinan gagal start. Coba TARIK DATA lagi.`;
+				message =
+					p.via === "agent"
+						? `Agen laptop kantor tidak mengambil job dalam ${JOB_STALE_PENDING_MIN} menit -- cek laptop menyala & jendela kd-agent terbuka (menu Auto Prediksi > Cek agen harus ONLINE). Coba TARIK DATA lagi.`
+						: `Tidak mulai dalam ${JOB_STALE_PENDING_MIN} menit -- GitHub Actions kemungkinan gagal start. Coba TARIK DATA lagi.`;
 			} else if (status === "running" && String(r.updated_at) < staleRunning) {
 				status = "stale";
 				message = `Tidak ada kabar ${JOB_STALE_RUNNING_MIN} menit -- proses kemungkinan berhenti. Coba TARIK DATA lagi.`;
@@ -1015,7 +1036,7 @@ export async function lapJobs(env: Env, token: string) {
 				message,
 				startDate: String(p.startDate || ""),
 				endDate: String(p.endDate || ""),
-				source: p.source === "import" ? "import" : "github",
+				source: p.source === "import" ? "import" : p.via === "agent" ? "agent" : "github",
 				website: String(p.website || ""),
 				brand: p.website ? (siteBrand(p.website) ?? String(p.website)) : "",
 				createdAt: String(r.created_at),
@@ -1045,28 +1066,31 @@ export async function lapRunAdmin(env: Env, token: string, startDate: string, en
 	await lapMigrateLegacyAdmin(env, s.username, sites);
 	const want = String(website ?? "").trim() ? [pickSite(s.profile, website)] : sites;
 	const creds = await lapAdminSites(env, s.username, want);
-	const jobs: { website: string; brand: string; jobId: string; reused: boolean }[] = [];
+	const px = await getProxy(env, s.username).catch(() => null);
+	const jobs: { website: string; brand: string; jobId: string; reused: boolean; via: "agent" | "github" }[] = [];
 	const problems: string[] = [];
 	for (const c of creds) {
 		if (!c.cookieAdmin || !c.linkAdmin) {
 			problems.push(`${c.brand}: Cookie Admin belum ada (isi di Setting atau simpan cookie website ini di Auto Prediksi)`);
 			continue;
 		}
-		const r = await dispatchScrapeJob(env, s.username, "admin", startDate, endDate, c.linkAdmin, c.website);
-		if (r.success) jobs.push({ website: c.website, brand: c.brand, jobId: r.jobId, reused: "reused" in r });
+		const viaAgent = lapAgentUsesSite(px, c.website);
+		const r = await dispatchScrapeJob(env, s.username, "admin", startDate, endDate, c.linkAdmin, c.website, viaAgent);
+		if (r.success) jobs.push({ website: c.website, brand: c.brand, jobId: r.jobId, reused: "reused" in r, via: viaAgent ? "agent" : "github" });
 		else problems.push(`${c.brand}: ${r.message}`);
 	}
 	if (jobs.some((j) => !j.reused)) {
 		await logActivity(env, s.username, "LAP ADMIN", `Scan ${startDate}..${endDate} dipicu: ${jobs.map((j) => j.brand).join(", ")}`, "INFO", "");
 	}
 	if (!jobs.length) return { success: false, message: problems.join(" | ") || "Tidak ada website untuk ditarik." };
-	const names = jobs.map((j) => j.brand).join(", ");
+	const names = (v: string) => jobs.filter((j) => j.via === v).map((j) => j.brand).join(", ");
+	const where = [names("github") && `GitHub Actions untuk ${names("github")}`, names("agent") && `agen laptop kantor untuk ${names("agent")}`].filter(Boolean).join(" dan ");
 	return {
 		success: true,
 		jobId: jobs[0].jobId,
 		jobs,
 		reused: jobs.every((j) => j.reused) ? true : undefined,
-		message: `Dijalankan di GitHub Actions untuk ${names} — ~1-3 menit.` + (problems.length ? ` Dilewati: ${problems.join(" | ")}` : ""),
+		message: `Dijalankan di ${where} — ~1-3 menit.` + (problems.length ? ` Dilewati: ${problems.join(" | ")}` : ""),
 		skipped: problems,
 	};
 }
@@ -1122,7 +1146,7 @@ export async function lapJobStart(env: Env, jobId: string, key: string) {
 		.bind(jobId)
 		.first<{ username: string; status: string; params: string; created_at: string; updated_at: string }>();
 	if (!row) return { success: false, message: "job tidak ada" };
-	let p: { kind?: string; startDate?: string; endDate?: string; key?: string; website?: string } = {};
+	let p: { kind?: string; startDate?: string; endDate?: string; key?: string; website?: string; via?: string } = {};
 	try {
 		p = JSON.parse(row.params || "{}");
 	} catch {
@@ -1130,8 +1154,8 @@ export async function lapJobStart(env: Env, jobId: string, key: string) {
 	}
 	if (!p.key || !constEq(p.key, String(key ?? ""))) return { success: false, message: "key salah" };
 	if (!jobKeyAlive(row)) return { success: false, message: "job sudah selesai / kedaluwarsa" };
-	await getTurso(env).prepare(`UPDATE lap_job SET status='running', message='Scraping...', updated_at=? WHERE id=?`)
-		.bind(tsNow(), jobId)
+	await getTurso(env).prepare(`UPDATE lap_job SET status='running', message=?, updated_at=? WHERE id=?`)
+		.bind(p.via === "agent" ? "Agen laptop kantor menarik data..." : "Scraping...", tsNow(), jobId)
 		.run();
 	const c = await lapLoadCreds(env, row.username);
 	const kind = p.kind || "admin";
@@ -1139,16 +1163,21 @@ export async function lapJobStart(env: Env, jobId: string, key: string) {
 	const site = kind === "admin" && p.website ? (await lapAdminSites(env, row.username, [String(p.website)]))[0] : null;
 	// Jalur Kedua (proxy) untuk Lap Admin: hanya bila website ini ditandai pakai Jalur Kedua di menu Auto Prediksi.
 	// Mozart (Playwright) TIDAK memakai proxy (SOCKS5+auth tak didukung Chromium) -> selalu null.
-	const px = kind === "mozart" ? null : await getProxy(env, row.username).catch(() => null);
+	// Job agen laptop: admin ditembak langsung dari IP kantor -> tanpa proxy.
+	const px = kind === "mozart" || p.via === "agent" ? null : await getProxy(env, row.username).catch(() => null);
 	const proxy = px && lapProxyUsesSite(px, String(p.website || "")) ? { scheme: px.scheme, host: px.host, port: px.port, user: px.user, pass: px.pass } : null;
+	// User-Agent disamakan dengan "Versi Chrome" (Admin > Pengaturan Sistem): supaya request runner ke admin memakai
+	// identitas Chrome yang SAMA dengan saat user login -> admin website yang mengikat sesi ke User-Agent tidak menendang
+	// sesi (logout). Runner lama yang belum membaca `ua` mengabaikannya (kompatibel mundur).
+	const ua = await adminUserAgentFor(env, row.username);
 	return {
 		success: true,
 		creds:
 			kind === "mozart"
-				? { linkMozart: c.linkMozart, cookieMozart: c.cookieMozart }
+				? { linkMozart: c.linkMozart, cookieMozart: c.cookieMozart, ua }
 				: site
-					? { linkAdmin: site.linkAdmin, cookieAdmin: site.cookieAdmin, proxy }
-					: { linkAdmin: c.linkAdmin, cookieAdmin: c.cookieAdmin, proxy },
+					? { linkAdmin: site.linkAdmin, cookieAdmin: site.cookieAdmin, proxy, ua }
+					: { linkAdmin: c.linkAdmin, cookieAdmin: c.cookieAdmin, proxy, ua },
 		params: { kind, startDate: p.startDate, endDate: p.endDate },
 	};
 }

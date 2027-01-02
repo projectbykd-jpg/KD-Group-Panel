@@ -241,3 +241,25 @@ export async function pruneSessionBinds(env: Env): Promise<void> {
 		/* dicoba lagi besok */
 	}
 }
+
+/** Angka versi mayor Chrome dari string User-Agent ("...Chrome/159.0.0.0..." -> 159). 0 bila bukan Chrome / tak masuk akal. */
+export function chromeMajorFromUa(ua: string): number {
+	const m = String(ua || "").match(/Chrome\/(\d{2,4})\b/i);
+	const v = m ? Number(m[1]) : 0;
+	return v >= 100 && v <= 399 ? v : 0; // batas wajar: tolak versi lampau/janggal dari header yang dipalsukan
+}
+
+/** Versi mayor Chrome dari sesi login PANEL terakhir milik user (session_bind.ua). 0 bila tak ada / bukan Chrome.
+ *  Dipakai "Ikuti versi Chrome browser otomatis": request panel ke admin memakai versi Chrome yang SAMA dengan
+ *  browser yang user pakai login -> admin yang mengikat sesi ke User-Agent tidak menendang sesi. */
+export async function latestPanelChromeVer(env: Env, username: string): Promise<number> {
+	try {
+		await ensure(env);
+		const row = await env.DB.prepare(`SELECT ua FROM session_bind WHERE username = ? ORDER BY seen_at DESC LIMIT 1`)
+			.bind(username)
+			.first<{ ua: string }>();
+		return row ? chromeMajorFromUa(String(row.ua || "")) : 0;
+	} catch {
+		return 0;
+	}
+}

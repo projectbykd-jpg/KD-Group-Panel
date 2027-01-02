@@ -15,6 +15,7 @@ import { getTurso, tursoGeneration } from "./turso";
 import { ensureColumns } from "./turso-schema";
 import { sharedOnce } from "./shared-once";
 import { getSys, getSysCached } from "./settings";
+import { latestPanelChromeVer } from "./sec-guard";
 import { proxyFetcher } from "./proxy-fetch";
 import type { Fetcher } from "./auto-input-run";
 import { retentionFrom, tsNow, tsPlusMinutes } from "./time";
@@ -114,6 +115,16 @@ async function ensureAutoInputTablesOnce(env: Env): Promise<void> {
 			at          TEXT NOT NULL DEFAULT ''
 		)`),
 		db.prepare(`CREATE INDEX IF NOT EXISTS ix_auto_input_totals_user ON auto_input_totals(username, id)`),
+		// Jalur Kedua lewat LAPTOP KANTOR: kunci agen per user (hanya HASH SHA-256 yang disimpan; kunci asli ditampilkan sekali).
+		// seen_* = detak terakhir agen (IP dibaca dari cf-connecting-ip, bukan dari agen) untuk status Online/Offline di menu.
+		db.prepare(`CREATE TABLE IF NOT EXISTS auto_input_agent (
+			username   TEXT PRIMARY KEY,
+			key_hash   TEXT NOT NULL UNIQUE,
+			created_at TEXT NOT NULL DEFAULT '',
+			seen_at    TEXT NOT NULL DEFAULT '',
+			seen_ip    TEXT NOT NULL DEFAULT '',
+			agent_ver  TEXT NOT NULL DEFAULT ''
+		)`),
 	]);
 	await ensureColumns(db, {
 		auto_input_job: [
@@ -129,7 +140,8 @@ async function ensureAutoInputTablesOnce(env: Env): Promise<void> {
 		// Pasaran yang TIDAK di-auto untuk akun ini (JSON array nama pasaran ternormalisasi). Kosong = semua pasaran auto.
 		auto_input_config: [["disabled_markets", "TEXT NOT NULL DEFAULT '[]'"]],
 		// sites = website (JSON) yang pakai Jalur Kedua untuk AUTO PREDIKSI (kosong = semua). lap_sites = untuk LAP ADMIN (kosong = TIDAK ada / jalur normal).
-		auto_input_proxy: [["sites", "TEXT NOT NULL DEFAULT '[]'"], ["lap_sites", "TEXT NOT NULL DEFAULT '[]'"]],
+		// via = cara Jalur Kedua menjangkau admin: 'proxy' (runner GitHub lewat proxy user) atau 'agent' (agen di laptop kantor ber-IP terdaftar).
+		auto_input_proxy: [["sites", "TEXT NOT NULL DEFAULT '[]'"], ["lap_sites", "TEXT NOT NULL DEFAULT '[]'"], ["via", "TEXT NOT NULL DEFAULT 'proxy'"]],
 	});
 }
 
@@ -192,15 +204,25 @@ export async function getEnabled(env: Env, username: string): Promise<boolean> {
 	return (await getConfig(env, username)).enabled;
 }
 /** Saklar + daftar pasaran yang dimatikan + proxy Jalur Kedua dalam SATU query (anggaran subrequest buka menu: test/subrequest-budget.spec.ts). */
-export async function getConfig(env: Env, username: string): Promise<{ enabled: boolean; disabledMarkets: string[]; proxy: UserProxy | null }> {
+/** Info agen laptop yang ikut terbaca di getConfig (satu query, hemat subrequest). Bentuk = AgentInfo di agent-key.ts. */
+export interface ConfigAgent {
+	username: string;
+	createdAt: string;
+	seenAt: string;
+	seenIp: string;
+	ver: string;
+}
+export async function getConfig(env: Env, username: string): Promise<{ enabled: boolean; disabledMarkets: string[]; proxy: UserProxy | null; agent: ConfigAgent | null }> {
 	await ensureAutoInputTables(env);
 	const row = await getTurso(env)
 		.prepare(
 			`SELECT c.enabled AS enabled, c.disabled_markets AS disabled_markets, p.username AS p_user, p.enabled AS p_enabled, p.scheme AS p_scheme, p.host AS p_host,
-			        p.port AS p_port, p.proxy_user AS p_proxy_user, p.proxy_pass AS p_proxy_pass, p.sites AS p_sites, p.lap_sites AS p_lap_sites
+			        p.port AS p_port, p.proxy_user AS p_proxy_user, p.proxy_pass AS p_proxy_pass, p.sites AS p_sites, p.lap_sites AS p_lap_sites, p.via AS p_via,
+			        a.username AS a_user, a.created_at AS a_created, a.seen_at AS a_seen, a.seen_ip AS a_ip, a.agent_ver AS a_ver
 			 FROM (SELECT ? AS u) x
 			 LEFT JOIN auto_input_config c ON c.username = x.u
-			 LEFT JOIN auto_input_proxy p ON p.username = x.u`,
+			 LEFT JOIN auto_input_proxy p ON p.username = x.u
+			 LEFT JOIN auto_input_agent a ON a.username = x.u`,
 		)
 		.bind(username)
 		.first<Record<string, unknown>>();
@@ -220,9 +242,13 @@ export async function getConfig(env: Env, username: string): Promise<{ enabled: 
 				pass: String(row.p_proxy_pass || ""),
 				sites: parseProxySites(row.p_sites),
 				lapSites: parseProxySites(row.p_lap_sites),
+				via: parseVia(row.p_via),
 			}
 		: null;
-	return { enabled: !!Number(row?.enabled ?? 0), disabledMarkets, proxy };
+	const agent: ConfigAgent | null = row?.a_user
+		? { username: String(row.a_user), createdAt: String(row.a_created || ""), seenAt: String(row.a_seen || ""), seenIp: String(row.a_ip || ""), ver: String(row.a_ver || "") }
+		: null;
+	return { enabled: !!Number(row?.enabled ?? 0), disabledMarkets, proxy, agent };
 }
 
 export async function setEnabled(env: Env, username: string, enabled: boolean): Promise<void> {
@@ -250,11 +276,32 @@ export interface UserProxy {
 	sites: string[];
 	/** Website yang memakai Jalur Kedua untuk LAP ADMIN (huruf besar). Kosong = tidak ada (jalur normal). Diatur terpisah di menu Lap Admin. */
 	lapSites: string[];
+	/** Cara Jalur Kedua menjangkau admin: 'proxy' = runner GitHub lewat proxy user; 'agent' = agen di laptop kantor (IP terdaftar, tanpa proxy). */
+	via: ProxyVia;
+}
+export type ProxyVia = "proxy" | "agent";
+export const parseVia = (v: unknown): ProxyVia => (String(v ?? "").trim() === "agent" ? "agent" : "proxy");
+
+/** Jalur Kedua AKTIF & siap: mode proxy butuh host+port; mode laptop (agen) tidak butuh proxy sama sekali. */
+export function proxyReady(px: UserProxy | null | undefined): boolean {
+	if (!px?.enabled) return false;
+	return px.via === "agent" || (!!px.host && !!px.port);
+}
+/** Jalur Kedua aktif lewat AGEN LAPTOP (bukan runner GitHub). */
+export function agentMode(px: UserProxy | null | undefined): boolean {
+	return !!px?.enabled && px.via === "agent";
 }
 
 /** Lap Admin pakai Jalur Kedua untuk website ini? (proxy terisi + website ada di lap_sites). TIDAK bergantung pada saklar Auto Prediksi. */
 export function lapProxyUsesSite(px: UserProxy | null | undefined, website: string): boolean {
 	if (!px?.host || !px.port) return false;
+	return px.lapSites.includes(String(website).trim().toUpperCase());
+}
+
+/** Lap Admin website ini dikerjakan AGEN LAPTOP kantor? (Jalur Kedua = "Laptop kantor" + website dicentang di Setting Lap Admin).
+ *  Sama seperti proxy: TIDAK bergantung pada saklar Auto Prediksi. Menang atas proxy lama yang masih tersimpan. */
+export function lapAgentUsesSite(px: UserProxy | null | undefined, website: string): boolean {
+	if (px?.via !== "agent") return false;
 	return px.lapSites.includes(String(website).trim().toUpperCase());
 }
 
@@ -271,7 +318,7 @@ export function parseProxySites(raw: unknown): string[] {
 
 /** Jalur Kedua dipakai untuk website ini? (aktif + terisi + termasuk daftar sites, atau sites kosong = semua). */
 export function proxyUsesSite(px: UserProxy | null | undefined, website: string): boolean {
-	if (!px?.enabled || !px.host || !px.port) return false;
+	if (!proxyReady(px) || !px) return false;
 	if (!px.sites.length) return true;
 	return px.sites.includes(String(website).trim().toUpperCase());
 }
@@ -279,7 +326,7 @@ export function proxyUsesSite(px: UserProxy | null | undefined, website: string)
 export async function getProxy(env: Env, username: string): Promise<UserProxy | null> {
 	await ensureAutoInputTables(env);
 	const r = await getTurso(env)
-		.prepare(`SELECT enabled, scheme, host, port, proxy_user, proxy_pass, sites, lap_sites FROM auto_input_proxy WHERE username = ?`)
+		.prepare(`SELECT enabled, scheme, host, port, proxy_user, proxy_pass, sites, lap_sites, via FROM auto_input_proxy WHERE username = ?`)
 		.bind(username)
 		.first<Record<string, unknown>>();
 	if (!r) return null;
@@ -292,22 +339,28 @@ export async function getProxy(env: Env, username: string): Promise<UserProxy | 
 		pass: String(r.proxy_pass || ""),
 		sites: parseProxySites(r.sites),
 		lapSites: parseProxySites(r.lap_sites),
+		via: parseVia(r.via),
 	};
 }
 
 /** Simpan jalur kedua. pass kosong = pertahankan yang lama (form tidak mengirim ulang rahasia). */
-export async function saveProxy(env: Env, username: string, p: { enabled: boolean; scheme: "http" | "socks5"; host: string; port: number; user: string; pass: string; sites?: string[] }): Promise<void> {
+export async function saveProxy(
+	env: Env,
+	username: string,
+	p: { enabled: boolean; scheme: "http" | "socks5"; host: string; port: number; user: string; pass: string; sites?: string[]; via?: ProxyVia },
+): Promise<void> {
 	await ensureAutoInputTables(env);
 	const old = await getProxy(env, username);
 	const pass = p.pass !== "" ? p.pass : old?.pass ?? "";
 	const sites = JSON.stringify(parseProxySites(p.sites ?? old?.sites ?? []));
+	const via = parseVia(p.via ?? old?.via);
 	await getTurso(env)
 		.prepare(
-			`INSERT INTO auto_input_proxy (username, enabled, scheme, host, port, proxy_user, proxy_pass, sites, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO auto_input_proxy (username, enabled, scheme, host, port, proxy_user, proxy_pass, sites, via, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(username) DO UPDATE SET enabled = excluded.enabled, scheme = excluded.scheme, host = excluded.host, port = excluded.port,
-			   proxy_user = excluded.proxy_user, proxy_pass = excluded.proxy_pass, sites = excluded.sites, updated_at = excluded.updated_at`,
+			   proxy_user = excluded.proxy_user, proxy_pass = excluded.proxy_pass, sites = excluded.sites, via = excluded.via, updated_at = excluded.updated_at`,
 		)
-		.bind(username, p.enabled ? 1 : 0, p.scheme, p.host, p.port, p.user, pass, sites, tsNow())
+		.bind(username, p.enabled ? 1 : 0, p.scheme, p.host, p.port, p.user, pass, sites, via, tsNow())
 		.run();
 }
 
@@ -336,7 +389,7 @@ export async function deleteProxy(env: Env, username: string): Promise<void> {
 export async function adminFetcherFor(env: Env, username: string, override?: Fetcher): Promise<Fetcher | undefined> {
 	if (override) return override;
 	const p = await getProxy(env, username).catch(() => null);
-	if (!p?.enabled || !p.host || !p.port) return undefined;
+	if (!p?.enabled || p.via === "agent" || !p.host || !p.port) return undefined;
 	return proxyFetcher(p, { timeoutMs: getSysCached("sys_fetch_timeout_sec") * 1000 });
 }
 
@@ -399,6 +452,17 @@ export interface AdminSession {
 export function adminUserAgent(chromeVer: number): string {
 	const v = Math.trunc(chromeVer) || 128;
 	return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v}.0 Safari/537.36`;
+}
+
+/** User-Agent permintaan ke admin untuk `username`. Bila "Ikuti versi Chrome browser otomatis" (sys_admin_chrome_auto=1)
+ *  dan versi browser login user terbaca, pakai versi itu; selain itu pakai angka tetap sys_admin_chrome_ver.
+ *  Satu pintu supaya SEMUA jalur (Auto Prediksi, Lap Admin/Mozart runner) memakai versi yang sama. */
+export async function adminUserAgentFor(env: Env, username: string): Promise<string> {
+	if ((await getSys(env, "sys_admin_chrome_auto")) === 1) {
+		const v = await latestPanelChromeVer(env, username);
+		if (v > 0) return adminUserAgent(v);
+	}
+	return adminUserAgent(await getSys(env, "sys_admin_chrome_ver"));
 }
 
 /** "PHPSESSID=abc; foo=1" / "abc" -> "abc". Kosong kalau bentuknya tidak masuk akal. */
@@ -518,7 +582,7 @@ export async function getSessions(env: Env, username: string): Promise<AdminSess
 		.prepare(`SELECT website, base_url, phpsessid FROM auto_input_session WHERE username = ? ORDER BY website`)
 		.bind(username)
 		.all<Record<string, unknown>>();
-	const ua = adminUserAgent(await getSys(env, "sys_admin_chrome_ver"));
+	const ua = await adminUserAgentFor(env, username);
 	return (res.results ?? []).map((r) => ({
 		website: String(r.website),
 		baseUrl: String(r.base_url || ""),
@@ -821,7 +885,7 @@ async function expireRunning(env: Env): Promise<void> {
 		db
 			.prepare(
 				`UPDATE auto_input_job SET status = 'FAILED', stage = 'cek', updated_at = ?,
-			   detail = 'Tidak sempat dijalankan (halaman panel ditutup / koneksi putus) — admin belum disentuh, aman klik COBA LAGI.'
+			   detail = 'Tidak sempat dijalankan (halaman panel ditutup / agen laptop atau runner tidak jalan / koneksi putus) — admin belum disentuh, aman klik COBA LAGI.'
 			 WHERE status = 'QUEUED' AND updated_at < ?`,
 			)
 			.bind(now, old),
