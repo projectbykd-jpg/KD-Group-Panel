@@ -18,7 +18,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { findMarketCode, readPrediksiLastTotals, runAutoInput } from "../src/lib/auto-input-run";
 import { collectTotoAdminRows } from "../src/lib/toto-macau-admin";
-import { adminFetch } from "./agent-fetch";
+import { adminFetch, netFetch, setNetDiag } from "./agent-fetch";
 
 declare const __KD_PANEL_URL__: string;
 const BUILD = String((globalThis as { __KD_AGENT_BUILD__?: string }).__KD_AGENT_BUILD__ || "dev");
@@ -85,12 +85,15 @@ async function askKey(question: string): Promise<string> {
 // Panel API (POST /api, auth = kunci agen). Balasan panel = JSON hasil handler.
 // ---------------------------------------------------------------------------
 async function api(cfg: Cfg, key: string, action: string, body: Json = {}): Promise<Json> {
-	const res = await fetch(cfg.panelUrl + "/api", {
-		method: "POST",
-		headers: { "content-type": "application/json", accept: "application/json", "user-agent": `kd-agent/${BUILD}` },
-		body: JSON.stringify({ ...body, action, agentKey: key, ver: BUILD }),
-		signal: AbortSignal.timeout(API_TIMEOUT_MS),
-	});
+	const res = await netFetch(
+		cfg.panelUrl + "/api",
+		{
+			method: "POST",
+			headers: { "content-type": "application/json", accept: "application/json", "user-agent": `kd-agent/${BUILD}` },
+			body: JSON.stringify({ ...body, action, agentKey: key, ver: BUILD }),
+		},
+		API_TIMEOUT_MS,
+	);
 	const txt = await res.text();
 	let j: Json;
 	try {
@@ -225,13 +228,21 @@ async function totoCycle(cfg: Cfg, a: Acct): Promise<void> {
 	}
 }
 
-/** Versi agen di panel berbeda -> keluar (kode 3) supaya kd-agent.cmd mengunduh versi baru lalu menjalankannya lagi. */
-async function newerBuildAvailable(cfg: Cfg): Promise<boolean> {
+/** Versi agen di panel berbeda -> agen MENGUNDUH sendiri versi baru (lewat DNS aman) ke kd-agent.new.mjs lalu keluar (kode 3);
+ *  kd-agent.cmd memindahkannya ke kd-agent.mjs dan menjalankannya lagi. Unduhan diverifikasi (penanda versi) sebelum dipakai. */
+async function downloadNewerBuild(cfg: Cfg): Promise<boolean> {
 	if (BUILD === "dev") return false;
 	try {
-		const r = await fetch(cfg.panelUrl + "/kd-agent-version.json", { cache: "no-store", signal: AbortSignal.timeout(15_000) } as RequestInit);
+		const r = await netFetch(cfg.panelUrl + "/kd-agent-version.json", { headers: { "cache-control": "no-cache" } }, 15_000);
 		const j = (await r.json()) as { v?: string };
-		return !!j.v && j.v !== BUILD;
+		if (!j.v || j.v === BUILD || !/^[0-9a-f]{12}$/.test(j.v)) return false;
+		const code = await (await netFetch(cfg.panelUrl + "/kd-agent.mjs", { headers: { "cache-control": "no-cache" } }, 90_000)).text();
+		if (!code.startsWith(`globalThis.__KD_AGENT_BUILD__ = ${JSON.stringify(j.v)};`)) {
+			log("Unduhan versi baru agen tidak utuh — tetap memakai versi sekarang.");
+			return false;
+		}
+		writeFileSync(join(HERE, "kd-agent.new.mjs"), code, "utf8");
+		return true;
 	} catch {
 		return false;
 	}
@@ -247,6 +258,7 @@ async function main(): Promise<void> {
 		log(`Node.js ${process.versions.node} terlalu lama. Pasang Node.js LTS terbaru dari https://nodejs.org lalu jalankan lagi.`);
 		process.exit(2);
 	}
+	setNetDiag((m) => log(m));
 	const cfg = readCfg();
 	if (!cfg.panelUrl) {
 		log("Alamat panel kosong di kd-agent.json (panelUrl). Unduh ulang agen dari menu Auto Prediksi.");
@@ -269,7 +281,7 @@ async function main(): Promise<void> {
 	}
 	log(`Agen versi ${BUILD} · Node ${process.versions.node} · panel ${cfg.panelUrl} · ${cfg.keys.length} kunci`);
 	const accts: Acct[] = cfg.keys.map((k, i) => ({ key: k, label: `kunci #${i + 1}`, user: "", pollSec: 10, totoPollSec: 60, nextAuto: 0, nextToto: Date.now() + 15_000, lastErr: "", lastErrAt: 0 }));
-	let nextUpdate = Date.now() + UPDATE_CHECK_MS;
+	let nextUpdate = Date.now() + 5_000; // cek versi sebentar setelah mulai, lalu tiap UPDATE_CHECK_MS
 	for (;;) {
 		for (const a of accts) {
 			if (Date.now() >= a.nextAuto) {
@@ -284,7 +296,7 @@ async function main(): Promise<void> {
 		}
 		if (Date.now() >= nextUpdate) {
 			nextUpdate = Date.now() + UPDATE_CHECK_MS;
-			if (await newerBuildAvailable(cfg)) {
+			if (await downloadNewerBuild(cfg)) {
 				log("Versi agen baru tersedia di panel — memulai ulang untuk memperbarui…");
 				process.exit(3);
 			}
