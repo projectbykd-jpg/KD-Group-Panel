@@ -22,6 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { findMarketCode, readPrediksiLastTotals, runAutoInput } from "../src/lib/auto-input-run";
 import { collectTotoAdminRows } from "../src/lib/toto-macau-admin";
 import { adminFetch, netFetch, setNetDiag } from "./agent-fetch";
+import { InvestSessionExpired, InvestSiteDown, discoverPasaran, emptyInvestDiag, investIsLoginPage, investSiteDownReason, scanMarket, type InvestScanCtx, type RawRow } from "../src/lib/invest-parse";
 import { IS_WIN, keyPopup, launchHidden, launchVisible, mergeAgentKeys, notifyPopup, openLogWindow, stopPreviousAgent, type KeyInfo } from "./agent-desktop";
 
 declare const __KD_PANEL_URL__: string;
@@ -41,6 +42,7 @@ const NOTIFY_FILE = join(HERE, "kd-agent.notify.json");
 const CMD_V2 = process.env.KD_AGENT_CMD === "2";
 const CMD_PATH = String(process.env.KD_AGENT_CMD_PATH || "");
 const BG = process.argv.includes("--bg");
+const NO_POPUP = process.argv.includes("--konsol");
 
 type Cfg = { panelUrl: string; keys: string[] };
 type Json = Record<string, unknown>;
@@ -209,6 +211,8 @@ async function autoCycle(cfg: Cfg, a: Acct): Promise<void> {
 			writeStatus("online", `Tersambung sebagai ${a.label}`, [a.user]);
 		}
 		if (Number(r.lap) > 0) await lapCycle(cfg, a).catch((e) => log(`⚠ ${a.label} · Lap Admin: ${errMsg(e)}`));
+		if (r.investTest) await investTest(cfg, a, String(r.investTest)).catch((e) => log(`⚠ ${a.label} · cek sesi Invest: ${errMsg(e)}`));
+		if (Number(r.invest) > 0) await investCycle(cfg, a).catch((e) => log(`⚠ ${a.label} · Invest: ${errMsg(e)}`));
 		a.lastErr = "";
 		a.pollSec = Math.max(5, Number(r.pollSec) || 10);
 		a.totoPollSec = Math.max(20, Number(r.totoPollSec) || 60);
@@ -369,6 +373,125 @@ async function lapCycle(cfg: Cfg, a: Acct): Promise<void> {
 	}
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------
+// AutoCheck Invest lewat laptop: pemindaian per pasaran memakai scanMarket yang SAMA dengan server (src/lib/invest-parse), hanya
+// halamannya diambil dari IP kantor. Tiap pasaran dilaporkan ke panel (state, hasil & pesan akhir tetap diurus server).
+// ---------------------------------------------------------------------------------------------------------------------------
+function investFetcher(baseUrl: string, headers: Record<string, string>) {
+	return async (path: string): Promise<string> => {
+		let lastErr: unknown;
+		for (let i = 0; i < 3; i++) {
+			try {
+				const res = await adminFetch(baseUrl + path, { method: "GET", headers, redirect: "manual" });
+				const body = await res.text();
+				if (investIsLoginPage(res.headers.get("location") || "", body)) throw new InvestSessionExpired();
+				const down = investSiteDownReason(body);
+				if (down) throw new InvestSiteDown(down);
+				return body;
+			} catch (e) {
+				if (e instanceof InvestSessionExpired || e instanceof InvestSiteDown) throw e;
+				lastErr = e;
+				await sleep(1000 * (i + 1)); // jaringan kantor putus-nyambung: ulang sebentar
+			}
+		}
+		throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+	};
+}
+
+async function investReport(cfg: Cfg, a: Acct, body: Json): Promise<Json> {
+	for (let t = 0; ; t++) {
+		try {
+			return await api(cfg, a.key, "agentInvestReport", body, 60_000);
+		} catch (e) {
+			if (t >= 5) throw e;
+			await sleep(3000 * (t + 1));
+		}
+	}
+}
+
+async function investCycle(cfg: Cfg, a: Acct): Promise<void> {
+	const r = await api(cfg, a.key, "agentInvestNext");
+	if (!r.ok) return reportErr(a, `Invest: ${String(r.message ?? "ditolak panel")}`);
+	const plan = r.plan as Json | null;
+	if (!plan) return;
+	const tag = `${a.label} · Invest`;
+	const doFetch = investFetcher(String(plan.baseUrl), plan.headers as Record<string, string>);
+	const ctx = plan.ctx as InvestScanCtx;
+	let pas = plan.pas as [string, string][] | null;
+	let pasSrc = String(plan.pasSrc || "default");
+	let discDiag: string[] = [];
+	if (!pas) {
+		const d = await discoverPasaran(doFetch);
+		discDiag = d.discDiag;
+		if (d.pas) {
+			pas = d.pas;
+			pasSrc = d.pasSrc;
+			await api(cfg, a.key, "agentInvestPasaran", { pas }).catch(() => null);
+		} else pas = plan.defaultPas as [string, string][];
+	}
+	const total = pas.length;
+	let cursor = Math.max(0, Number(plan.cursor) || 0);
+	const diag = emptyInvestDiag();
+	let probe = "";
+	const t0 = Date.now();
+	log(`${tag} -> mulai scan dari pasaran ${cursor + 1}/${total}`);
+	for (; cursor < total; cursor++) {
+		const [kode, nama] = pas[cursor];
+		let rows: RawRow[] = [];
+		try {
+			const out = await scanMarket(doFetch, () => true, kode, nama, ctx, diag, (head0, open) => {
+				if (!open && probe.split(" || ").length < 2) {
+					const flat = String(head0 || "").replace(/\s+/g, " ").trim();
+					const around = flat.match(/.{0,40}periode.{0,120}/i);
+					probe += (probe ? " || " : "") + nama + `(len${flat.length}):` + (around ? around[0] : flat.slice(0, 200));
+				}
+			});
+			rows = out.rows;
+		} catch (e) {
+			if (e instanceof InvestSessionExpired || e instanceof InvestSiteDown) {
+				await investReport(cfg, a, { run: plan.run, cursor, total, name: nama, rows: [], error: { kind: e instanceof InvestSessionExpired ? "expired" : "down", message: e.message } });
+				log(`⚠ ${tag}: ${e instanceof InvestSessionExpired ? "SESSION EXPIRED di " + nama + " — perbarui PHPSESSID di menu Invest" : e.message}`);
+				return;
+			}
+			// galat lain = baris (ERROR) untuk pasaran ini, scan lanjut (sama seperti server)
+			rows = [{ tanggal: ctx.today, bettor: "(ERROR)", pasaran: nama, periode: "-", game: String(errMsg(e) || "error").slice(0, 120), line: 0, limitVal: 0 }];
+		}
+		const last = cursor + 1 >= total;
+		const rep = await investReport(cfg, a, {
+			run: plan.run,
+			cursor: cursor + 1,
+			total,
+			name: last ? nama : pas[cursor + 1][1],
+			rows,
+			...(last ? { done: true, pasSrc, discDiag, diag, probe } : {}),
+		});
+		if (!rep.ok || rep.stop) {
+			if (!last) log(`${tag}: scan dihentikan dari panel (reset / dijalankan ulang).`);
+			break;
+		}
+	}
+	log(`${tag} -> selesai (${Math.round((Date.now() - t0) / 1000)} dtk, ${diag.overLimit} baris lewat batas)`);
+}
+
+/** Tombol CEK KONEKSI / SESSION di menu Invest: ambil agentoverview.php dari IP kantor lalu laporkan. */
+async function investTest(cfg: Cfg, a: Acct, nonce: string): Promise<void> {
+	const info = await api(cfg, a.key, "agentInvestTestInfo", { nonce });
+	if (!info.ok) return; // permintaan sudah dijawab / dibatalkan
+	const plan = info.target as Json | null;
+	let ok = false;
+	let message: string;
+	try {
+		if (!plan?.baseUrl) throw new Error("Setting Invest tidak terbaca dari panel.");
+		const html = await investFetcher(String(plan.baseUrl), plan.headers as Record<string, string>)("agentoverview.php");
+		ok = true;
+		message = `Session valid (${html.length} bytes diterima).`;
+	} catch (e) {
+		message = e instanceof InvestSessionExpired ? "Session sudah tidak valid / expired. Ambil PHPSESSID baru dari browser lalu simpan." : errMsg(e);
+	}
+	await api(cfg, a.key, "agentInvestTestDone", { nonce, ok, message });
+	log(`${a.label} · cek sesi Invest: ${ok ? "VALID" : "GAGAL — " + message}`);
+}
+
 /** Versi agen di panel berbeda -> agen MENGUNDUH sendiri versi baru (lewat DNS aman) ke kd-agent.new.mjs lalu keluar (kode 3);
  *  kd-agent.cmd memindahkannya ke kd-agent.mjs dan menjalankannya lagi. Unduhan diverifikasi (penanda versi) sebelum dipakai. */
 async function downloadNewerBuild(cfg: Cfg): Promise<boolean> {
@@ -415,7 +538,9 @@ async function chooseKeys(cfg: Cfg, interactiveWait: number): Promise<"ok" | "ca
 	let error = "";
 	for (let attempt = 0; attempt < 4; attempt++) {
 		let k: string;
-		const pop = CMD_V2 ? keyPopup({ message: msg, waitSec: old.length ? interactiveWait : 0, error }) : null;
+		if (CMD_V2 && !NO_POPUP && attempt === 0) console.log("Popup kunci dibuka… (tidak terlihat? cek taskbar / Alt+Tab. Tanpa popup: kd-agent.cmd --konsol)");
+		const pop = CMD_V2 && !NO_POPUP ? keyPopup({ message: msg, waitSec: old.length ? interactiveWait : 0, error }) : null;
+		if (CMD_V2 && !NO_POPUP && !pop) console.log("Popup tidak bisa dibuka — isi kunci di jendela ini.");
 		if (pop && pop.action === "cancel") return "cancel";
 		if (pop) k = pop.key;
 		else {

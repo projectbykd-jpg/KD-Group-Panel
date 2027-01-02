@@ -18,7 +18,12 @@ import {
 	investLoadConfig,
 	investRunningUsers,
 	investSetState,
+	investBrowserHeaders,
+	ensureInvestPasaranColumn,
+	type InvestConfig,
 } from "./invest";
+import { getProxy } from "./auto-input";
+import { discoverPasaran, emptyInvestDiag, scanMarket, type InvestScanCtx, type InvestScanDiag, type RawRow } from "./invest-parse";
 
 const OFFSET_MS = 7 * 60 * 60 * 1000;
 // Anggaran pendek: pump sekarang dipanggil juga lewat ctx.waitUntil dari tiap
@@ -36,100 +41,8 @@ const PUMP_BUDGET_MS = 25_000; // total per tick
 const FETCH_BUDGET_PER_TICK = 28;
 const RAW_FLUSH_AT = 300;
 
-const ROW_RE_SRC =
-	">(?:2D|3D|4D)-(\\d+)</font></td>\\s*<td[^>]*><FONT[^>]*>(\\d{4}-\\d{2}-\\d{2}) \\d{2}:\\d{2}:\\d{2}</font></td>\\s*<td[^>]*><FONT[^>]*>([^<]*)</font></td>";
-
 function dateKeyTZ(offsetDays = 0): string {
 	return new Date(Date.now() + OFFSET_MS + offsetDays * 864e5).toISOString().slice(0, 10);
-}
-
-/**
- * Baca daftar pasaran dari <option> di dropdown "Pilih Pasar".
- *  - panel "ag":     <option value="p33190">ARIZONA</option>
- *  - panel "agwlXX": <option value="ARIZONA,p7023">ARIZONA</option>
- * Ambil kode pNNNN, buang opsi hidden / param teknis (pool- / param).
- */
-function parsePasaranOptions(html: string): [string, string][] {
-	const out: [string, string][] = [];
-	const seen = new Set<string>();
-	// Terima <option ...>Teks</option> ATAU <option ...>Teks (tanpa penutup).
-	const re = /<option\b([^>]*)>([^<]*)/gi;
-	let mm: RegExpExecArray | null;
-	while ((mm = re.exec(html))) {
-		const attrs = mm[1] || "";
-		const label = (mm[2] || "").replace(/\s+/g, " ").trim();
-		if (/display\s*:\s*none/i.test(attrs)) continue;
-		const vm = attrs.match(/value=["']([^"']*)["']/i);
-		const val = vm ? vm[1].trim() : "";
-		if (!val || !label || /^pilih/i.test(label)) continue;
-		if (/^pool-|^param|^\d+$/i.test(val)) continue;
-		const cm = val.match(/(?:^|,)\s*(p\d+)\s*$/i);
-		if (!cm || seen.has(cm[1])) continue;
-		seen.add(cm[1]);
-		out.push([cm[1], label]);
-	}
-	return out;
-}
-function parsePeriode(html: string): number | null {
-	// Format panel "ag": <input name=periode value="2266">
-	let m = html.match(/name=["']?periode["']?[^>]*value=["'](\d+)["']/i);
-	// Format panel "agwlXX": judul "... Periode : 36 - ARIZONA"
-	if (!m) m = html.match(/Periode\s*:\s*(\d+)\s*-/i);
-	if (!m) m = html.match(/periode[^0-9<]{0,15}value\s*=\s*["'](\d+)["']/i);
-	return m ? parseInt(m[1], 10) : null;
-}
-function parseTotals(html: string): Record<string, number> {
-	const t: Record<string, number> = { "2D": 0, "3D": 0, "4D": 0 };
-	for (const g of ["2D", "3D", "4D"]) {
-		// Format panel "ag": value ="2D">&nbsp;:&nbsp;N
-		let m = html.match(new RegExp('value ="' + g + '">&nbsp;:&nbsp;(\\d+)'));
-		// Format panel "agwlXX": <...>2D</...> : N  (kotak berlabel)
-		if (!m) m = html.match(new RegExp('(?:^|>)\\s*' + g + '\\s*<\\/[a-zA-Z]+>\\s*:?\\s*(?:<[^>]*>\\s*)?(\\d[\\d.,]*)', "i"));
-		if (!m) m = html.match(new RegExp('\\b' + g + '\\b[^0-9:]{0,25}:\\s*(?:<[^>]*>\\s*)?(\\d[\\d.,]*)', "i"));
-		if (m) t[g] = parseInt(m[1].replace(/[.,]/g, ""), 10) || 0;
-	}
-	return t;
-}
-function maxGame(t: Record<string, number>): string {
-	let g = "2D";
-	if (t["3D"] > t[g]) g = "3D";
-	if (t["4D"] > t[g]) g = "4D";
-	return g;
-}
-function framePath(per: number, game: string, start: number, size: number): string {
-	return (
-		"admin_invoice_frame.php?tombol=" + game + "&start=" + start + "&end=" + (start + size) +
-		"&s_user=&s_nomor=&s_periode=" + per + "&pos2d=&dist=invoice"
-	);
-}
-function firstDate(html: string): string | null {
-	const m = new RegExp(ROW_RE_SRC, "g").exec(html);
-	return m ? m[2] : null;
-}
-/** Hitung baris BARU (belum pernah dilihat) di 1 halaman, akumulasi ke seen/users. */
-function eatRows(html: string, seen: Record<string, number>, users: Record<string, number>): number {
-	const re = new RegExp(ROW_RE_SRC, "g");
-	let mm: RegExpExecArray | null;
-	let got = 0;
-	while ((mm = re.exec(html)) !== null) {
-		const id = mm[1];
-		const user = (mm[3] || "").trim();
-		if (seen[id]) continue;
-		seen[id] = 1;
-		users[user] = (users[user] || 0) + 1;
-		got++;
-	}
-	return got;
-}
-
-interface RawRow {
-	tanggal: string;
-	bettor: string;
-	pasaran: string;
-	periode: string;
-	game: string;
-	line: number;
-	limitVal: number;
 }
 
 async function flushRaw(env: Env, owner: string, buffer: RawRow[]): Promise<void> {
@@ -161,62 +74,32 @@ export async function investScanUser(env: Env, user: string, deadlineMs: number,
 	const discDiag: string[] = [];
 	// 1) Daftar pasaran TERSIMPAN (di-set manual dari Setting utk panel yg dropdown-
 	//    nya di-render JS spt agwlXX). Prioritas tertinggi.
-	if (cfg.PASARAN_JSON) {
-		try {
-			const arr = JSON.parse(cfg.PASARAN_JSON);
-			if (Array.isArray(arr) && arr.length >= 5) {
-				pas = arr.filter((x) => Array.isArray(x) && x[0] && x[1]).map((x) => [String(x[0]), String(x[1])] as [string, string]);
-				pasSrc = "tersimpan(" + pas.length + ")";
-			}
-		} catch {
-			/* JSON rusak -> lanjut auto-discovery */
-		}
+	const stored = storedPasaran(cfg);
+	if (stored) {
+		pas = stored;
+		pasSrc = "tersimpan(" + pas.length + ")";
 	}
 	// 2) Auto-discovery dari <select> di halaman panel (kalau belum ada list tersimpan).
 	//    Dropdown bisa ada di beberapa halaman tergantung varian panel.
 	if (pasSrc === "default") {
-		// agent_bt.php = frame menu semua panel suksesbogil; di situ <select>
-		// "Pilih Pasar" (format value="NAMA,pXXXX"). Kode pXXXX BEDA tiap panel
-		// DAN kadang beda tiap agen — INVEST_PASARAN hardcoded sudah usang
-		// (ARIZONA p33190 -> sekarang p33182 di ag). Jadi agent_bt.php PALING utama.
-		for (const cand of [
-			"agent_bt.php", "admin_invoice13.php", "agentoverview.php", "index.php",
-			"menu.php", "home.php", "main.php", "left.php", "menu_kiri.php", "admin_invoice.php",
-		]) {
-			try {
-				const html = await investFetch(cfg, cand);
-				const disc = parsePasaranOptions(html);
-				discDiag.push(cand.replace(".php", "") + ":" + html.length + "b/" + disc.length + "opt");
-				if (disc.length >= 20) {
-					pas = disc;
-					pasSrc = cand.replace(".php", "") + "(" + disc.length + ")";
-					break;
-				}
-			} catch (e) {
-				discDiag.push(cand.replace(".php", "") + ":ERR");
-			}
+		// agent_bt.php = frame menu semua panel suksesbogil; di situ <select> "Pilih Pasar" (format value="NAMA,pXXXX"). Kode pXXXX
+		// BEDA tiap panel DAN kadang beda tiap agen — INVEST_PASARAN hardcoded sudah usang. Jadi agent_bt.php PALING utama.
+		const d = await discoverPasaran((path) => investFetch(cfg, path));
+		discDiag.push(...d.discDiag);
+		if (d.pas) {
+			pas = d.pas;
+			pasSrc = d.pasSrc;
 		}
 		// PENTING: simpan hasil discovery ke invest_config supaya tick BERIKUTNYA
 		// langsung pakai jalur "tersimpan" (0 fetch tambahan) alih-alih mengulang
 		// sampai 10 fetch discovery TIAP tick -> itu yang bikin scan seret/macet
 		// (anggaran wall-clock habis buat discovery, market tidak sempat diproses).
-		if (pasSrc !== "default") {
-			try {
-				await getTurso(env)
-					.prepare(`UPDATE invest_config SET pasaran_json = ? WHERE username = ?`)
-					.bind(JSON.stringify(pas), user)
-					.run();
-			} catch {
-				/* gagal simpan -> tidak fatal, discovery diulang tick berikutnya */
-			}
-		}
+		if (pasSrc !== "default") await savePasaranList(env, user, pas);
 	}
 	let cursor = Number(st.cursor || 0);
 
-	const today = dateKeyTZ(0);
-	const yesterday = dateKeyTZ(-1);
-	const wanted: Record<string, boolean> = { [today]: true, [yesterday]: true };
-	const limits: Record<string, number> = { "2D": cfg.LIMIT_2D, "3D": cfg.LIMIT_3D, "4D": cfg.LIMIT_4D };
+	const scanCtx = investScanCtx(cfg);
+	const today = scanCtx.today;
 	const buffer: RawRow[] = [];
 
 	if (cursor === 0) {
@@ -244,7 +127,7 @@ export async function investScanUser(env: Env, user: string, deadlineMs: number,
 	let scannedThisTick = 0;
 	let probeSnippet = "";
 	// Diagnostik ringkas — kenapa 0 data?
-	const diag = { periods: 0, withTotals: 0, pages: 0, dateSkip: 0, overLimit: 0 };
+	const diag = emptyInvestDiag();
 	for (; cursor < pas.length; cursor++) {
 		if (!budgetLeft()) {
 			await pauseAndReturn();
@@ -265,88 +148,13 @@ export async function investScanUser(env: Env, user: string, deadlineMs: number,
 		const marketBuffer: RawRow[] = [];
 		let aborted = false;
 		try {
-			let head0 = await doFetch("admin_invoice13.php?psr=" + encodeURIComponent(kode));
-			let open = parsePeriode(head0);
-			// agwlXX di belakang Cloudflare kadang balas template TANPA periode di
-			// percobaan pertama. Coba ulang 1x (jeda kecil) sebelum menyerah.
-			if (!open && budgetLeft()) {
-				await new Promise((r) => setTimeout(r, 600));
-				head0 = await doFetch("admin_invoice13.php?psr=" + encodeURIComponent(kode));
-				open = parsePeriode(head0);
-			}
-			// Diagnostik: kalau pasaran pertama tidak menghasilkan periode sama sekali,
-			// simpan cuplikan body-nya supaya ketahuan situs balikin apa (login page
-			// tak dikenal? "Information"? kosong?). Dipakai di pesan akhir bila 0 data.
-			if (!open && probeSnippet.split(" || ").length < 2) {
-				const flat = String(head0 || "").replace(/\s+/g, " ").trim();
-				// Fokus ke area input periode + status, bukan cuma awal <style>.
-				const around = flat.match(/.{0,40}periode.{0,120}/i);
-				probeSnippet += (probeSnippet ? " || " : "") +
-					nama + `(len${flat.length}):` + (around ? around[0] : flat.slice(0, 200));
-			}
-			if (open) diag.periods++;
-			if (open) {
-				for (let i = 0; i < INVEST_PERIODE_LOOKBACK; i++) {
-					if (!budgetLeft()) {
-						aborted = true;
-						break;
-					}
-					const per = open - i;
-					const head = i === 0 ? head0 : await doFetch("admin_invoice13.php?psr=" + encodeURIComponent(kode) + "&periode=" + per + "&tombol=2D");
-					const totals = parseTotals(head);
-					const maxG = maxGame(totals);
-					if (totals[maxG] === 0) continue;
-					diag.withTotals++;
-
-					const page1 = await doFetch(framePath(per, maxG, 0, INVEST_PAGE_SIZE));
-					diag.pages++;
-					const pdate = firstDate(page1);
-					if (pdate) {
-						if (pdate < yesterday) break;
-						if (!wanted[pdate]) { diag.dateSkip++; continue; }
-					}
-
-					for (const g of INVEST_GAMES) {
-						if (totals[g] <= limits[g]) continue;
-						// Paginasi sadar-dedup: berhenti begitu 1 halaman tidak menambah
-						// baris baru (server agen sering mengabaikan start/end).
-						const seen: Record<string, number> = {};
-						const counts: Record<string, number> = {};
-						let start = 0;
-						let pageNo = 0;
-						for (;;) {
-							if (pageNo >= INVEST_MAX_PAGES_PER_GAME || !budgetLeft()) {
-								aborted = !budgetLeft();
-								break;
-							}
-							const html =
-								pageNo === 0 && g === maxG ? page1 : await doFetch(framePath(per, g, start, INVEST_PAGE_SIZE));
-							if (!(pageNo === 0 && g === maxG)) diag.pages++;
-							pageNo++;
-							const got = eatRows(html, seen, counts);
-							if (got === 0) break;
-							start += INVEST_PAGE_SIZE;
-							if (start > totals[g]) break;
-						}
-						for (const uu of Object.keys(counts)) {
-							if (counts[uu] > limits[g]) {
-								diag.overLimit++;
-								marketBuffer.push({
-									tanggal: pdate || today,
-									bettor: uu,
-									pasaran: nama,
-									periode: String(per),
-									game: g,
-									line: counts[uu],
-									limitVal: limits[g],
-								});
-							}
-						}
-						if (aborted) break;
-					}
-					if (aborted) break;
-				}
-			}
+			const r = await scanMarket(doFetch, budgetLeft, kode, nama, scanCtx, diag, (head0, open) => {
+				// Diagnostik: kalau pasaran pertama tidak menghasilkan periode sama sekali, simpan cuplikan body-nya supaya ketahuan
+				// situs balikin apa (login page tak dikenal? "Information"? kosong?). Dipakai di pesan akhir bila 0 data.
+				if (!open && probeSnippet.split(" || ").length < 2) probeSnippet = addProbe(probeSnippet, nama, head0);
+			});
+			marketBuffer.push(...r.rows);
+			aborted = r.aborted;
 		} catch (e) {
 			if (e instanceof InvestSessionExpired) {
 				await flushRaw(env, user, buffer);
@@ -394,6 +202,31 @@ export async function investScanUser(env: Env, user: string, deadlineMs: number,
 	}
 
 	await flushRaw(env, user, buffer);
+	await finishInvestScan(env, user, pas.length, pasSrc, discDiag, diag, probeSnippet);
+}
+
+function addProbe(probeSnippet: string, nama: string, head0: string): string {
+	const flat = String(head0 || "").replace(/\s+/g, " ").trim();
+	// Fokus ke area input periode + status, bukan cuma awal <style>.
+	const around = flat.match(/.{0,40}periode.{0,120}/i);
+	return probeSnippet + (probeSnippet ? " || " : "") + nama + `(len${flat.length}):` + (around ? around[0] : flat.slice(0, 200));
+}
+
+/** Konteks pemindaian satu pasaran (sama untuk pump Worker dan agen laptop). */
+export function investScanCtx(cfg: InvestConfig): InvestScanCtx {
+	return {
+		today: dateKeyTZ(0),
+		yesterday: dateKeyTZ(-1),
+		limits: { "2D": cfg.LIMIT_2D, "3D": cfg.LIMIT_3D, "4D": cfg.LIMIT_4D },
+		lookback: INVEST_PERIODE_LOOKBACK,
+		pageSize: INVEST_PAGE_SIZE,
+		maxPagesPerGame: INVEST_MAX_PAGES_PER_GAME,
+		games: INVEST_GAMES,
+	};
+}
+
+/** Akhir scan: agregasi invest_raw -> hasil, pesan (dengan diagnostik bila 0 data), state done, log aktivitas. */
+async function finishInvestScan(env: Env, user: string, total: number, pasSrc: string, discDiag: string[], diag: InvestScanDiag, probeSnippet: string): Promise<void> {
 	const n = await investAggregateUser(env, user);
 
 	// 0 hasil + invest_raw benar-benar kosong = situs tidak mengembalikan data
@@ -409,14 +242,14 @@ export async function investScanUser(env: Env, user: string, deadlineMs: number,
 				"Scan selesai tapi TIDAK ADA data invoice dari situs agen (0 pasaran mengembalikan data). " +
 				"Kemungkinan: sesi PHPSESSID kedaluwarsa, atau situs agen sedang maintenance/error. " +
 				"Perbarui PHPSESSID di Setting lalu scan ulang." +
-				` [Diag: list=${pasSrc} (${discDiag.join(" ")}), ${diag.periods}/${pas.length} pasaran ada periode, ${diag.withTotals} periode ada total, ${diag.pages} halaman diambil, ${diag.dateSkip} di-skip tanggal, ${diag.overLimit} lewat batas]` +
-				(diag.periods < pas.length && probeSnippet ? ` situs balikin: "${probeSnippet}"` : "");
+				` [Diag: list=${pasSrc} (${discDiag.join(" ")}), ${diag.periods}/${total} pasaran ada periode, ${diag.withTotals} periode ada total, ${diag.pages} halaman diambil, ${diag.dateSkip} di-skip tanggal, ${diag.overLimit} lewat batas]` +
+				(diag.periods < total && probeSnippet ? ` situs balikin: "${probeSnippet}"` : "");
 		}
 	}
 
 	await investSetState(env, user, {
 		state: "done",
-		cursor: pas.length,
+		cursor: total,
 		finishedAt: tsNow(),
 		message,
 		warningCount: n,
@@ -523,6 +356,8 @@ export async function investPumpUser(env: Env, user: string, sliceMs = USER_SLIC
 	if (!user) return;
 	const st = await investGetState(env, user);
 	if (st.state !== "running") return;
+	// Invest lewat agen laptop kantor: server panel TIDAK menyentuh admin (sesi terikat IP kantor) -- agen yang memindai.
+	if (await investUsesAgent(env, user)) return;
 
 	const lock = "invest:pump:" + user;
 	try {
@@ -577,5 +412,175 @@ export async function investPump(env: Env): Promise<void> {
 	for (const u of turn) {
 		if (Date.now() >= deadline) break;
 		await investPumpUser(env, u, Math.min(perUserMs, deadline - Date.now()), perUserFetch);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Invest lewat AGEN LAPTOP KANTOR. Pemindaian per pasaran (scanMarket) identik dengan pump Worker, hanya pengambilan halamannya
+// dari laptop ber-IP kantor. Server tetap pemegang state: cursor, invest_raw, agregasi & pesan akhir memakai fungsi yang sama.
+// ---------------------------------------------------------------------------
+function storedPasaran(cfg: InvestConfig): [string, string][] | null {
+	if (!cfg.PASARAN_JSON) return null;
+	try {
+		const arr = JSON.parse(cfg.PASARAN_JSON);
+		if (Array.isArray(arr) && arr.length >= 5) return arr.filter((x) => Array.isArray(x) && x[0] && x[1]).map((x) => [String(x[0]), String(x[1])] as [string, string]);
+	} catch {
+		/* JSON rusak -> auto-discovery */
+	}
+	return null;
+}
+async function savePasaranList(env: Env, user: string, pas: [string, string][]): Promise<void> {
+	try {
+		await getTurso(env).prepare(`UPDATE invest_config SET pasaran_json = ? WHERE username = ?`).bind(JSON.stringify(pas), user).run();
+	} catch {
+		/* gagal simpan -> tidak fatal, discovery diulang berikutnya */
+	}
+}
+
+/** Invest akun ini dikerjakan agen laptop? = dicentang di Setting Invest DAN Jalur Kedua akun = "Laptop kantor". */
+export async function investUsesAgent(env: Env, user: string, cfg?: InvestConfig): Promise<boolean> {
+	const c = cfg ?? (await investLoadConfig(env, user));
+	if (!c.VIA_AGENT) return false;
+	const px = await getProxy(env, user).catch(() => null);
+	return px?.via === "agent";
+}
+
+/** Rencana scan untuk agen. null = tidak ada scan berjalan / Invest tidak lewat agen. */
+export async function investAgentPlan(env: Env, user: string) {
+	const st = await investGetState(env, user);
+	if (st.state !== "running") return null;
+	const cfg = await investLoadConfig(env, user);
+	if (!(await investUsesAgent(env, user, cfg))) return null;
+	if (!cfg.PHPSESSID && !cfg.COOKIE_EXTRA) {
+		await investSetState(env, user, { state: "paused", message: "PHPSESSID kosong — isi & simpan dulu di menu INVEST." });
+		return null;
+	}
+	const stored = storedPasaran(cfg);
+	const cursor = Number(st.cursor || 0);
+	if (cursor === 0) {
+		await getTurso(env).prepare(`DELETE FROM invest_raw WHERE owner = ?`).bind(user).run();
+		await investSetState(env, user, { state: "running", cursor, message: "Scan berjalan lewat agen laptop kantor…" });
+	}
+	return {
+		run: String(st.startedAt || ""),
+		baseUrl: cfg.BASE_URL,
+		headers: investBrowserHeaders(cfg),
+		pas: stored,
+		pasSrc: stored ? "tersimpan(" + stored.length + ")" : "default",
+		defaultPas: INVEST_PASARAN,
+		cursor,
+		ctx: investScanCtx(cfg),
+	};
+}
+
+export async function investAgentSavePasaran(env: Env, user: string, pas: unknown): Promise<void> {
+	const clean = (Array.isArray(pas) ? pas : [])
+		.filter((x) => Array.isArray(x) && /^p\d{1,9}$/i.test(String(x[0])) && String(x[1] ?? "").trim())
+		.slice(0, 500)
+		.map((x) => [String(x[0]), String(x[1]).trim().slice(0, 60)] as [string, string]);
+	if (clean.length >= 20) await savePasaranList(env, user, clean);
+}
+
+export type InvestAgentReport = {
+	run: string;
+	cursor: number;
+	total: number;
+	name: string;
+	rows: unknown[];
+	done?: boolean;
+	error?: { kind: string; message?: string };
+	pasSrc?: string;
+	discDiag?: unknown[];
+	diag?: Partial<InvestScanDiag>;
+	probe?: string;
+};
+const s60 = (v: unknown, n = 200) => String(v ?? "").slice(0, n);
+function cleanRows(rows: unknown[]): RawRow[] {
+	return (Array.isArray(rows) ? rows : []).slice(0, 2000).map((r) => {
+		const o = (r ?? {}) as Record<string, unknown>;
+		return {
+			tanggal: s60(o.tanggal, 20),
+			bettor: s60(o.bettor, 80),
+			pasaran: s60(o.pasaran, 60),
+			periode: s60(o.periode, 20),
+			game: s60(o.game, 120),
+			line: Number(o.line) || 0,
+			limitVal: Number(o.limitVal) || 0,
+		};
+	});
+}
+
+/** Agen melapor kemajuan: baris bettor lewat batas pasaran yang baru dipindai + cursor. stop = scan di-reset/dihentikan user. */
+export async function investAgentReport(env: Env, user: string, r: InvestAgentReport): Promise<{ stop: boolean }> {
+	const st = await investGetState(env, user);
+	if (st.state !== "running" || String(st.startedAt || "") !== String(r.run || "")) return { stop: true };
+	const total = Math.max(0, Math.min(5000, Number(r.total) || 0));
+	const cursor = Math.max(0, Math.min(total, Number(r.cursor) || 0));
+	const name = s60(r.name, 60);
+	await flushRaw(env, user, cleanRows(r.rows));
+	if (r.error?.kind === "expired") {
+		await investSetState(env, user, { state: "session_expired", cursor, message: `SESSION EXPIRED di ${name}. Tempel PHPSESSID baru, SIMPAN, lalu klik LANJUTKAN SCAN.` });
+		return { stop: true };
+	}
+	if (r.error?.kind === "down") {
+		await investSetState(env, user, { state: "paused", cursor, message: `${s60(r.error.message)} Klik LANJUTKAN SCAN saat situs sudah normal.` });
+		return { stop: true };
+	}
+	if (r.done) {
+		const d = { ...emptyInvestDiag(), ...Object.fromEntries(Object.entries(r.diag ?? {}).map(([k, v]) => [k, Number(v) || 0])) } as InvestScanDiag;
+		await finishInvestScan(env, user, total, s60(r.pasSrc, 60) || "default", (Array.isArray(r.discDiag) ? r.discDiag : []).slice(0, 20).map((x) => s60(x, 60)), d, s60(r.probe, 700));
+		return { stop: true };
+	}
+	await investSetState(env, user, { state: "running", cursor, total, message: `Scan pasaran ${Math.min(cursor + 1, total)}/${total} — ${name}… (agen laptop kantor)` });
+	return { stop: false };
+}
+
+// Cek sesi (tombol CEK KONEKSI / SESSION) lewat agen: panel menaruh permintaan, agen mengambil halaman agentoverview.php lalu
+// melapor; tombol menunggu hasilnya sebentar.
+/** Penanda untuk agentPoll (1 query): scan Invest berjalan lewat agen? + nonce cek sesi yang belum dijawab. */
+export async function investAgentFlags(env: Env, user: string): Promise<{ scan: boolean; test: string }> {
+	await ensureInvestPasaranColumn(env);
+	const r = await getTurso(env)
+		.prepare(
+			`SELECT c.via_agent AS via_agent, c.agent_test_req AS req, c.agent_test_res AS res, s.state AS state, p.via AS pvia
+			 FROM invest_config c LEFT JOIN invest_state s ON s.username = c.username LEFT JOIN auto_input_proxy p ON p.username = c.username
+			 WHERE c.username = ?`,
+		)
+		.bind(user)
+		.first<Record<string, unknown>>();
+	if (!r || !Number(r.via_agent) || String(r.pvia) !== "agent") return { scan: false, test: "" };
+	return { scan: String(r.state) === "running", test: r.req && !r.res ? String(r.req) : "" };
+}
+
+export async function investAgentTestRequest(env: Env, user: string): Promise<string> {
+	const nonce = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+	await getTurso(env).prepare(`UPDATE invest_config SET agent_test_req = ?, agent_test_res = '' WHERE username = ?`).bind(nonce, user).run();
+	return nonce;
+}
+export async function investAgentTestPending(env: Env, user: string): Promise<string> {
+	await ensureInvestPasaranColumn(env);
+	const r = await getTurso(env).prepare(`SELECT agent_test_req, agent_test_res FROM invest_config WHERE username = ?`).bind(user).first<Record<string, unknown>>();
+	return r && r.agent_test_req && !r.agent_test_res ? String(r.agent_test_req) : "";
+}
+/** Alamat + header (dengan cookie) untuk cek sesi -- hanya bila nonce itu memang sedang menunggu. Tanpa efek samping. */
+export async function investAgentTestTarget(env: Env, user: string, nonce: string): Promise<{ baseUrl: string; headers: Record<string, string> } | null> {
+	if (!nonce || (await investAgentTestPending(env, user)) !== nonce) return null;
+	const cfg = await investLoadConfig(env, user);
+	return { baseUrl: cfg.BASE_URL, headers: investBrowserHeaders(cfg) };
+}
+export async function investAgentTestDone(env: Env, user: string, nonce: string, ok: boolean, message: string): Promise<boolean> {
+	const res = await getTurso(env)
+		.prepare(`UPDATE invest_config SET agent_test_res = ? WHERE username = ? AND agent_test_req = ?`)
+		.bind(JSON.stringify({ ok, message: s60(message, 300) }), user, s60(nonce, 40))
+		.run();
+	return Number(res.meta?.changes ?? 0) > 0;
+}
+export async function investAgentTestResult(env: Env, user: string, nonce: string): Promise<{ ok: boolean; message: string } | null> {
+	const r = await getTurso(env).prepare(`SELECT agent_test_req, agent_test_res FROM invest_config WHERE username = ?`).bind(user).first<Record<string, unknown>>();
+	if (!r || String(r.agent_test_req) !== nonce || !r.agent_test_res) return null;
+	try {
+		return JSON.parse(String(r.agent_test_res));
+	} catch {
+		return null;
 	}
 }
