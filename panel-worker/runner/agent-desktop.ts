@@ -34,7 +34,7 @@ Add-Type -AssemblyName System.Drawing
 $f = New-Object System.Windows.Forms.Form
 $f.Text = 'KD Agen Laptop - Kunci agen'
 $f.ClientSize = New-Object System.Drawing.Size(470, 190)
-$f.StartPosition = 'CenterScreen'; $f.TopMost = $true; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
+$f.StartPosition = 'CenterScreen'; $f.TopMost = $true; $f.ShowInTaskbar = $true; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
 $f.Font = New-Object System.Drawing.Font('Segoe UI', 9)
 $l = New-Object System.Windows.Forms.Label
 $l.SetBounds(14, 12, 442, 58); $l.Text = ${psq(o.message)}
@@ -56,7 +56,7 @@ if ($script:n -gt 0) {
   $tm.Add_Tick({ if ($t.Text.Length -gt 0) { $tm.Stop(); $c.Text = ''; return }; $script:n--; $c.Text = "Otomatis pakai kunci lama dalam $($script:n) dtk"; if ($script:n -le 0) { $tm.Stop(); $f.DialogResult = [System.Windows.Forms.DialogResult]::OK; $f.Close() } })
   $tm.Start()
 }
-$f.Add_Shown({ $f.Activate(); $t.Focus() })
+$f.Add_Shown({ $f.WindowState = 'Normal'; $f.Activate(); $f.BringToFront(); $t.Focus() })
 $r = $f.ShowDialog()
 if ($r -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write('OK:' + $t.Text.Trim()) } else { [Console]::Out.Write('CANCEL') }
 `;
@@ -65,7 +65,10 @@ export function keyPopup(o: { message: string; waitSec: number; error?: string }
 	if (!IS_WIN) return null;
 	const script = keyPopupScript(o);
 	try {
-		const r = spawnSync("powershell.exe", psArgs(script), { encoding: "utf8", windowsHide: true, timeout: 15 * 60_000 });
+		// JANGAN windowsHide di sini: Windows menerapkan "sembunyi" dari STARTUPINFO ke jendela PERTAMA proses itu -- yaitu popup
+		// kunci sendiri, sehingga popup terbuka tapi tak terlihat (laporan user 2 Jan 2027). PowerShell berbagi konsol kd-agent,
+		// jadi tidak ada jendela konsol tambahan.
+		const r = spawnSync("powershell.exe", psArgs(script), { encoding: "utf8", timeout: 15 * 60_000 });
 		const out = String(r.stdout || "").trim();
 		if (out.startsWith("OK:")) return { action: "ok", key: out.slice(3).trim() };
 		if (out === "CANCEL") return { action: "cancel" };
@@ -129,7 +132,8 @@ export function notifyPopup(title: string, message: string, logFile: string): vo
 	if (!IS_WIN) return;
 	const script = notifyScript(title, message, logFile);
 	try {
-		spawn("powershell.exe", psArgs(script), { windowsHide: true, detached: true, stdio: "ignore" }).unref();
+		// tanpa windowsHide (alasan sama dengan popup kunci); detached = tanpa konsol, tidak menahan agen
+		spawn("powershell.exe", psArgs(script), { detached: true, stdio: "ignore" }).unref();
 	} catch {
 		/* hanya bantuan */
 	}

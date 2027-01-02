@@ -17,6 +17,9 @@ export const INVEST_DEFAULT_CONFIG = {
 	// auto-discovery gagal (dropdown pasaran di-render JavaScript, mis. agwlXX).
 	// Kosong = scanner pakai auto-discovery / list bawaan.
 	PASARAN_JSON: "",
+	// true = scan & cek sesi dikerjakan AGEN LAPTOP KANTOR (Jalur Kedua "Laptop kantor" di Auto Prediksi), bukan server panel.
+	// Admin mengikat sesi ke IP: server panel (IP Cloudflare berpindah) bisa membuat admin logout.
+	VIA_AGENT: false,
 };
 export type InvestConfig = typeof INVEST_DEFAULT_CONFIG;
 
@@ -100,13 +103,25 @@ export function normalizeInvestBaseUrl(raw: string): string {
 // per isolate; ALTER yang gagal (kolom sudah ada) diabaikan.
 /** Generasi database Turso (tursoGeneration) tempat skema ini sudah disiapkan; -1 = belum. */
 let pasaranColumnReadyGen = -1;
+/** Tes: database baru tiap kasus -> siapkan kolom lagi. */
+export function resetInvestSchemaFlagForTest(): void {
+	pasaranColumnReadyGen = -1;
+}
 export async function ensureInvestPasaranColumn(env: Env): Promise<void> {
 	if (pasaranColumnReadyGen === tursoGeneration()) return;
 	const gen = tursoGeneration();
-	try {
-		await getTurso(env).prepare(`ALTER TABLE invest_config ADD COLUMN pasaran_json TEXT NOT NULL DEFAULT ''`).run();
-	} catch {
-		/* kolom sudah ada */
+	for (const ddl of [
+		`ALTER TABLE invest_config ADD COLUMN pasaran_json TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE invest_config ADD COLUMN via_agent INTEGER NOT NULL DEFAULT 0`,
+		// cek sesi lewat agen laptop: permintaan (nonce) & hasil JSON -- diisi agen, dibaca tombol CEK KONEKSI
+		`ALTER TABLE invest_config ADD COLUMN agent_test_req TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE invest_config ADD COLUMN agent_test_res TEXT NOT NULL DEFAULT ''`,
+	]) {
+		try {
+			await getTurso(env).prepare(ddl).run();
+		} catch {
+			/* kolom sudah ada */
+		}
 	}
 	pasaranColumnReadyGen = gen;
 }
@@ -131,6 +146,7 @@ export async function investLoadConfig(env: Env, user: string): Promise<InvestCo
 		cfg.LIMIT_3D = Number(row.limit_3d ?? cfg.LIMIT_3D);
 		cfg.LIMIT_4D = Number(row.limit_4d ?? cfg.LIMIT_4D);
 		cfg.PASARAN_JSON = String(row.pasaran_json || "");
+		cfg.VIA_AGENT = !!Number(row.via_agent ?? 0);
 	}
 	cfg.BASE_URL = normalizeInvestBaseUrl(cfg.BASE_URL);
 	return cfg;
@@ -146,6 +162,7 @@ export async function investSaveConfig(env: Env, user: string, data: Record<stri
 		return raw === "" || isNaN(n) ? (INVEST_DEFAULT_CONFIG[k] as number) : n;
 	};
 	const baseUrl = normalizeInvestBaseUrl(pick("BASE_URL"));
+	const viaAgent = Object.prototype.hasOwnProperty.call(data, "VIA_AGENT") ? data.VIA_AGENT === true || /^(1|true|on|ya)$/i.test(String(data.VIA_AGENT ?? "")) : cur.VIA_AGENT;
 
 	// PASARAN: bisa dikirim sbg HTML <select> mentah (PASARAN_RAW) atau JSON siap
 	// (PASARAN_JSON). Parse & simpan sbg JSON bersih; string "-" / "reset" = kosongkan.
@@ -167,12 +184,12 @@ export async function investSaveConfig(env: Env, user: string, data: Record<stri
 
 	await getTurso(env).prepare(
 		`INSERT INTO invest_config
-		   (username, base_url, phpsessid, koderedis, cookie_extra, limit_2d, limit_3d, limit_4d, pasaran_json, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		   (username, base_url, phpsessid, koderedis, cookie_extra, limit_2d, limit_3d, limit_4d, pasaran_json, via_agent, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(username) DO UPDATE SET
 		   base_url = excluded.base_url, phpsessid = excluded.phpsessid, koderedis = excluded.koderedis,
 		   cookie_extra = excluded.cookie_extra, limit_2d = excluded.limit_2d, limit_3d = excluded.limit_3d,
-		   limit_4d = excluded.limit_4d, pasaran_json = excluded.pasaran_json, updated_at = excluded.updated_at`,
+		   limit_4d = excluded.limit_4d, pasaran_json = excluded.pasaran_json, via_agent = excluded.via_agent, updated_at = excluded.updated_at`,
 	)
 		.bind(
 			user,
@@ -184,6 +201,7 @@ export async function investSaveConfig(env: Env, user: string, data: Record<stri
 			num("LIMIT_3D"),
 			num("LIMIT_4D"),
 			pasaranJson,
+			viaAgent ? 1 : 0,
 			tsNow(),
 		)
 		.run();
@@ -289,49 +307,10 @@ export function investCookieHeader(cfg: InvestConfig): string {
 	return c;
 }
 
-export function investIsLoginPage(location: string, body: string): boolean {
-	const loc = String(location || "");
-	if (/(?:^|\/)(?:login|index|logout)\.php/i.test(loc) || /[?&]expired/i.test(loc)) return true;
-	if (
-		/name=["']entered_login["']/i.test(body) ||
-		/name=["']vb_login_md5password["']/i.test(body) ||
-		/class="submit-button"\s+value="LOGIN"/i.test(body) ||
-		/<form[^>]+action=["'][^"']*login/i.test(body)
-	) {
-		return true;
-	}
-	return false;
-}
-
-export class InvestSessionExpired extends Error {
-	constructor() {
-		super("SESSION_EXPIRED");
-		this.name = "InvestSessionExpired";
-	}
-}
-
-// Situs agen sedang maintenance / error server (bukan sesi kedaluwarsa).
-// Halaman ini balas 200 dengan konten error, bukan redirect login.
-export class InvestSiteDown extends Error {
-	constructor(msg: string) {
-		super(msg);
-		this.name = "InvestSiteDown";
-	}
-}
-
-export function investSiteDownReason(body: string): string | null {
-	const b = String(body || "");
-	if (b.length < 4000 && /images\/maintenance\.jpg|sedang (?:dalam )?(?:maintenance|perbaikan)|under maintenance/i.test(b)) {
-		return "Situs agen sedang MAINTENANCE.";
-	}
-	if (b.length < 2000 && /Error Connected to server|Sorry for inconvinience|Press Ctrl\+F5 to retry/i.test(b)) {
-		return "Situs agen error koneksi ke server (coba lagi beberapa menit).";
-	}
-	if (b.length < 3000 && /<b>Information<\/b>/i.test(b) && !/periode/i.test(b) && !/admin_invoice/i.test(b)) {
-		return "Situs agen menampilkan halaman 'Information' — akun mungkin tidak punya akses / dibatasi.";
-	}
-	return null;
-}
+// investIsLoginPage / InvestSessionExpired / InvestSiteDown / investSiteDownReason: murni (tanpa DB), dipindah ke invest-parse
+// supaya agen laptop kantor memakai logika yang SAMA persis.
+export { investIsLoginPage, InvestSessionExpired, InvestSiteDown, investSiteDownReason } from "./invest-parse";
+import { InvestSessionExpired, InvestSiteDown, investIsLoginPage, investSiteDownReason } from "./invest-parse";
 
 // Header ala browser sungguhan. Panel agwlXX ada di belakang Cloudflare dgn
 // Bot Fight Mode — subrequest Worker yang cuma kirim UA + Cookie sering di-
@@ -415,6 +394,7 @@ export function investConfigForClient(cfg: InvestConfig) {
 		LIMIT_2D: cfg.LIMIT_2D,
 		LIMIT_3D: cfg.LIMIT_3D,
 		LIMIT_4D: cfg.LIMIT_4D,
+		VIA_AGENT: cfg.VIA_AGENT,
 		PASARAN_COUNT: (() => {
 			try {
 				const a = JSON.parse(cfg.PASARAN_JSON || "[]");

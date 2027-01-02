@@ -78,7 +78,7 @@ import {
 	autoInputTest,
 } from "./api/auto-input";
 import { adminDeleteSite, adminListSites, adminSaveSite } from "./api/sites";
-import { agentDone, agentLapDone, agentLapNext, agentLapScraper, agentPoll, agentTotoDone, agentTotoNext, agentWhoami } from "./api/agent";
+import { agentDone, agentLapDone, agentLapNext, agentLapScraper, agentPoll, agentTotoDone, agentTotoNext, agentWhoami, agentInvestNext, agentInvestPasaran, agentInvestReport, agentInvestTestDone, agentInvestTestInfo } from "./api/agent";
 import { getClosedMenus, setClosedMenus, setMaintenance } from "./api/settings";
 import { adminMusicHide, adminMusicSyncNow, getMusicList, musicMaintainTick, musicPlayed, searchMusic, searchMusicLocal } from "./api/music";
 import { getCurrentUserProfile, getLivePanelData } from "./api/live";
@@ -331,6 +331,24 @@ const ROUTES: Record<string, Handler> = {
 	agentTotoNext: (env, b) => agentTotoNext(env, s(b.agentKey), s(b.__ip), s(b.ver), b.force === true),
 	agentTotoDone: (env, b) => agentTotoDone(env, s(b.agentKey), s(b.__ip), s(b.ver), s(b.website), b.rows),
 	agentWhoami: (env, b) => agentWhoami(env, s(b.agentKey), s(b.__ip), s(b.ver)),
+	agentInvestNext: (env, b) => agentInvestNext(env, s(b.agentKey), s(b.__ip), s(b.ver)),
+	agentInvestPasaran: (env, b) => agentInvestPasaran(env, s(b.agentKey), s(b.__ip), s(b.ver), b.pas),
+	agentInvestReport: (env, b) =>
+		agentInvestReport(env, s(b.agentKey), s(b.__ip), s(b.ver), {
+			run: s(b.run),
+			cursor: Number(b.cursor),
+			total: Number(b.total),
+			name: s(b.name),
+			rows: Array.isArray(b.rows) ? b.rows : [],
+			done: b.done === true,
+			error: b.error && typeof b.error === "object" ? { kind: s((b.error as Record<string, unknown>).kind), message: s((b.error as Record<string, unknown>).message) } : undefined,
+			pasSrc: s(b.pasSrc),
+			discDiag: Array.isArray(b.discDiag) ? b.discDiag : [],
+			diag: b.diag && typeof b.diag === "object" ? (b.diag as Record<string, number>) : {},
+			probe: s(b.probe),
+		}),
+	agentInvestTestInfo: (env, b) => agentInvestTestInfo(env, s(b.agentKey), s(b.__ip), s(b.ver), s(b.nonce)),
+	agentInvestTestDone: (env, b) => agentInvestTestDone(env, s(b.agentKey), s(b.__ip), s(b.ver), s(b.nonce), b.ok === true, s(b.message)),
 	agentLapNext: (env, b) => agentLapNext(env, s(b.agentKey), s(b.__ip), s(b.ver)),
 	agentLapDone: (env, b) => agentLapDone(env, s(b.agentKey), s(b.__ip), s(b.ver), s(b.jobId), b.ok === true, b.data, b.errors),
 	agentLapScraper: (env, b) => agentLapScraper(env, s(b.agentKey), s(b.__ip), s(b.ver), s(b.have)),

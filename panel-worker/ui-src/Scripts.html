@@ -5758,7 +5758,7 @@
             <li>Klik <b>Cek agen</b>: harus <b>ONLINE</b> dan IP laptop = IP kantor yang di-whitelist admin. Lalu <b>SIMPAN &amp; AKTIFKAN</b>.</li>
             <li>Supaya jalan sendiri: Win+R › <b>shell:startup</b> › taruh shortcut kd-agent.cmd. Setel laptop agar <b>tidak tidur</b> (Sleep: Never).</li>
           </ol>
-          <div class="text-[11px] text-slate-400 mt-1">Laptop hanya membuat koneksi keluar (tidak perlu buka port router). Lap Admin juga bisa ditarik lewat agen ini: centang websitenya di <b>Laporan Harian › Setting › Jalur Kedua untuk Lap Admin</b>.</div>
+          <div class="text-[11px] text-slate-400 mt-1">Laptop hanya membuat koneksi keluar (tidak perlu buka port router). Agen yang sama juga melayani <b>Lap Admin</b> (centang websitenya di Laporan Harian › Setting › Jalur Kedua untuk Lap Admin) dan <b>AutoCheck Invest</b> (centang <i>Tarik lewat Laptop kantor</i> di Setting Invest).</div>
           <div id="aiAgentKeyOut">${aiAgentKeyHtml()}</div>
           <div class="ai-site-actions mt-2">
             <a class="ai-btn" href="/kd-agent.cmd" download="kd-agent.cmd"><i class="fa-solid fa-download"></i>Unduh kd-agent.cmd</a>
@@ -8346,6 +8346,7 @@ Tindakan ini tidak dapat dibatalkan.`,
           investSetVal('investCookieExtra', c.COOKIE_EXTRA);
           INVEST_NUM_FIELDS.forEach(k => investSetVal('invest_' + k, c[k]));
           investSetVal('investPasaranRaw', '');
+          investRenderJalur(c, res.jalur);
           const pc = document.getElementById('investPasaranCount');
           if (pc) pc.textContent = String(c.PASARAN_COUNT || 0);
           if (box) box.textContent = 'Setting terakhir tersimpan di server — tidak perlu diisi ulang selama PHPSESSID belum berubah.';
@@ -8362,13 +8363,29 @@ Tindakan ini tidak dapat dibatalkan.`,
       loadInvestWarnings();
     }
 
+    // Jalur Invest: centang "Laptop kantor" + keterangan status agen (Jalur Kedua diatur di menu Auto Prediksi).
+    function investRenderJalur(c, j) {
+      const cb = document.getElementById('investViaAgent');
+      if (cb) cb.checked = !!(c && c.VIA_AGENT);
+      const el = document.getElementById('investJalurInfo');
+      if (!el) return;
+      j = j || {};
+      let t;
+      if (!j.viaAgent) t = 'Sekarang: <b>server panel</b> (jalur normal). Admin mengikat sesi ke IP — bila admin sering logout saat scan, centang Laptop kantor.';
+      else if (!j.agentMode) t = '<span class="text-amber-300">Dicentang, tapi Jalur Kedua akun ini belum "Laptop kantor"</span> — atur di menu Auto Prediksi › Jalur Kedua. Sementara scan tetap lewat server panel.';
+      else if (!j.hasKey) t = '<span class="text-amber-300">Kunci agen belum dibuat</span> — buat di menu Auto Prediksi › Jalur Kedua, lalu jalankan kd-agent.cmd di laptop kantor.';
+      else t = 'Scan &amp; cek sesi dikerjakan <b>agen laptop kantor</b> — ' + (j.online ? '<span class="text-emerald-300">ONLINE' + (j.ip ? ' · ' + escapeHtml(j.ip) : '') + '</span>' : '<span class="text-rose-300">OFFLINE</span> (nyalakan kd-agent.cmd; scan menunggu agen)') + '.';
+      el.innerHTML = t;
+    }
+
     function saveInvestConfig() {
       const btn = document.getElementById('investSaveBtn');
       const payload = {
         BASE_URL: investVal('investBaseUrl'),
         PHPSESSID: investVal('investPhpsessid'),
         KODEREDIS: investVal('investKoderedis'),
-        COOKIE_EXTRA: investVal('investCookieExtra')
+        COOKIE_EXTRA: investVal('investCookieExtra'),
+        VIA_AGENT: !!(document.getElementById('investViaAgent') || {}).checked
       };
       if (investVal('investPasaranRaw')) payload.PASARAN_RAW = investVal('investPasaranRaw');
       INVEST_NUM_FIELDS.forEach(k => payload[k] = investVal('invest_' + k));
@@ -8384,6 +8401,7 @@ Tindakan ini tidak dapat dibatalkan.`,
             investSetVal('investCookieExtra', c.COOKIE_EXTRA);
             INVEST_NUM_FIELDS.forEach(k => investSetVal('invest_' + k, c[k]));
             investSetVal('investPasaranRaw', '');
+            if (res.jalur) investRenderJalur(c, res.jalur);
             const pc = document.getElementById('investPasaranCount');
             if (pc) pc.textContent = String(c.PASARAN_COUNT || 0);
             if (c.PASARAN_COUNT) toast(c.PASARAN_COUNT + ' pasaran panel tersimpan');
@@ -8402,7 +8420,8 @@ Tindakan ini tidak dapat dibatalkan.`,
 
     function testInvestSession() {
       const box = document.getElementById('investConnStatus');
-      if (box) { box.textContent = 'Mengecek session ke panel agen...'; box.className = 'text-[11px] text-cyan-300 mt-2'; }
+      const viaLaptop = !!(document.getElementById('investViaAgent') || {}).checked;
+      if (box) { box.textContent = viaLaptop ? 'Mengecek session lewat laptop kantor... (bisa sampai ±25 dtk)' : 'Mengecek session ke panel agen...'; box.className = 'text-[11px] text-cyan-300 mt-2'; }
       google.script.run
         .withSuccessHandler(res => {
           if (box) {

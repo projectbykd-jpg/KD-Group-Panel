@@ -17,10 +17,11 @@ import { getTurso } from "../lib/turso";
 import { ghRepo, ghToken, loadIntegrations } from "../lib/integrations";
 import { lapJobResult, lapJobStart } from "./lap";
 import type { MenuKey } from "../lib/menus";
+import { investAgentFlags, investAgentPlan, investAgentReport, investAgentSavePasaran, investAgentTestDone, investAgentTestTarget, type InvestAgentReport } from "../lib/invest-scan";
 
-const BAD_KEY = "Kunci agen tidak valid atau sudah dicabut. Buat kunci baru di menu Auto Prediksi > Jalur Kedua (Laptop kantor), lalu hapus kd-agent.json di laptop dan jalankan ulang kd-agent.cmd.";
+const BAD_KEY = "Kunci agen tidak valid atau sudah dicabut. Buat kunci baru di menu Auto Prediksi > Jalur Kedua (Laptop kantor), lalu jalankan kd-agent.cmd di laptop dan tempel kunci baru di popup.";
 
-type Authed = { ok: true; agent: AgentInfo; lap: boolean } | { ok: false; code: string; message: string };
+type Authed = { ok: true; agent: AgentInfo; lap: boolean; invest: boolean } | { ok: false; code: string; message: string };
 
 async function auth(env: Env, key: string, ip: string, ver: string, menu: MenuKey = "auto-input"): Promise<Authed> {
 	const agent = await agentByKey(env, key);
@@ -30,10 +31,10 @@ async function auth(env: Env, key: string, ip: string, ver: string, menu: MenuKe
 	if (p.status !== "AKTIF") return { ok: false, code: "account", message: `Akun ${agent.username} sedang ${String(p.status || "NONAKTIF").toLowerCase()} — agen berhenti mengambil job.` };
 	if (p.lockedUntil && p.lockedUntil > tsNow()) return { ok: false, code: "account", message: `Akun ${agent.username} terkunci sementara.` };
 	if ((p.role !== "ADMIN" && p.role !== "OPERATOR") || !hasMenu(p, menu)) {
-		return { ok: false, code: "account", message: `Akun ${agent.username} tidak punya akses menu ${menu === "lap-admin" ? "Lap Admin" : "Auto Prediksi"}.` };
+		return { ok: false, code: "account", message: `Akun ${agent.username} tidak punya akses menu ${menu === "lap-admin" ? "Lap Admin" : menu === "invest" ? "AutoCheck Invest" : "Auto Prediksi"}.` };
 	}
 	await touchAgent(env, agent, ip, ver);
-	return { ok: true, agent, lap: hasMenu(p, "lap-admin") };
+	return { ok: true, agent, lap: hasMenu(p, "lap-admin"), invest: hasMenu(p, "invest") };
 }
 
 async function pollCfg(env: Env) {
@@ -49,7 +50,9 @@ export async function agentPoll(env: Env, key: string, ip: string, ver: string) 
 	// Ada job Lap Admin (TARIK DATA) yang menunggu agen? Cukup penanda -- agen lalu memanggil agentLapNext (hemat permintaan:
 	// jaringan kantor putus-nyambung, jadi agen tidak menambah permintaan rutin).
 	const lap = a.lap ? await lapPendingCount(env, a.agent.username).catch(() => 0) : 0;
-	return { ok: true, user: a.agent.username, ...(await pollCfg(env)), next, lap };
+	// Invest lewat agen: 1 query ringan (scan berjalan? / ada permintaan cek sesi?).
+	const inv = a.invest ? await investAgentFlags(env, a.agent.username).catch(() => ({ scan: false, test: "" })) : { scan: false, test: "" };
+	return { ok: true, user: a.agent.username, ...(await pollCfg(env)), next, lap, invest: inv.scan ? 1 : 0, investTest: inv.test };
 }
 
 /** Agen memeriksa kunci (saat kunci baru ditempel di popup): akun pemilik kunci. Tidak mengambil job apa pun. */
@@ -189,4 +192,36 @@ export async function agentLapScraper(env: Env, key: string, ip: string, ver: st
 	}
 	const c = scraperCache!;
 	return c.v === String(have || "") ? { ok: true, v: c.v } : { ok: true, v: c.v, code: c.code };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// AutoCheck Invest lewat agen: agen mengambil rencana scan (alamat, header+cookie, daftar pasaran, cursor), memindai pasaran satu
+// per satu dengan scanMarket (kode yang sama dengan pump server) lalu melapor tiap pasaran. State & hasil tetap di server.
+// ---------------------------------------------------------------------------------------------------------------------------
+export async function agentInvestNext(env: Env, key: string, ip: string, ver: string) {
+	const a = await auth(env, key, ip, ver, "invest");
+	if (!a.ok) return { ok: false, code: a.code, message: a.message };
+	return { ok: true, plan: await investAgentPlan(env, a.agent.username) };
+}
+export async function agentInvestPasaran(env: Env, key: string, ip: string, ver: string, pas: unknown) {
+	const a = await auth(env, key, ip, ver, "invest");
+	if (!a.ok) return { ok: false, code: a.code, message: a.message };
+	await investAgentSavePasaran(env, a.agent.username, pas);
+	return { ok: true };
+}
+export async function agentInvestReport(env: Env, key: string, ip: string, ver: string, r: InvestAgentReport) {
+	const a = await auth(env, key, ip, ver, "invest");
+	if (!a.ok) return { ok: false, code: a.code, message: a.message };
+	return { ok: true, ...(await investAgentReport(env, a.agent.username, r)) };
+}
+export async function agentInvestTestDone(env: Env, key: string, ip: string, ver: string, nonce: string, okRes: boolean, message: string) {
+	const a = await auth(env, key, ip, ver, "invest");
+	if (!a.ok) return { ok: false, code: a.code, message: a.message };
+	return { ok: await investAgentTestDone(env, a.agent.username, nonce, okRes, message) };
+}
+export async function agentInvestTestInfo(env: Env, key: string, ip: string, ver: string, nonce: string) {
+	const a = await auth(env, key, ip, ver, "invest");
+	if (!a.ok) return { ok: false, code: a.code, message: a.message };
+	const target = await investAgentTestTarget(env, a.agent.username, nonce);
+	return target ? { ok: true, target } : { ok: false, message: "Tidak ada permintaan cek sesi." };
 }
