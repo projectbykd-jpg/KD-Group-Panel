@@ -21,6 +21,10 @@ on:
         required: true
         type: string
 
+# Izin token GitHub seminimal mungkin (repo publik): hanya membaca kode.
+permissions:
+  contents: read
+
 concurrency:
   group: invest-turbo-${{ github.event.inputs.user }}
   cancel-in-progress: false # jangan tabrak run utk user yg sama, antre saja

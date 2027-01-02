@@ -35,6 +35,10 @@ on:
         required: false
         type: string
 
+# Izin token GitHub seminimal mungkin (repo publik): hanya membaca kode.
+permissions:
+  contents: read
+
 concurrency:
   group: bot-news-turbo
   cancel-in-progress: false # jangan tabrak run yang masih jalan, antre saja

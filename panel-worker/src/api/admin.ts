@@ -7,6 +7,7 @@ import { CHAT_AUDIT, logActivity } from "../lib/activity";
 import { getUserProfiles, withUserMenusColumn } from "../lib/db";
 import { MENU_ITEMS, MENU_KEYS, menuLabel, parseMenus, serializeMenus, type MenuKey } from "../lib/menus";
 import { listActiveSessions, migrateKvSessionsOnce, revokeUserSessions } from "../lib/session";
+import { lastDevices } from "../lib/sec-guard";
 import { tsNow, tsPlusMinutes } from "../lib/time";
 import { checkNewPassword, makeTempPassword } from "../lib/password-policy";
 import { seedNewUserSettings, seedSummary } from "../lib/account-setup";
@@ -362,7 +363,7 @@ export async function adminListActiveSessions(env: Env, token: string) {
 	const groups = await listActiveSessions(env);
 
 	// Profil semua user diambil dalam SATU query (dulu: 1 query per user aktif).
-	const profiles = await getUserProfiles(env, groups.map((g) => g.username));
+	const [profiles, devs] = await Promise.all([getUserProfiles(env, groups.map((g) => g.username)), lastDevices(env).catch(() => new Map())]);
 
 	const sessions = [];
 	for (const g of groups) {
@@ -379,6 +380,8 @@ export async function adminListActiveSessions(env: Env, token: string) {
 			loginAt: msToWIB(g.firstLoginMs),
 			expiresAt: msToWIB(g.lastExpiresMs),
 			autoPostEligible: telegramOn && websites.length > 0,
+			// Perangkat & jaringan terakhir yang memakai sesi akun ini (pengikat sesi, lib/sec-guard.ts).
+			device: devs.get(g.username.toLowerCase()) ?? null,
 		});
 	}
 
@@ -390,6 +393,24 @@ export async function adminListActiveSessions(env: Env, token: string) {
 		totalSessions: sessions.reduce((n, s) => n + s.sessions, 0),
 		sessions,
 	};
+}
+
+/**
+ * Keluarkan paksa: cabut semua sesi satu user (target diisi) atau SEMUA user kecuali admin yang menekan (target kosong).
+ * Dipakai saat ada tanda pembobolan: semua token yang mungkin dicuri mati seketika, pemiliknya tinggal login ulang.
+ */
+export async function adminRevokeSessions(env: Env, token: string, target: string) {
+	const admin = await requireSession(env, token, { admin: true });
+	const t = String(target ?? "").trim();
+	let n = 0;
+	if (t) {
+		n = await revokeUserSessions(env, t, t.toLowerCase() === admin.username.toLowerCase() ? admin.token : "");
+	} else {
+		const rows = (await env.DB.prepare(`SELECT DISTINCT username FROM sessions`).all<{ username: string }>()).results ?? [];
+		for (const r of rows) n += await revokeUserSessions(env, r.username, admin.token);
+	}
+	await logActivity(env, admin.username, "KEAMANAN", t ? "Keluarkan paksa user " + t : "Keluarkan paksa SEMUA user", "BERHASIL", n + " sesi dicabut");
+	return { success: true, revoked: n, message: n ? `${n} sesi dicabut. Pemiliknya harus login ulang.` : "Tidak ada sesi yang perlu dicabut." };
 }
 
 // --- Kontrol Auto Posting Prediksi (settings.autopost_enabled) ------------

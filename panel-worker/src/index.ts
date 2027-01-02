@@ -29,6 +29,7 @@ import { autoInputBeforeSend, retryFailedSystem, sendToPanelZOnly, smartAutoSend
 import {
 	adminDeleteUser,
 	adminListActiveSessions,
+	adminRevokeSessions,
 	adminGetSystemSettings,
 	adminSaveSystemSettings,
 	adminListUsers,
@@ -148,6 +149,8 @@ import {
 	botNewsToggleSource,
 } from "./api/bot";
 import { tgChannelRun } from "./lib/tg-channel";
+import { bindLogin, guardSession, pruneSessionBinds } from "./lib/sec-guard";
+import { OIDC_JOBS, verifyGithubOidc } from "./lib/gh-oidc";
 import { db1Gate, db1Settle } from "./lib/db1-gate";
 import { botNewsRun, disableGnewsSources, newsPruneQueueDaily, newsPullSources, publicNewsBanner, publicNewsDetail, publicNewsExport, publicNewsList, publicNewsPopular, publicNewsRandom, publicNewsRssXml, publicNewsSitemapXml, seedCategorySources } from "./lib/bot-news";
 import {
@@ -201,6 +204,7 @@ async function dailyPrune(env: Env): Promise<number | "skip"> {
 		/* lanjut */
 	}
 	await pruneExpiredSessions(env).catch(() => {});
+	await pruneSessionBinds(env);
 	await pruneAutoPrediksiHistory(env).catch(cronFail(env, "prune auto prediksi")); // job & catatan Toto Macau: simpan N hari (bawaan 7)
 	await pruneErrorLog(env).catch(() => {}); // log Error & Bug: simpan N hari (sys_errorlog_days)
 	await pruneAdminNotify(env).catch(() => {}); // antrean notifikasi admin: buang yang terkirim > 14 hari
@@ -277,6 +281,7 @@ const ROUTES: Record<string, Handler> = {
 	adminDeleteUser: (env, b) => adminDeleteUser(env, s(b.token), s(b.targetUsername)),
 	adminResetUserLock: (env, b) => adminResetUserLock(env, s(b.token), s(b.targetUsername)),
 	adminListActiveSessions: (env, b) => adminListActiveSessions(env, s(b.token)),
+	adminRevokeSessions: (env, b) => adminRevokeSessions(env, s(b.token), s(b.target)),
 	adminGetSystemSettings: (env, b) => adminGetSystemSettings(env, s(b.token)),
 	adminErrorList: (env, b) => adminErrorList(env, s(b.token), b.options),
 	adminErrorSet: (env, b) => adminErrorSet(env, s(b.token), b.ids, b.status),
@@ -499,6 +504,12 @@ export default {
 			const action = s(body.action);
 			const handler = ROUTES[action];
 			if (!handler) return json({ success: false, message: "Aksi tidak dikenal: " + action }, 404);
+			// Pengikat sesi (lib/sec-guard.ts): token hanya berlaku dari browser yang login (kunci perangkat HttpOnly), jenis
+			// browser, negara & jaringan yang sama. Token curian yang dipakai dari luar lewat proxy ditolak + sesinya dicabut.
+			if (typeof body.token === "string" && body.token) {
+				const bad = await guardSession(env, request, body.token, (p) => ctx.waitUntil(p));
+				if (bad) return json({ success: false, message: bad }, 401);
+			}
 			try {
 				// Batas tunggu: permintaan yang menggantung (mis. database tidak menjawab) jadi galat yang jelas + tercatat +
 				// dikabarkan ke Telegram, bukan spinner tanpa akhir. Prosesnya tetap diselesaikan di belakang (waitUntil).
@@ -525,6 +536,13 @@ export default {
 				const out = raced;
 				// Handler boleh membalas Response jadi (mis. JSON mentah hasil laporan).
 				if (out instanceof Response) return out;
+				// Login berhasil -> ikat token ke perangkat ini + pasang kunci perangkat (cookie HttpOnly, tak terbaca JavaScript).
+				const o = out as { success?: unknown; sessionToken?: unknown; username?: unknown } | null;
+				if (action === "checkLogin" && o && o.success && typeof o.sessionToken === "string") {
+					const res = json(out);
+					res.headers.append("set-cookie", await bindLogin(env, request, o.sessionToken, String(o.username ?? "")));
+					return res;
+				}
 				if (INVEST_PUMP_ACTIONS.has(action)) {
 					// Pump scan user INI di latar belakang (lock per-user) -> scan-nya
 					// jalan sendiri, tidak antre di belakang user lain.
@@ -730,6 +748,15 @@ export default {
 				return json({ ok: false, message: "unauthorized" }, 401);
 			}
 			const job = url.searchParams.get("job") || "all";
+			// Job yang menyerahkan/menerima RAHASIA website (PHPSESSID + proxy) wajib bukti OIDC GitHub Actions, bukan cuma
+			// CRON_KEY (lib/gh-oidc.ts): CRON_KEY yang bocor saja tidak cukup untuk menarik cookie admin website.
+			if (OIDC_JOBS[job]) {
+				const why = await verifyGithubOidc(env, request.headers.get("x-gh-oidc") || "", job);
+				if (why) {
+					console.error("OIDC ditolak [" + job + "]: " + why);
+					return json({ ok: false, message: "Ditolak: " + why + "." }, 403);
+				}
+			}
 
 			// PERNAH DICOBA: balas cron SEGERA lalu lanjutkan botNewsRun via
 			// ctx.waitUntil supaya cron eksternal tidak pernah menunggu lama.

@@ -101,12 +101,29 @@ const safeReadBuf = (f: string): Buffer => {
 	}
 };
 
+// Token OIDC GitHub (bukti bahwa permintaan datang dari workflow ini di repo panel, branch main). Wajib untuk job yang
+// membawa PHPSESSID + proxy (lihat src/lib/gh-oidc.ts). Berlaku beberapa menit -> diperbarui tiap 4 menit.
+const OIDC_URL = process.env.ACTIONS_ID_TOKEN_REQUEST_URL || "";
+const OIDC_REQ = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN || "";
+let oidc: { at: number; v: string } | null = null;
+async function oidcToken(): Promise<string> {
+	if (oidc && Date.now() - oidc.at < 240_000) return oidc.v;
+	if (!OIDC_URL || !OIDC_REQ) throw new Error("Token OIDC GitHub tidak tersedia: workflow wajib punya 'permissions: id-token: write'.");
+	const u = new URL(OIDC_URL);
+	u.searchParams.set("audience", "kd-agent-panel");
+	const r = await fetch(u, { headers: { authorization: "bearer " + OIDC_REQ, accept: "application/json" } });
+	const j = (await r.json().catch(() => ({}))) as { value?: string };
+	if (!r.ok || !j.value) throw new Error("Gagal meminta token OIDC GitHub (HTTP " + r.status + ").");
+	oidc = { at: Date.now(), v: j.value };
+	return j.value;
+}
+
 async function api(job: string, params: Record<string, string | number | undefined>): Promise<Record<string, unknown>> {
 	const u = new URL(PUBLIC_URL + "/__cron");
 	u.searchParams.set("key", CRON_KEY);
 	u.searchParams.set("job", job);
 	for (const [k, v] of Object.entries(params)) if (v !== undefined) u.searchParams.set(k, String(v));
-	const res = await fetch(u, { method: "GET" });
+	const res = await fetch(u, { method: "GET", headers: { "x-gh-oidc": await oidcToken() } });
 	const txt = await res.text();
 	let parsed: Record<string, unknown> = {};
 	try {
@@ -118,7 +135,14 @@ async function api(job: string, params: Record<string, string | number | undefin
 	return parsed;
 }
 
+/** Sembunyikan nilai dari log publik GitHub Actions (repo publik: log bisa dibaca siapa saja). */
+const mask = (v: unknown) => {
+	const s = String(v ?? "").trim();
+	if (s.length >= 3) console.log("::add-mask::" + s);
+};
+
 async function main() {
+	mask(USER);
 	console.log(`[runner] Jalur Kedua untuk user: ${USER}`);
 	let processed = 0;
 	let emptyStreak = 0;
@@ -145,6 +169,9 @@ async function main() {
 		}
 		emptyStreak = 0;
 		const proxy = out.proxy as ProxyCfg;
+		mask(proxy?.pass);
+		mask(proxy?.user);
+		mask(job.phpsessid);
 		const fetchFn = curlFetch(proxy);
 		const session = { website: String(job.website), baseUrl: String(job.baseUrl), phpsessid: String(job.phpsessid), ua: String(job.ua || "") };
 		const plan = { ok: true as const, market: String(job.market), prizes: (job.prizes as string[]) ?? [], date: String(job.date), key: "" };

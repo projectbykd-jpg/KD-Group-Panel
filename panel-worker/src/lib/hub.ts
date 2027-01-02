@@ -6,6 +6,7 @@
 // Tiap deploy memutus semua socket; browser menyambung lagi sendiri sekaligus mengecek versi panel (ui-src/Fixes.html).
 // Kelas polos (bukan `extends DurableObject`) supaya src/index.ts tetap bisa dimuat test di Node.
 import { requireSession } from "../api/auth";
+import { guardSession } from "./sec-guard";
 import { deliverPush } from "./webpush";
 
 const HUB_NAME = "main";
@@ -96,6 +97,7 @@ export async function openLiveSocket(request: Request, env: Env): Promise<Respon
 		?.slice(2);
 	let uid = 0;
 	try {
+		if (await guardSession(env, request, token ?? "")) return new Response("Sesi tidak valid.", { status: 401 });
 		uid = (await requireSession(env, token ?? "", { ignoreMaintenance: true, allowBot: true })).profile.id;
 	} catch {
 		return new Response("Sesi tidak valid.", { status: 401 });

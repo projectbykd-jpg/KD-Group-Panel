@@ -7425,11 +7425,11 @@
         const apState = data && data.autoPostEnabled ? 'AKTIF' : 'NONAKTIF';
         meta.textContent = `${data ? data.totalUsers : 0} user online • ${data ? data.totalSessions : 0} sesi • Auto Posting: ${apState} • per ${data ? data.generatedAt : '-'}`;
       }
-      const sig = JSON.stringify(rows.map(s => [s.username, s.sessions, s.expiresAt, s.autoPostEligible]));
+      const sig = JSON.stringify(rows.map(s => [s.username, s.sessions, s.expiresAt, s.autoPostEligible, s.device]));
       if (sig === lastSessionsSignature) return; // tak ada perubahan -> jangan render ulang
       lastSessionsSignature = sig;
       if (!rows.length) {
-        body.innerHTML = '<tr><td colspan="7" class="p-3 text-center text-slate-500 py-6">Tidak ada user yang sedang login.</td></tr>';
+        body.innerHTML = '<tr><td colspan="9" class="p-3 text-center text-slate-500 py-6">Tidak ada user yang sedang login.</td></tr>';
         return;
       }
       body.innerHTML = rows.map(s => `
@@ -7440,10 +7440,24 @@
               <td class="p-3 text-center font-mono text-cyan-300" data-label="Sesi">${Number(s.sessions || 0)}</td>
               <td class="p-3 text-slate-400 font-mono text-[10px]" data-label="Login">${escapeHtml(s.loginAt || '-')}</td>
               <td class="p-3 text-slate-400 font-mono text-[10px]" data-label="Sesi berakhir">${escapeHtml(s.expiresAt || '-')}</td>
+              <td class="p-3 text-[10px]" data-label="Perangkat Terakhir">${s.device ? `<div class="font-bold text-slate-200">${escapeHtml(s.device.device)}${s.device.devices > 1 ? ` <span class="text-amber-300">(${Number(s.device.devices)} perangkat)</span>` : ''}</div><div class="text-slate-400 font-mono">${escapeHtml(s.device.place)}</div><div class="text-slate-500">dipakai ${escapeHtml(s.device.seenAt)}</div>` : '<span class="text-slate-600">-</span>'}</td>
               <td class="p-3 text-center" data-label="Auto Post">${s.autoPostEligible
                 ? '<span class="px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-300 text-[9px] font-bold">✓ IKUT</span>'
                 : '<span class="px-2 py-1 rounded-full bg-slate-500/15 text-slate-400 text-[9px] font-bold">— tidak</span>'}</td>
+              <td class="p-3 text-center" data-label="Aksi"><button class="glass-inner px-3 py-2 rounded-xl text-[9px] font-bold text-rose-300" data-revoke="${escapeHtml(s.username)}"><i class="fa-solid fa-right-from-bracket mr-1"></i>Keluarkan</button></td>
             </tr>`).join('');
+      body.querySelectorAll('[data-revoke]').forEach(b => { b.onclick = () => revokeSessions(b.dataset.revoke); });
+    }
+    async function revokeSessions(user) {
+      const all = !user;
+      const ok = await kdAsk(all
+        ? 'Keluarkan SEMUA user dari panel sekarang? Semua sesi (kecuali sesi Anda) dicabut dan semua orang harus login ulang. Pakai ini bila ada tanda akun dibobol.'
+        : 'Keluarkan ' + user + ' dari semua perangkat? Ia harus login ulang. Bila perangkatnya mencurigakan, reset juga password akun ini.', { ok: all ? 'Keluarkan semua' : 'Keluarkan', danger: true });
+      if (!ok) return;
+      google.script.run.withSuccessHandler(r => {
+        toast((r && r.message) || (r && r.success ? 'Sesi dicabut.' : 'Gagal.'));
+        lastSessionsSignature = ''; loadActiveSessions();
+      }).withFailureHandler(e => toast('Gagal: ' + ((e && e.message) || e))).adminRevokeSessions(currentSessionToken, user || '');
     }
 
     // ================= ADMIN > ERROR & BUG =================
@@ -7602,14 +7616,14 @@
         .withSuccessHandler(data => {
           if (apiFailed(data)) { // dulu tampil 'undefined user online' + 'Tidak ada user yang sedang login'
             if (meta) meta.textContent = 'Gagal memuat sesi aktif: ' + apiMessage(data);
-            body.innerHTML = '<tr><td colspan="7" class="p-3 text-center text-rose-300 py-6">Gagal memuat sesi aktif: ' + escapeHtml(apiMessage(data)) + '</td></tr>';
+            body.innerHTML = '<tr><td colspan="9" class="p-3 text-center text-rose-300 py-6">Gagal memuat sesi aktif: ' + escapeHtml(apiMessage(data)) + '</td></tr>';
             return;
           }
           renderActiveSessions(data);
         })
         .withFailureHandler(err => {
           if (meta) meta.textContent = 'Gagal memuat sesi aktif: ' + ((err && err.message) || err);
-          body.innerHTML = '<tr><td colspan="7" class="p-3 text-center text-rose-300 py-6">Gagal memuat sesi aktif. Coba refresh.</td></tr>';
+          body.innerHTML = '<tr><td colspan="9" class="p-3 text-center text-rose-300 py-6">Gagal memuat sesi aktif. Coba refresh.</td></tr>';
         })
         .adminListActiveSessions(currentSessionToken);
     }
