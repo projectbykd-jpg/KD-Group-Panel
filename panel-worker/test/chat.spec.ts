@@ -6,7 +6,9 @@ vi.mock("../src/lib/turso", () => ({ getTurso: () => turso.current!.d1, tursoGen
 
 import { adminPruneActivityLog } from "../src/api/admin";
 import { checkLogin } from "../src/api/auth";
-import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatEdit, chatForward, chatGroupUpdate, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPin, chatPref, chatPrune, chatReact, chatRead, chatSearch, chatSend, chatSendMany, chatUploadStart, mentioned, resetChatFlag } from "../src/api/chat";
+import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatEdit, chatForward, chatGroupUpdate, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPin, chatPref, chatPrune, chatReact, chatRead, chatSearch, chatSend, chatSendMany, chatUploadStart, mentioned, resetChatFlag, chatGifSearch, chatStickers, chatStickerUploadStart, chatStickerSave, chatStickerFromMsg, chatStickerDelete } from "../src/api/chat";
+import { normalizeGiphy, validGifUrl } from "../src/lib/chat-gif";
+import { resetIntegrationsCache, saveIntegrations } from "../src/lib/integrations";
 import { KB_FAQ, selectKnowledge } from "../src/lib/assistant-kb";
 import { hashPassword } from "../src/lib/crypto";
 import { MEDIA_CHUNK, MediaVault, parseRange, sniff } from "../src/lib/media-vault";
@@ -433,5 +435,110 @@ describe("fitur lengkap: reaksi, sematan, terusan, cari, bisukan", () => {
 
 	it("asisten paham fitur baru", () => {
 		for (const [q, f] of [["cara kirim voice note", "kd-chat-suara"], ["bagaimana bisukan grup", "kd-chat-fitur"], ["cara teruskan pesan", "kd-chat-fitur"], ["apakah admin baca chat saya tercatat", "kd-chat-catatan-admin"]]) expect(selectKnowledge(q), q).toContain(KB_FAQ.find((x) => x.id === f)!.a.slice(0, 60));
+	});
+});
+
+// GIF (GIPHY) & stiker buatan sendiri: alamat GIF divalidasi server, key tidak pernah ke browser, stiker milik pribadi.
+describe("GIF & stiker", () => {
+	const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, ...new Array(40).fill(7)]);
+	const put = (url: string, i: string | number, b: Uint8Array) => chatMediaRequest(new Request("https://p" + url + "&i=" + i, { method: "PUT", body: b as BodyInit, headers: { "content-length": String(b.length) } }), ctx.env);
+	const dm = async () => (await ok(chatOpenDm(ctx.env, tok.Ani, id.Budi))).id as number;
+	const GIF = { id: "abc123XYZ", url: "https://media2.giphy.com/media/v1.Y2lk/abc123XYZ/giphy.gif", prev: "https://media2.giphy.com/media/v1.Y2lk/abc123XYZ/200w.webp", w: 480, h: 270 };
+	const makeSticker = async (who = "Ani") => {
+		const u = await ok(chatStickerUploadStart(ctx.env, tok[who], "image/png", PNG.length));
+		expect((await put(u.url, 0, PNG)).status).toBe(200);
+		return (await ok(chatStickerSave(ctx.env, tok[who], u.id, 512, 512))).item;
+	};
+	beforeEach(() => { resetIntegrationsCache(); vi.unstubAllGlobals(); });
+
+	it("alamat GIF: hanya CDN GIPHY https tanpa '..' yang lolos", () => {
+		expect(validGifUrl(GIF.url)).toBe(GIF.url);
+		expect(validGifUrl("https://i.giphy.com/media/xyz12/giphy.webp")).toBeTruthy();
+		for (const bad of ["http://media.giphy.com/media/a/giphy.gif", "https://media.giphy.com.evil.com/media/a/giphy.gif", "https://evil.com/media/a/giphy.gif", "https://media.giphy.com/media/../x/giphy.gif", "javascript:alert(1)//media.giphy.com/media/a.gif", "https://media.giphy.com/media/a/giphy.svg", "https://media.giphy.com/media/a/\"><img.gif"])
+			expect(validGifUrl(bad), bad).toBe("");
+		expect(normalizeGiphy({ id: "x1y2z3", title: "lol", images: { fixed_width: { url: "https://evil.com/a.gif" } } })).toBeNull();
+	});
+
+	it("cari GIF: tanpa key = petunjuk admin; dengan key lewat server, di-cache, galat kuota dijelaskan", async () => {
+		const c = await dm();
+		expect(await no(chatGifSearch(ctx.env, tok.Ani, "lucu", 0, "gifs"))).toMatch(/GIPHY API key.*Admin > Integrasi/);
+		expect((await list("Ani")).limits.gif).toBe(false);
+		expect(await saveIntegrations(ctx.env, { int_giphy_key: "abcdefghijklmnopqrstuvwxyz123456" })).toMatchObject({ ok: true });
+		resetIntegrationsCache();
+		const calls: string[] = [];
+		vi.stubGlobal("fetch", async (u: string) => { calls.push(String(u)); return Response.json({ data: [{ id: GIF.id, title: "Ngakak", images: { downsized_medium: { url: GIF.url, width: "480", height: "270" }, fixed_width: { webp: GIF.prev, url: GIF.url } } }, { id: "bad1", images: { original: { url: "https://evil.com/x.gif" } } }], pagination: { offset: 0, count: 2, total_count: 50 } }); });
+		const r = await ok(chatGifSearch(ctx.env, tok.Ani, "  Funny ", 0, "gifs"));
+		expect(r.items).toEqual([{ ...GIF, title: "Ngakak" }]);
+		expect(r.next).toBe(2);
+		expect(calls[0]).toMatch(/^https:\/\/api\.giphy\.com\/v1\/gifs\/search\?.*q=funny.*/);
+		expect(calls[0]).toMatch(/rating=pg-13/);
+		await ok(chatGifSearch(ctx.env, tok.Budi, "funny", 0, "gifs"));
+		expect(calls).toHaveLength(1); // user lain, kata sama -> dari cache
+		await ok(chatGifSearch(ctx.env, tok.Ani, "", 0, "stickers"));
+		expect(calls[1]).toMatch(/\/v1\/stickers\/trending\?/);
+		expect(JSON.stringify(r)).not.toMatch(/abcdefghijklmnop/); // key tidak pernah ikut jawaban
+		expect((await list("Ani")).limits.gif).toBe(true);
+		vi.stubGlobal("fetch", async () => new Response("", { status: 429 }));
+		expect(await no(chatGifSearch(ctx.env, tok.Ani, "sedih", 0, "gifs"))).toMatch(/Jatah pencarian GIF/);
+		void c;
+	});
+
+	it("kirim GIF: alamat palsu ditolak; tampil tanpa tanda tangan, bisa diteruskan, tidak masuk galeri", async () => {
+		const c = await dm();
+		expect(await no(say("Ani", c, "", { gif: { ...GIF, url: "https://evil.com/media/x/giphy.gif" } }))).toMatch(/GIF tidak valid/);
+		expect(await no(say("Ani", c, "", { gif: { ...GIF, id: "<x>" } }))).toMatch(/GIF tidak valid/);
+		const m = (await ok(say("Ani", c, "", { gif: GIF }))).m;
+		expect(m.media).toMatchObject({ gif: 1, mime: "image/gif", url: GIF.url, prev: GIF.prev, w: 480, h: 270, id: "" });
+		expect((await list("Budi")).convs[0].last.text).toBe("🎞️ GIF");
+		const c2 = (await ok(chatOpenDm(ctx.env, tok.Ani, id.Cici))).id;
+		const f = await ok(chatForward(ctx.env, tok.Ani, m.id, [c2], "fwd-gif-uji-1"));
+		expect(JSON.stringify(f)).toMatch(/giphy\.com/);
+		expect((await ok(chatSearch(ctx.env, tok.Ani, c, "", "media"))).items).toHaveLength(0);
+		await ok(chatDeleteMessage(ctx.env, tok.Boss, m.id)); // tanpa file di vault: hapus tetap aman
+	});
+
+	it("stiker: buat, kirim (salinan), simpan dari pesan, milik pribadi, batas jumlah & ukuran, tidak ikut kedaluwarsa", async () => {
+		const c = await dm();
+		expect(await no(chatStickerUploadStart(ctx.env, tok.Ani, "image/svg+xml", 10))).toMatch(/PNG, WebP, JPG, atau GIF/);
+		expect(await no(chatStickerUploadStart(ctx.env, tok.Ani, "image/png", 701 * 1024))).toMatch(/maksimal 700 KB/);
+		const st = await makeSticker();
+		expect(st).toMatchObject({ mime: "image/png", w: 512, h: 512 });
+		expect(st.url).toMatch(/^\/chat\/m\?id=[0-9a-f]{32}&e=\d+&s=/);
+		expect((await ok(chatStickers(ctx.env, tok.Ani))).items.map((x: Any) => x.id)).toEqual([st.id]);
+		expect((await ok(chatStickers(ctx.env, tok.Budi))).items).toEqual([]);
+		expect(await no(say("Budi", c, "", { sticker: st.id }))).toMatch(/tidak ditemukan di koleksi Anda/);
+		expect(await no(chatStickerDelete(ctx.env, tok.Budi, st.id))).toMatch(/tidak ditemukan/);
+		const m = (await ok(say("Ani", c, "", { sticker: st.id }))).m;
+		expect(m.media).toMatchObject({ sticker: 1, mime: "image/png", size: PNG.length });
+		expect(m.media.id).not.toBe(st.url.match(/id=([0-9a-f]+)/)[1]);
+		expect((await list("Budi")).convs[0].last.text).toBe("🧩 Stiker");
+		// orang lain menyimpan stiker yang diterimanya; orang di luar percakapan tidak bisa
+		expect(await no(chatStickerFromMsg(ctx.env, tok.Cici, m.id))).toMatch(/tidak ditemukan/i);
+		const saved = await ok(chatStickerFromMsg(ctx.env, tok.Budi, m.id));
+		expect(saved.item.mime).toBe("image/png");
+		const photo = (await ok(say("Ani", c, "teks biasa"))).m;
+		expect(await no(chatStickerFromMsg(ctx.env, tok.Budi, photo.id))).toMatch(/Pesan sudah tidak ada|Hanya pesan stiker/);
+		// hapus dari koleksi: pesan yang sudah terkirim tetap bisa dibuka
+		await ok(chatStickerDelete(ctx.env, tok.Ani, st.id));
+		expect((await ok(chatStickers(ctx.env, tok.Ani))).items).toEqual([]);
+		expect((await chatMediaRequest(new Request("https://p" + m.media.url), ctx.env)).status).toBe(200);
+		// kedaluwarsa chat (drop before) tidak menyentuh koleksi stiker (conv 0)
+		await (ctx.env as Any).MEDIA.get("x").fetch("https://v/drop", { method: "POST", body: JSON.stringify({ before: Date.now() + 60_000 }) });
+		expect((await chatMediaRequest(new Request("https://p" + saved.item.url), ctx.env)).status).toBe(200);
+		expect((await chatMediaRequest(new Request("https://p" + m.media.url), ctx.env)).status).not.toBe(200);
+		// batas jumlah per akun
+		setSys("sys_chat_sticker_max", 5);
+		for (let i = 0; i < 4; i++) await makeSticker("Budi");
+		expect(await no(chatStickerUploadStart(ctx.env, tok.Budi, "image/png", PNG.length))).toMatch(/Koleksi stiker penuh \(maksimal 5\)/);
+	});
+
+	it("Asisten KD paham GIF & stiker", () => {
+		const has = (q: string, faq: string) => expect(selectKnowledge(q), q).toContain(KB_FAQ.find((f) => f.id === faq)!.a);
+		has("cara kirim gif lucu di chat", "kd-chat-gif");
+		has("gif belum aktif kenapa", "kd-chat-gif-belum-aktif");
+		has("gimana bikin stiker sendiri dari foto", "kd-chat-stiker");
+		has("koleksi stiker penuh", "kd-chat-stiker-gagal");
+		has("bisa kirim sticker ga", "kd-chat-stiker");
+		for (const id of ["kd-chat-gif", "kd-chat-gif-belum-aktif", "kd-chat-stiker", "kd-chat-stiker-gagal"]) expect(KB_FAQ.some((f) => f.id === id)).toBe(true);
 	});
 });

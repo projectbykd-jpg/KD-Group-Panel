@@ -10,7 +10,7 @@ import { adminGetMasterData, adminSaveMasterData, shioMapGet, adminGetIntegratio
 import { assistantAsk, assistantClearGaps, assistantGetConfig, assistantModels, assistantSaveConfig, assistantStatus, assistantTest } from "./api/assistant";
 import { CORS_HEADERS, json } from "./lib/respond";
 import { adminDeleteBroadcast, adminSendBroadcast, getBroadcasts, markBroadcastsRead } from "./api/broadcast";
-import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatEdit, chatGroupUpdate, chatForward, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPin, chatPref, chatPrune, chatReact, chatRead, chatSearch, chatSend, chatSendMany, chatUploadStart } from "./api/chat";
+import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatEdit, chatGroupUpdate, chatForward, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPin, chatPref, chatPrune, chatReact, chatRead, chatSearch, chatSend, chatSendMany, chatUploadStart, chatGifSearch, chatStickers, chatStickerUploadStart, chatStickerSave, chatStickerFromMsg, chatStickerDelete } from "./api/chat";
 import { openLiveSocket } from "./lib/hub";
 import { getPhotos, photoPrune, photoRequest, removePhoto, setMyPhoto } from "./api/photo";
 import { pushInfo, pushSubscribe, pushTest, pushUnsubscribe, type Bg } from "./lib/webpush";
@@ -268,6 +268,12 @@ const ROUTES: Record<string, Handler> = {
 	chatEdit: (env, b) => chatEdit(env, s(b.token), b.id, b.text),
 	chatSendMany: (env, b) => chatSendMany(env, s(b.token), b.conv, b.items, b.__bg as Bg),
 	chatUploadStart: (env, b) => chatUploadStart(env, s(b.token), b.conv, b.mime, b.size),
+	chatGifSearch: (env, b) => chatGifSearch(env, s(b.token), b.q, b.offset, b.kind),
+	chatStickers: (env, b) => chatStickers(env, s(b.token)),
+	chatStickerUploadStart: (env, b) => chatStickerUploadStart(env, s(b.token), b.mime, b.size),
+	chatStickerSave: (env, b) => chatStickerSave(env, s(b.token), b.id, b.w, b.h),
+	chatStickerFromMsg: (env, b) => chatStickerFromMsg(env, s(b.token), b.id),
+	chatStickerDelete: (env, b) => chatStickerDelete(env, s(b.token), b.id),
 	chatOpenDm: (env, b) => chatOpenDm(env, s(b.token), b.user),
 	chatCreateGroup: (env, b) => chatCreateGroup(env, s(b.token), b.name, b.users),
 	chatGroupUpdate: (env, b) => chatGroupUpdate(env, s(b.token), b.conv, b.op, b.value),
