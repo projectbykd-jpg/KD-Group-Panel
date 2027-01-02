@@ -31,7 +31,7 @@ function poolFor(https_: boolean, ip: string): http.Agent {
 	const k = (https_ ? "https|" : "http|") + ip;
 	let a = pools.get(k);
 	if (!a) {
-		const opt = { keepAlive: true, keepAliveMsecs: 15_000, maxSockets: 16, maxFreeSockets: 4, scheduling: "lifo" as const };
+		const opt = { keepAlive: true, keepAliveMsecs: 15_000, maxSockets: 24, maxFreeSockets: 8, scheduling: "lifo" as const };
 		a = https_ ? new https.Agent(opt) : new http.Agent(opt);
 		pools.set(k, a);
 	}

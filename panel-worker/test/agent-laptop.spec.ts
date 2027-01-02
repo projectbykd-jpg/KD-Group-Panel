@@ -6,7 +6,8 @@ vi.mock("../src/lib/turso", async (orig) => ({ ...(await orig<typeof import("../
 import http, { createServer, type Server } from "node:http";
 import { EventEmitter } from "node:events";
 import { gzipSync } from "node:zlib";
-import { agentDone, agentPoll, agentTotoDone, agentTotoNext } from "../src/api/agent";
+import { agentDone, agentPoll, agentTotoDone, agentTotoNext, agentWhoami } from "../src/api/agent";
+import { mergeAgentKeys } from "../runner/agent-desktop";
 import {
 	agentStatus,
 	autoInputAgentKeyCreate,
@@ -366,5 +367,29 @@ describe("sambungan agen dipertahankan (jaringan kantor putus-nyambung)", () => 
 			resetDnsCache();
 			await new Promise((r) => srv.close(r));
 		}
+	});
+});
+
+describe("kunci di popup kd-agent.cmd (kosong = kunci lama)", () => {
+	it("kunci baru akun SAMA mengganti yang lama; kunci dicabut dibuang; akun lain tetap; tidak dobel", () => {
+		const olds = [
+			{ key: "kda_A_lama", user: "kelvin" },
+			{ key: "kda_B", user: "admin" },
+			{ key: "kda_C_dicabut", bad: true },
+			{ key: "kda_D_tidak_pasti" }, // jaringan putus saat dicek -> tetap disimpan
+		];
+		expect(mergeAgentKeys("kda_A_baru", "kelvin", olds)).toEqual(["kda_A_baru", "kda_B", "kda_D_tidak_pasti"]);
+		expect(mergeAgentKeys("kda_B", "admin", olds)).toEqual(["kda_B", "kda_A_lama", "kda_D_tidak_pasti"]);
+		// akun kunci baru tidak diketahui (jaringan) -> tidak membuang kunci lain yang sah
+		expect(mergeAgentKeys("kda_X", undefined, olds)).toEqual(["kda_X", "kda_A_lama", "kda_B", "kda_D_tidak_pasti"]);
+	});
+	it("agentWhoami: akun pemilik kunci tanpa mengambil job; kunci salah = bad_key", async () => {
+		await setup();
+		await laptopOn();
+		const key = await newKey();
+		const { id } = (await startJob(env, "Op", "HUGOTOGEL", { ...JOB, key: "W1" })) as { id: number };
+		expect(await agentWhoami(env, key, "203.0.113.9", "t")).toEqual({ ok: true, user: "Op" });
+		expect((await getJobById(env, "Op", id))!.status).toBe("QUEUED"); // job tidak tersentuh
+		expect(await agentWhoami(env, "kda_" + "x".repeat(43), "1.1.1.1", "t")).toMatchObject({ ok: false, code: "bad_key" });
 	});
 });
