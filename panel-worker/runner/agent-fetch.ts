@@ -13,9 +13,11 @@ import zlib from "node:zlib";
 
 export const ADMIN_TIMEOUT_MS = 30_000;
 
-type Resolved = { ip: string; via: "doh" | "system"; at: number };
+type Resolved = { ips: string[]; via: "doh" | "system"; at: number };
 const cache = new Map<string, Resolved>();
+const good = new Map<string, string>(); // host -> IP yang terakhir BERHASIL disambung (dicoba pertama)
 const CACHE_MS = 5 * 60_000;
+export const CONNECT_TIMEOUT_MS = 8_000;
 let onDiag: (msg: string) => void = () => {};
 const warned = new Set<string>();
 /** Catatan diagnosa (mis. "DNS ISP membelokkan ...") dikirim ke log agen. */
@@ -24,6 +26,7 @@ export function setNetDiag(fn: (msg: string) => void): void {
 }
 export function resetDnsCache(): void {
 	cache.clear();
+	good.clear();
 	warned.clear();
 }
 
@@ -45,43 +48,53 @@ function getJson(url: string, timeoutMs: number): Promise<unknown> {
 	});
 }
 
-const DOH = ["https://1.1.1.1/dns-query?type=A&name=", "https://8.8.8.8/resolve?type=A&name="];
-async function dohA(host: string): Promise<string | null> {
+const DOH = ["https://1.1.1.1/dns-query", "https://8.8.8.8/resolve"];
+async function dohQuery(base: string, host: string, type: "A" | "AAAA"): Promise<string[]> {
+	const j = (await getJson(`${base}${base.includes("?") ? "&" : "?"}type=${type}&name=${encodeURIComponent(host)}`, 6000)) as { Answer?: { type: number; data: string }[] };
+	const want = type === "A" ? 1 : 28;
+	return (j.Answer ?? []).filter((x) => x.type === want && isIP(x.data) === (type === "A" ? 4 : 6)).map((x) => x.data);
+}
+/** Semua IP dari DoH: IPv4 dulu lalu IPv6. Satu host Cloudflare biasanya punya 2 IPv4 + 2 IPv6, dan jaringan kantor bisa
+ *  memblokir SEBAGIAN saja (kasus nyata: 172.67.x timeout, Chrome jalan lewat IP lain) -- karena itu semuanya dicoba. */
+async function dohAll(host: string): Promise<string[]> {
 	const list = String(process.env.KD_AGENT_DOH || "").trim() ? String(process.env.KD_AGENT_DOH).split(",").map((x) => x.trim()) : DOH; // untuk tes
 	for (const base of list) {
 		try {
-			const j = (await getJson(base + encodeURIComponent(host), 6000)) as { Answer?: { type: number; data: string }[] };
-			const ip = (j.Answer ?? []).find((a) => a.type === 1 && isIP(a.data) === 4)?.data;
-			if (ip) return ip;
+			const [v4, v6] = await Promise.all([dohQuery(base, host, "A"), dohQuery(base, host, "AAAA").catch(() => [] as string[])]);
+			if (v4.length || v6.length) return [...v4, ...v6];
 		} catch {
 			/* coba penyedia berikutnya */
 		}
 	}
-	return null;
+	return [];
 }
-function sysA(host: string): Promise<string | null> {
-	return new Promise((r) => sysLookup(host, { family: 4 }, (err, addr) => r(err ? null : addr)));
+function sysAll(host: string): Promise<string[]> {
+	return new Promise((r) => sysLookup(host, { all: true }, (err, addrs) => r(err ? [] : addrs.sort((x, y) => x.family - y.family).map((x) => x.address))));
 }
 
-/** IP untuk host: DoH dulu (anti DNS ISP dibelokkan), lalu DNS Windows. */
+/** IP untuk host: DoH dulu (anti DNS ISP dibelokkan), lalu DNS Windows. Urutan: IP yang terakhir berhasil, IPv4, IPv6. */
 export async function resolveHost(host: string): Promise<Resolved> {
-	if (isIP(host) || host === "localhost") return { ip: host === "localhost" ? "127.0.0.1" : host, via: "system", at: Date.now() };
-	const c = cache.get(host);
-	if (c && Date.now() - c.at < CACHE_MS) return c;
-	const useDoh = String(process.env.KD_AGENT_DNS || "").toLowerCase() !== "system";
-	const doh = useDoh ? await dohA(host) : null;
-	let r: Resolved | null = doh ? { ip: doh, via: "doh", at: Date.now() } : null;
-	if (!r) {
-		const s = await sysA(host);
-		if (!s) throw new Error(`Alamat ${host} tidak ditemukan (DNS). Cek internet kantor.`);
-		r = { ip: s, via: "system", at: Date.now() };
-	} else if (!warned.has(host)) {
-		warned.add(host);
-		const s = await sysA(host);
-		if (s && s !== r.ip) onDiag(`DNS internet kantor membelokkan ${host} ke ${s} (diblokir ISP); agen memakai DNS aman -> ${r.ip}.`);
+	if (isIP(host) || host === "localhost") return { ips: [host === "localhost" ? "127.0.0.1" : host], via: "system", at: Date.now() };
+	let r = cache.get(host);
+	if (!r || Date.now() - r.at >= CACHE_MS) {
+		const useDoh = String(process.env.KD_AGENT_DOH_OFF || process.env.KD_AGENT_DNS || "").toLowerCase() !== "system";
+		const doh = useDoh ? await dohAll(host) : [];
+		if (doh.length) {
+			r = { ips: doh, via: "doh", at: Date.now() };
+			if (!warned.has(host)) {
+				warned.add(host);
+				const s = await sysAll(host);
+				if (s.length && !s.some((ip) => doh.includes(ip))) onDiag(`DNS internet kantor membelokkan ${host} ke ${s[0]} (diblokir ISP); agen memakai DNS aman -> ${doh.join(", ")}.`);
+			}
+		} else {
+			const s = await sysAll(host);
+			if (!s.length) throw new Error(`Alamat ${host} tidak ditemukan (DNS). Cek internet kantor.`);
+			r = { ips: s, via: "system", at: Date.now() };
+		}
+		cache.set(host, r);
 	}
-	cache.set(host, r);
-	return r;
+	const g = good.get(host);
+	return g && r.ips.includes(g) ? { ...r, ips: [g, ...r.ips.filter((x) => x !== g)] } : r;
 }
 
 function decode(buf: Buffer, enc: string): Buffer {
@@ -111,16 +124,43 @@ function bodyOf(b: RequestInit["body"]): Buffer | null {
 	throw new Error("Jenis body permintaan tidak didukung agen.");
 }
 
-/** fetch pengganti untuk agen: DoH + tanpa ikut redirect + body di-decode + Set-Cookie terpisah. */
+class ConnectFail extends Error {}
+
+/** fetch pengganti untuk agen: DoH + coba SEMUA IP host (koneksi ditolak/timeout -> IP berikutnya) + tanpa ikut redirect +
+ *  body di-decode + Set-Cookie terpisah. Pindah IP hanya bila sambungan belum terbentuk, jadi permintaan tidak pernah terkirim dua kali. */
 export async function netFetch(url: string, init: RequestInit = {}, timeoutMs = ADMIN_TIMEOUT_MS): Promise<Response> {
 	const u = new URL(url);
-	const mod = u.protocol === "https:" ? https : u.protocol === "http:" ? http : null;
-	if (!mod) throw new Error("Protokol tidak didukung: " + u.protocol);
+	if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error("Protokol tidak didukung: " + u.protocol);
 	const host = u.hostname.replace(/^\[|\]$/g, "");
-	const { ip } = await resolveHost(host);
+	const { ips } = await resolveHost(host);
+	const fails: string[] = [];
+	for (const ip of ips) {
+		try {
+			const res = await requestVia(u, host, ip, init, timeoutMs);
+			if (!isIP(host)) {
+				if (fails.length && good.get(host) !== ip) onDiag(`${host}: ${fails.join(", ")} tidak bisa disambung dari jaringan ini; memakai ${ip}.`);
+				good.set(host, ip);
+			}
+			return res;
+		} catch (e) {
+			if (!(e instanceof ConnectFail)) throw e;
+			fails.push(`${ip} (${e.message})`);
+			if (good.get(host) === ip) good.delete(host);
+		}
+	}
+	throw new Error(
+		ips.length > 1
+			? `Tidak bisa tersambung ke ${host} lewat semua alamatnya (${fails.join("; ")}). Jaringan kantor kemungkinan memblokir alamat ini.`
+			: `Tidak bisa tersambung ke ${host}: ${fails.join("; ")}`,
+	);
+}
+
+function requestVia(u: URL, host: string, ip: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+	const mod = u.protocol === "https:" ? https : http;
+	const fam = isIP(ip) || 4;
 	const lookup: LookupFunction = (_h, opts, cb) => {
-		if ((opts as { all?: boolean }).all) (cb as unknown as (e: null, a: { address: string; family: number }[]) => void)(null, [{ address: ip, family: isIP(ip) || 4 }]);
-		else cb(null, ip, isIP(ip) || 4);
+		if ((opts as { all?: boolean }).all) (cb as unknown as (e: null, a: { address: string; family: number }[]) => void)(null, [{ address: ip, family: fam }]);
+		else cb(null, ip, fam);
 	};
 	const headers: Record<string, string> = {};
 	new Headers(init.headers).forEach((v, k) => (headers[k] = v));
@@ -129,8 +169,9 @@ export async function netFetch(url: string, init: RequestInit = {}, timeoutMs = 
 	if (body && !headers["content-length"]) headers["content-length"] = String(body.length);
 	const method = String(init.method || "GET").toUpperCase();
 	return new Promise<Response>((resolve, reject) => {
+		let connected = false;
 		const req = mod.request(
-			{ protocol: u.protocol, hostname: host, servername: isIP(host) ? undefined : host, port: u.port || undefined, path: u.pathname + u.search, method, headers, lookup, timeout: timeoutMs },
+			{ protocol: u.protocol, hostname: host, servername: isIP(host) ? undefined : host, port: u.port || undefined, path: u.pathname + u.search, method, headers, lookup, family: fam, timeout: timeoutMs, agent: false },
 			(res) => {
 				const chunks: Buffer[] = [];
 				res.on("data", (c: Buffer) => chunks.push(c));
@@ -149,8 +190,25 @@ export async function netFetch(url: string, init: RequestInit = {}, timeoutMs = 
 				});
 			},
 		);
+		const connTimer = setTimeout(() => {
+			if (!connected) req.destroy(new ConnectFail(`tidak menjawab ${Math.round(CONNECT_TIMEOUT_MS / 1000)} dtk`));
+		}, CONNECT_TIMEOUT_MS);
+		req.on("socket", (sock) => {
+			const ok = () => {
+				connected = true;
+				clearTimeout(connTimer);
+			};
+			if ((sock as { connecting?: boolean }).connecting === false && !sock.destroyed) ok();
+			else sock.once("connect", ok);
+		});
 		req.on("timeout", () => req.destroy(new Error(`Tidak ada jawaban dari ${host} dalam ${Math.round(timeoutMs / 1000)} dtk`)));
-		req.on("error", reject);
+		req.on("error", (e: Error & { code?: string }) => {
+			clearTimeout(connTimer);
+			if (e instanceof ConnectFail) return reject(e);
+			if (!connected && /^(ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNRESET|EADDRNOTAVAIL|EAI_AGAIN)$/.test(String(e.code))) return reject(new ConnectFail(String(e.code)));
+			reject(e);
+		});
+		req.on("close", () => clearTimeout(connTimer));
 		if (init.signal) init.signal.addEventListener("abort", () => req.destroy(new Error("dibatalkan")), { once: true });
 		if (body) req.write(body);
 		req.end();
