@@ -7,15 +7,16 @@
   var me = 0, admin = false, enabled = false, loaded = false, lim = { len: 2000, imageMb: 15, videoMb: 50, group: 100 };
   var users = {}, online = {}, convs = [], all = [], scope = 'mine', cur = 0, rooms = {}, pend = {}, drafts = {}, replies = {}, tray = [], query = '';
   var view = 'list', picked = {}, pickFor = 0, listing = false, listAgain = false, lastList = 0, lastRoom = 0, gen = 0, popConv = 0, popT = null, readT = null, atEnd = true;
-  var late = [], target = 0;
+  var late = [], target = 0, editing = null, atq = null;
   var EMOJI = [['Wajah', '😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😋 😛 😜 🤪 🤨 🧐 🤓 😎 🥳 😏 😒 😞 😔 😟 😕 🙁 😣 😫 😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 🤗 🤔 🤭 🤫 😶 😐 😬 🙄 😯 😲 🥱 😴 🤤 😵 🤐 🤢 🤮 🤧 😷 🤒 🤕 🤑 🤠 😈 💀 👻 🤖 💩 🙈 🙉 🙊'],
     ['Tangan & orang', '👍 👎 👌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ ✋ 👋 👏 🙌 🤝 🙏 💪 ✍️ 👀 🧠 🙋 🤦 🤷 🏃 💃'], ['Simbol', '❤️ 🧡 💛 💚 💙 💜 🖤 💔 💕 💯 🔥 ✨ ⭐ 🌟 ⚡ 💥 ✅ ❌ ⚠️ ❗ ❓ 🚫 ⛔ 🔔 🔕 🔒 🔓 🔑 ♻️ 🆗 🆕 🆘 ▶️ ⏸️ ⬆️ ⬇️ ➡️ ⬅️ 🔴 🟡 🟢 🔵'],
     ['Kerja & lainnya', '💰 💵 💳 🧾 📈 📉 📊 📌 📍 📎 📝 📅 ⏰ ⏳ ⌛ 📞 📱 💻 🖥️ 🖨️ 📷 🎥 🎙️ 📣 📢 📦 🛠️ 🔧 🚀 🏆 🥇 🎯 🎉 🎊 🎁 🎂 🎮 🎲 🎵 ☕ 🍵 🍜 🍚 🍕 🍔 🍻 🚗 🏠 🌙 ☀️ 🌧️ 🐱 🐶']];
   var REACT = ['👍', '❤️', '😂', '🔥', '🎉', '👏', '😮', '😢', '🙏', '👎', '😡', '✅', '👀', '💯'];
   var JUMBO = /^(?:(?:\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*|\p{Regional_Indicator}{2})\s*){1,3}$/u;
   var typing = {}, typedAt = 0, marks = {}, toMark = 0, fwd = 0, gallery = [], floatT = null, findT = null, rec = null;
-  var kind = function (d) { return !d ? '' : d.mime.indexOf('video/') === 0 ? 'video' : d.mime.indexOf('audio/') === 0 ? 'audio' : 'image'; };
-  var label = function (d) { return { video: '🎬 Video', audio: '🎤 Pesan suara', image: '📷 Foto' }[kind(d)] || ''; };
+  var kind = function (d) { return !d ? '' : d.mime.indexOf('video/') === 0 ? 'video' : d.mime.indexOf('audio/') === 0 ? 'audio' : d.mime.indexOf('image/') === 0 ? 'image' : 'doc'; };
+  var label = function (d) { return kind(d) === 'doc' ? '📄 ' + (d.name || 'Dokumen') : { video: '🎬 Video', audio: '🎤 Pesan suara', image: '📷 Foto' }[kind(d)] || ''; };
+  var visual = function (d) { var k = kind(d); return k === 'image' || k === 'video'; };
   var token = function () { return currentSessionToken; };
   var esc = function (t) { return escapeHtml(String(t == null ? '' : t)); };
   var rid = function () { var a = new Uint8Array(12); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); };
@@ -43,7 +44,26 @@
     return new Date(d + 'T00:00:00Z').toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   }
   function when(ms) { if (!ms) return ''; var d = day(ms); return d === 'Hari ini' ? clock(ms) : d === 'Kemarin' ? d : local(ms).slice(8, 10) + '/' + local(ms).slice(5, 7); }
-  function rich(t) { return esc(t).replace(/https?:\/\/[^\s<>"']+/g, function (u) { return '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + u + '</a>'; }); }
+  /* Format seperti WhatsApp/Telegram: *tebal* _miring_ ~coret~ `kode` ```blok kode``` ||spoiler|| dan baris "> kutipan".
+     Kode, tautan, dan @sebutan diamankan dulu (ditukar penanda) supaya tanda format di dalamnya tidak ikut diproses. */
+  var FMT = [[/(^|[\s(\u0002>])\*(?=\S)([^*\n]*?\S)\*(?=$|[\s).,!?:;\u0001<])/g, 'b'], [/(^|[\s(\u0002>])_(?=\S)([^_\n]*?\S)_(?=$|[\s).,!?:;\u0001<])/g, 'i'], [/(^|[\s(\u0002>])~(?=\S)([^~\n]*?\S)~(?=$|[\s).,!?:;\u0001<])/g, 's'], [/()\|\|(?=\S)([^|\n]*?\S)\|\|/g, 'spo']];
+  function names() { return Object.keys(users).map(function (k) { return users[k].name; }).sort(function (a, b) { return b.length - a.length; }); }
+  var reEsc = function (t) { return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); };
+  function mentionRe(n) { return new RegExp('(^|[^\\p{L}\\p{N}_])@(' + reEsc(n) + ')(?![\\p{L}\\p{N}_])', 'giu'); }
+  function mentionsMe(t) { return !!t && t.indexOf('@') >= 0 && !!me && mentionRe(name(me)).test(t); }
+  function rich(t) {
+    var keep = [], hold = function (h) { keep.push(h); return '\u0001' + (keep.length - 1) + '\u0002'; };
+    t = String(t).replace(/```\n?([\s\S]+?)```/g, function (_, c) { return hold('<pre>' + esc(c.replace(/\n$/, '')) + '</pre>'); })
+      .replace(/`([^`\n]+)`/g, function (_, c) { return hold('<code>' + esc(c) + '</code>'); })
+      .replace(/https?:\/\/[^\s<>"'\u0001]+/g, function (u) { var x = esc(u); return hold('<a href="' + x + '" target="_blank" rel="noopener noreferrer">' + x + '</a>'); });
+    if (t.indexOf('@') >= 0) names().forEach(function (n) { t = t.replace(mentionRe(n), function (_, a, w) { var u = Object.keys(users).map(function (k) { return users[k]; }).find(function (x) { return x.name.toLowerCase() === w.toLowerCase(); }); return a + hold('<b class="kc-at' + (u && u.id === me ? ' is-me' : '') + '"' + (u ? ' data-dm="' + u.id + '"' : '') + '>@' + esc(u ? u.name : w) + '</b>'); }); });
+    t = esc(t);
+    FMT.forEach(function (f) { t = t.replace(f[0], function (_, a, x) { return a + (f[1] === 'spo' ? '<span class="kc-spo" title="Klik untuk membuka">' + x + '</span>' : '<' + f[1] + '>' + x + '</' + f[1] + '>'); }); });
+    t = t.replace(/(^|\n)&gt; ?([^\n]*)/g, function (_, a, x) { return a + '<span class="kc-qt">' + x + '</span>'; });
+    return t.replace(/\u0001(\d+)\u0002/g, function (_, i) { return keep[Number(i)]; });
+  }
+  // Pratinjau (daftar, balasan, notifikasi): tanda format dibuang, spoiler disembunyikan.
+  function plain(t) { return String(t || '').replace(/```\n?([\s\S]+?)```/g, '$1').replace(/`([^`\n]+)`/g, '$1').replace(/\|\|([^|\n]+)\|\|/g, '•••').replace(/(^|\s)[*_~](\S[^*_~\n]*?)[*_~](?=$|\s|[.,!?])/g, '$1$2'); }
   function size(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
   function dur(s) { s = Math.round(s || 0); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
   // Ganti hanya simpul yang berubah: video yang sedang diputar & posisi gulir tidak terganggu.
@@ -73,10 +93,10 @@
     var rows = src.filter(function (c) { return (c.group || c.last.id || c.id === cur) && (!q || title(c).toLowerCase().indexOf(q) >= 0); })
       .sort(function (a, b) { return (b.top ? 1 : 0) - (a.top ? 1 : 0) || b.last.at - a.last.at || b.id - a.id; }).map(function (c) {
         var ttl = title(c), draft = c.id !== cur && c.mine && drafts[c.id] && drafts[c.id].trim(), ty = typers(c), who = c.group && c.last.by ? (c.last.by === me ? 'Anda' : name(c.last.by)) + ': ' : '';
-        var line = ty ? '<u class="kc-ty">' + esc(ty) + '</u>' : draft ? '<u class="kc-draft">Draf:</u> ' + esc(draft.slice(0, 80)) : c.last.id ? (who ? '<u>' + esc(who) + '</u>' : '') + esc(c.last.text) : 'Belum ada pesan';
+        var line = ty ? '<u class="kc-ty">' + esc(ty) + '</u>' : draft ? '<u class="kc-draft">Draf:</u> ' + esc(draft.slice(0, 80)) : c.last.id ? (who ? '<u>' + esc(who) + '</u>' : '') + esc(plain(c.last.text)) : 'Belum ada pesan';
         var tick = c.last.by === me && c.last.id ? '<span class="kc-tk">' + ticks(c, { id: c.last.id }) + '</span>' : '';
         return ['c' + c.id, '<button type="button" class="kc-item' + (c.id === cur ? ' is-cur' : '') + (c.unread ? ' is-un' : '') + '" data-conv="' + c.id + '">' + avatar(ttl, c.group, !c.group && c.mine && online[other(c)], !c.group && c.mine && other(c))
-          + '<span class="kc-it"><span class="kc-r1"><b>' + esc(ttl) + (c.mute ? ' <i class="fa-solid fa-bell-slash" title="Dibisukan"></i>' : '') + '</b>' + tick + '<time>' + when(c.last.at) + '</time></span><span class="kc-r2"><span>' + line + '</span>' + (c.unread ? '<em' + (c.mute ? ' class="is-mute"' : '') + '>' + (c.unread > 99 ? '99+' : c.unread) + '</em>' : c.top ? '<i class="fa-solid fa-thumbtack" title="Paling atas"></i>' : '') + '</span></span></button>'];
+          + '<span class="kc-it"><span class="kc-r1"><b>' + esc(ttl) + (c.mute ? ' <i class="fa-solid fa-bell-slash" title="Dibisukan"></i>' : '') + '</b>' + tick + '<time>' + when(c.last.at) + '</time></span><span class="kc-r2"><span>' + line + '</span>' + (c.ment && c.unread ? '<em class="is-at" title="Anda disebut">@</em>' : '') + (c.unread ? '<em' + (c.mute ? ' class="is-mute"' : '') + '>' + (c.unread > 99 ? '99+' : c.unread) + '</em>' : c.top ? '<i class="fa-solid fa-thumbtack" title="Paling atas"></i>' : '') + '</span></span></button>'];
       });
     // Saat mencari: akun yang belum pernah diajak chat ikut muncul.
     if (q && scope === 'mine') {
@@ -120,7 +140,7 @@
       + '<button type="button" class="kc-ttl" data-act="info"><b>' + esc(ttl) + (c.mute ? ' <i class="fa-solid fa-bell-slash"></i>' : '') + '</b><small' + (ty || (!c.group && c.mine && online[o]) ? ' class="is-on"' : '') + '>' + (ty ? '<span class="kc-dots"><i></i><i></i><i></i></span>' : '') + esc(ty || sub) + '</small></button>'
       + '<button type="button" class="kda-iconbtn" data-act="find" title="Cari pesan" aria-label="Cari pesan"><i class="fa-solid fa-magnifying-glass"></i></button>'
       + '<button type="button" class="kda-iconbtn" data-act="more" title="Menu percakapan" aria-label="Menu percakapan"><i class="fa-solid fa-ellipsis-vertical"></i></button>';
-    var p = c.pin; $('kcPin').hidden = !p; if (p) $('kcPin').innerHTML = '<button type="button" data-jump="' + p.id + '"><b>Pesan disematkan</b><span>' + esc(p.text) + '</span></button>' + (canPin(c) ? '<button type="button" class="kda-iconbtn" data-pin="0" title="Lepas sematan" aria-label="Lepas sematan"><i class="fa-solid fa-xmark"></i></button>' : '');
+    var p = c.pin; $('kcPin').hidden = !p; if (p) $('kcPin').innerHTML = '<button type="button" data-jump="' + p.id + '"><b>Pesan disematkan</b><span>' + esc(plain(p.text)) + '</span></button>' + (canPin(c) ? '<button type="button" class="kda-iconbtn" data-pin="0" title="Lepas sematan" aria-label="Lepas sematan"><i class="fa-solid fa-xmark"></i></button>' : '');
     $('kcForm').hidden = !c.mine; $('kcRO').hidden = c.mine;
   }
   function canPin(c) { var m = c.members.find(function (x) { return x.id === me; }); return c.group ? admin || !!(m && m.owner) : !!m; }
@@ -137,11 +157,17 @@
   }
   function mediaHtml(m) {
     var d = m.media; if (!d) return '';
-    if (kind(d) === 'audio') return voiceHtml(m); var vid = kind(d) === 'video', r = d.w && d.h ? Math.min(2.2, Math.max(.6, d.w / d.h)) : vid ? 1.6 : 1.3, st = ' style="--r:' + r.toFixed(3) + '"';
+    if (kind(d) === 'audio') return voiceHtml(m); if (kind(d) === 'doc') return docHtml(m); var vid = kind(d) === 'video', r = d.w && d.h ? Math.min(2.2, Math.max(.6, d.w / d.h)) : vid ? 1.6 : 1.3, st = ' style="--r:' + r.toFixed(3) + '"';
     if (m.wait) return '<div class="kc-media"' + st + '>' + (d.prev ? '<img src="' + d.prev + '" alt="">' : '') + (m.err ? '' : '<div class="kc-up" data-up="' + m.cid + '"><b>' + (m.pct || 0) + '%</b><span><i style="width:' + (m.pct || 0) + '%"></i></span></div>') + '</div>';
     var src = esc(d.url), th = d.thumb ? src + '&t=1' : '';
     if (vid) return '<button type="button" class="kc-media is-vid"' + st + ' data-view="' + m.id + '" aria-label="Putar video">' + (th ? '<img src="' + th + '" alt="Video" loading="lazy" data-media>' : '') + '<span class="kc-play"><i class="fa-solid fa-play"></i></span><span class="kc-dur">' + dur(d.dur) + ' · ' + size(d.size) + '</span></button>';
     return '<button type="button" class="kc-media"' + st + ' data-view="' + m.id + '" aria-label="Lihat foto"><img src="' + (d.mime === 'image/gif' || !th ? src : th) + '" alt="Foto" loading="lazy" data-media></button>';
+  }
+  var DOCS = { pdf: ['fa-file-pdf', '#e5484d'], doc: ['fa-file-word', '#3b82f6'], docx: ['fa-file-word', '#3b82f6'], xls: ['fa-file-excel', '#22a06b'], xlsx: ['fa-file-excel', '#22a06b'], csv: ['fa-file-csv', '#22a06b'], ppt: ['fa-file-powerpoint', '#f07b2f'], pptx: ['fa-file-powerpoint', '#f07b2f'], zip: ['fa-file-zipper', '#a78bfa'], txt: ['fa-file-lines', '#94a3b8'] };
+  function docHtml(m) {
+    var d = m.media, nm = d.name || 'Dokumen', ext = (nm.split('.').pop() || '').toLowerCase(), ic = DOCS[ext] || ['fa-file', '#94a3b8'];
+    var body = '<i class="fa-solid ' + ic[0] + '" style="color:' + ic[1] + '"></i><span class="kc-dn"><b>' + esc(nm) + '</b><small>' + (m.wait ? (m.err ? '' : '<span class="kc-dp" data-up="' + m.cid + '"><b>' + (m.pct || 0) + '%</b><span><i style="width:' + (m.pct || 0) + '%"></i></span></span>') : size(d.size) + ' · ' + esc(ext.toUpperCase() || 'FILE')) + '</small></span>';
+    return m.wait ? '<div class="kc-doc">' + body + '</div>' : '<a class="kc-doc" href="' + esc(d.url) + '&dl=1" download title="Unduh ' + esc(nm) + '">' + body + '<span class="kc-dl"><i class="fa-solid fa-download"></i></span></a>';
   }
   function wave(w) {
     var v = (w || '').split('').map(function (x) { return parseInt(x, 16) || 0; }); while (v.length < 40) v.push(1);
@@ -159,16 +185,16 @@
   // first/last: posisi dalam rentetan pesan orang yang sama (nama di atas, ekor & foto di bawah) seperti Telegram.
   function bubble(c, m, first, last) {
     if (m.sys) return '<div class="kc-sys"><span>' + esc(m.text) + '</span></div>';
-    var mine = m.by === me, who = !mine && (c.group || !c.mine), d = m.del ? null : m.media, pic = d && kind(d) !== 'audio', re = (!m.del && m.re) || [], txt = !m.del && m.text;
+    var mine = m.by === me, who = !mine && (c.group || !c.mine), d = m.del ? null : m.media, pic = d && visual(d), re = (!m.del && m.re) || [], txt = !m.del && m.text;
     var jumbo = txt && !d && !m.reply && !m.fwd && JUMBO.test(m.text), bare = jumbo || (pic && !txt && !m.reply && !m.fwd && !(first && who));
-    var meta = '<span class="kc-meta">' + clock(m.at) + (mine && !m.del ? ' ' + ticks(c, m) : '') + '</span>', sp = '<i class="kc-sp' + (mine ? ' is-w' : '') + '"></i>', onPic = pic && !txt;
+    var meta = '<span class="kc-meta">' + (m.ed && !m.del ? '<i class="kc-ed" title="Diedit ' + esc(day(m.ed) + ' ' + clock(m.ed)) + '">diedit</i>' : '') + clock(m.at) + (mine && !m.del ? ' ' + ticks(c, m) : '') + '</span>', sp = '<i class="kc-sp' + (mine ? ' is-w' : '') + (m.ed && !m.del ? ' is-ed' : '') + '"></i>', onPic = pic && !txt;
     var tools = m.wait || m.del ? '' : '<span class="kc-tools">' + (c.mine ? '<button type="button" data-reply="' + m.id + '" title="Balas" aria-label="Balas"><i class="fa-solid fa-reply"></i></button>' : '') + '<button type="button" data-more="' + m.id + '" title="Reaksi, salin, teruskan, dan lainnya" aria-label="Menu pesan"><i class="fa-solid fa-chevron-down"></i></button></span>';
-    return '<div class="kc-msg' + (mine ? ' me' : '') + (first ? ' is-first' : '') + (last ? ' is-last' : '') + (bare ? ' is-bare' : '') + (jumbo ? ' is-jumbo' : '') + '">'
+    return '<div class="kc-msg' + (mine ? ' me' : '') + (!mine && txt && mentionsMe(m.text) ? ' is-at' : '') + (editing && editing.id === m.id ? ' is-edit' : '') + (first ? ' is-first' : '') + (last ? ' is-last' : '') + (bare ? ' is-bare' : '') + (jumbo ? ' is-jumbo' : '') + '">'
       + (who ? '<span class="kc-slot">' + (last ? avatar(m.name, false, false, m.by) : '') + '</span>' : '')
       + '<div class="kc-col"><div class="kc-b' + (pic ? ' has-pic' : '') + '" data-msg="' + m.id + '">'
       + (first && who ? '<b class="kc-by" style="--h:' + hue(m.name) + '">' + esc(m.name) + '</b>' : '')
       + (m.fwd ? '<span class="kc-fwd"><i class="fa-solid fa-share"></i> Diteruskan dari <b>' + esc(m.fwd) + '</b></span>' : '')
-      + (m.reply ? '<button type="button" class="kc-q" style="--h:' + hue(m.reply.name || '') + '" data-jump="' + m.reply.id + '"><b>' + esc(m.reply.name || 'Pesan') + '</b><span>' + esc(m.reply.text) + '</span></button>' : '')
+      + (m.reply ? '<button type="button" class="kc-q" style="--h:' + hue(m.reply.name || '') + '" data-jump="' + m.reply.id + '"><b>' + esc(m.reply.name || 'Pesan') + '</b><span>' + esc(plain(m.reply.text)) + '</span></button>' : '')
       + (m.del ? '<div class="kc-t kc-deleted"><i class="fa-solid fa-ban"></i> Pesan dihapus admin' + sp + '</div>' : (pic ? '<div class="kc-pic">' + mediaHtml(m) + (onPic ? meta : '') + '</div>' : mediaHtml(m)) + (txt ? '<div class="kc-t">' + rich(m.text) + (re.length ? '' : sp) + '</div>' : ''))
       + (re.length ? reactHtml(m, onPic ? '' : sp) : '') + (onPic ? '' : meta) + '</div>'
       + (m.err ? '<div class="kc-err"><span>' + esc(m.err) + '</span><button type="button" data-retry="' + m.cid + '">Coba lagi</button><button type="button" data-cancel="' + m.cid + '">Batal</button></div>' : '')
@@ -234,13 +260,13 @@
     }, function (e) { if (before) older = 0; if (!rooms[id] || !rooms[id].ok) { rooms[id] = { items: [], err: e }; if (id === cur) paintRoom(); } });
   }
   function openRoom(id) {
-    if (rec) stopRec(false); saveDraft(); closeFind(); closeMenu(); var c = conv(id), my = c && c.members.find(function (m) { return m.id === me; }); delete marks[id]; toMark = 0; if (c && c.mine && c.unread && my) { marks[id] = my.read; toMark = id; }
+    if (rec) stopRec(false); if (editing) stopEdit(); closeAt(); saveDraft(); closeFind(); closeMenu(); var c = conv(id), my = c && c.members.find(function (m) { return m.id === me; }); delete marks[id]; toMark = 0; if (c && c.mine && c.unread && my) { marks[id] = my.read; toMark = id; }
     if (popConv === id) $('kcPop').hidden = true;
     cur = id; atEnd = true; tray = []; setView('room'); paintHead(); paintRoom(); paintList(); paintTray(); paintReply();
     $('kcText').value = drafts[id] || ''; grow(); goMark(); loadRoom(id); $('kcEmoji').hidden = true;
     if (matchMedia('(pointer:fine)').matches) setTimeout(function () { $('kcText').focus(); }, 60);
   }
-  function closeRoom() { if (rec) stopRec(false); saveDraft(); closeFind(); closeMenu(); cur = 0; setView('list'); paintHead(); $('kcMsgs').innerHTML = ''; paintList(); }
+  function closeRoom() { if (rec) stopRec(false); if (editing) stopEdit(); closeAt(); saveDraft(); closeFind(); closeMenu(); cur = 0; setView('list'); paintHead(); $('kcMsgs').innerHTML = ''; paintList(); }
   function openDm(uid) {
     var c = convs.find(function (x) { return !x.group && other(x) === uid; }); if (c) { openRoom(c.id); return; }
     call('chatOpenDm', [uid], function (r) { if (!conv(r.id)) convs.push({ id: r.id, group: false, name: '', mine: true, unread: 0, last: { id: 0, at: 0, by: 0, text: '' }, members: [{ id: me, read: 0 }, { id: uid, read: 0 }] }); query = $('kcSearch').value = ''; scope = 'mine'; openRoom(r.id); });
@@ -249,15 +275,15 @@
   function seen() {
     var c = conv(cur), r = rooms[cur]; if (!c || !c.mine || !r || !r.items.length || !seeing(cur) || !atEnd) return;
     var id = r.items[r.items.length - 1].id, m = c.members.find(function (x) { return x.id === me; });
-    c.unread = 0; paintDown(); paintList(); if (window.KDNotif) window.KDNotif.clear('c' + cur); if (!m || m.read >= id) return; m.read = id; clearTimeout(readT); var at = cur;
+    c.unread = 0; c.ment = 0; paintDown(); paintList(); if (window.KDNotif) window.KDNotif.clear('c' + cur); if (!m || m.read >= id) return; m.read = id; clearTimeout(readT); var at = cur;
     readT = setTimeout(function () { call('chatRead', [at, id], null, function () {}); }, 700);
   }
 
   /* ---------- kirim ---------- */
   function draftKey() { return 'kd_chat_draft_' + me; }
-  function saveDraft() { if (!cur) return; drafts[cur] = $('kcText').value; try { sessionStorage.setItem(draftKey(), JSON.stringify(drafts)); } catch (e) {} }
+  function saveDraft() { if (!cur || (editing && editing.conv === cur)) return; drafts[cur] = $('kcText').value; try { sessionStorage.setItem(draftKey(), JSON.stringify(drafts)); } catch (e) {} }
   function grow() { var t = $('kcText'); t.style.height = 'auto'; t.style.height = Math.min(130, t.scrollHeight) + 'px'; paintSend(); }
-  function paintSend() { var mic = !rec && !$('kcText').value.trim() && !tray.length && canRec; $('kcSend').innerHTML = '<i class="fa-solid ' + (mic ? 'fa-microphone' : 'fa-paper-plane') + '"></i>'; $('kcSend').title = mic ? 'Rekam pesan suara' : 'Kirim'; $('kcSend').disabled = !mic && !rec && !$('kcText').value.trim() && !tray.length; }
+  function paintSend() { if (editing && editing.conv === cur && !rec) { $('kcSend').innerHTML = '<i class="fa-solid fa-check"></i>'; $('kcSend').title = 'Simpan perubahan'; $('kcSend').disabled = false; return; } var mic = !rec && !$('kcText').value.trim() && !tray.length && canRec; $('kcSend').innerHTML = '<i class="fa-solid ' + (mic ? 'fa-microphone' : 'fa-paper-plane') + '"></i>'; $('kcSend').title = mic ? 'Rekam pesan suara' : 'Kirim'; $('kcSend').disabled = !mic && !rec && !$('kcText').value.trim() && !tray.length; }
   function insert(t) { var x = $('kcText'), s = x.selectionStart; x.value = (x.value.slice(0, s) + t + x.value.slice(x.selectionEnd)).slice(0, lim.len); x.selectionStart = x.selectionEnd = Math.min(s + t.length, x.value.length); x.focus(); grow(); saveDraft(); }
   // Salin foto ke clipboard (browser hanya menerima PNG) supaya bisa ditempel di chat lain, WhatsApp, Telegram, Word, dll.
   function copyImg(m) {
@@ -270,30 +296,65 @@
     });
     navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).then(function () { toast('Foto disalin. Tempel dengan Ctrl+V.'); }, function () { toast('Gagal menyalin foto. Buka fotonya lalu klik Unduh.'); });
   }
-  function paintReply() { var r = replies[cur], b = $('kcReply'); b.hidden = !r; if (r) b.innerHTML = '<span><b>Membalas ' + esc(r.by === me ? 'Anda' : r.name) + '</b><small>' + esc(r.text || label(r.media)) + '</small></span><button type="button" data-act="noreply" aria-label="Batal membalas">&times;</button>'; }
+  function paintReply() {
+    var r = replies[cur], b = $('kcReply'), ed = editing && editing.conv === cur ? editing : null; b.hidden = !r && !ed; b.classList.toggle('is-edit', !!ed);
+    if (ed) b.innerHTML = '<i class="fa-solid fa-pen"></i><span><b>Mengedit pesan</b><small>' + esc(plain(ed.text) || label(ed.media)) + '</small></span><button type="button" data-act="noedit" aria-label="Batal mengedit">&times;</button>';
+    else if (r) b.innerHTML = '<span><b>Membalas ' + esc(r.by === me ? 'Anda' : r.name) + '</b><small>' + esc(plain(r.text) || label(r.media)) + '</small></span><button type="button" data-act="noreply" aria-label="Batal membalas">&times;</button>';
+    paintSend();
+  }
+  // Edit pesan sendiri (teks atau keterangan foto/dokumen), dalam batas jam dari Admin › Pengaturan Sistem.
+  function canEdit(m) { var c = conv(cur); return !!(c && c.mine && m && m.id && !m.wait && !m.del && !m.sys && m.by === me && lim.editHours && (!m.media || kind(m.media) !== 'audio') && Date.now() - m.at < lim.editHours * 3600e3); }
+  function startEdit(m) {
+    if (!canEdit(m)) return; if (rec) stopRec(false); saveDraft(); delete replies[cur];
+    editing = { conv: cur, id: m.id, text: m.text, media: m.media, draft: $('kcText').value }; var x = $('kcText'); x.value = m.text; grow(); paintReply(); paintRoom(); x.focus(); x.selectionStart = x.selectionEnd = x.value.length;
+  }
+  // Selesai/batal edit: kolom pesan kembali ke draf sebelum mengedit (supaya teks edit tidak tersimpan sebagai draf).
+  function stopEdit() { if (!editing) return; var d = editing.draft, at = editing.conv; editing = null; if (at === cur) { $('kcText').value = d || ''; grow(); } paintReply(); if (cur === at) paintRoom(); }
+  function saveEdit() {
+    var e = editing, text = $('kcText').value.trim(), r = rooms[e.conv], m = r && r.items.find(function (x) { return x.id === e.id; }); stopEdit(); saveDraft();
+    if (!m || text === m.text) return; if (!text && !m.media) { toast('Gagal: pesan tidak boleh kosong. Untuk menghapus pesan, minta admin.'); return; }
+    var was = { text: m.text, ed: m.ed }; m.text = text; m.ed = Date.now(); if (cur === e.conv) paintRoom();
+    call('chatEdit', [m.id, text], function (x) { push({ t: 'edit', c: e.conv, m: x.m }); }, function (err) { m.text = was.text; m.ed = was.ed; if (cur === e.conv) paintRoom(); toast('Gagal mengedit: ' + err); });
+  }
+  function fmtWrap(mk) { var x = $('kcText'), a = x.selectionStart, b = x.selectionEnd, v = x.value, sel = v.slice(a, b) || ''; x.value = v.slice(0, a) + mk + sel + mk + v.slice(b); x.selectionStart = a + mk.length; x.selectionEnd = b + mk.length; grow(); saveDraft(); }
+
+  /* ---------- @sebut: saran nama anggota grup ---------- */
+  function atBox() { var b = $('kcAt'); if (!b) { b = document.createElement('div'); b.id = 'kcAt'; b.className = 'kc-atlist'; b.setAttribute('role', 'listbox'); b.hidden = true; $('kcForm').parentNode.insertBefore(b, $('kcForm')); } return b; }
+  function closeAt() { atq = null; var b = $('kcAt'); if (b) b.hidden = true; }
+  function paintAt() {
+    var c = conv(cur), x = $('kcText'), v = x.value.slice(0, x.selectionStart), mm = /(^|[\s(])@([^\s@]{0,30}(?: [^\s@]{0,30})?)$/.exec(v); if (!c || !c.group || !c.mine || !mm) { closeAt(); return; }
+    var q = mm[2].toLowerCase(), l = c.members.map(function (m) { return users[m.id]; }).filter(function (u) { return u && u.active && u.id !== me && u.name.toLowerCase().indexOf(q) === 0; }).slice(0, 8);
+    if (!l.length) { closeAt(); return; } var sel = atq && atq.q === q ? Math.min(atq.i, l.length - 1) : 0; atq = { q: q, i: sel, l: l, from: v.length - mm[2].length - 1 };
+    var b = atBox(); b.hidden = false; b.innerHTML = l.map(function (u, i) { return '<button type="button" role="option" data-at="' + u.id + '"' + (i === sel ? ' class="is-sel" aria-selected="true"' : '') + '>' + avatar(u.name, false, online[u.id], u.id) + '<b>' + esc(u.name) + '</b><small>' + esc(u.role) + '</small></button>'; }).join('');
+  }
+  function pickAt(uid) { var u = users[uid], x = $('kcText'); if (!u || !atq) return; var end = x.selectionStart, t = '@' + u.name + ' '; x.value = (x.value.slice(0, atq.from) + t + x.value.slice(end)).slice(0, lim.len); x.selectionStart = x.selectionEnd = Math.min(atq.from + t.length, x.value.length); closeAt(); grow(); saveDraft(); x.focus(); }
   function paintTray() {
     var b = $('kcTray'); b.hidden = !tray.length;
-    b.innerHTML = tray.map(function (f, i) { return '<span class="kc-f">' + (f.video ? '<i class="fa-solid fa-film"></i>' : '<img src="' + f.prev + '" alt="">') + '<small>' + esc(size(f.file.size)) + '</small><button type="button" data-untray="' + i + '" aria-label="Hapus lampiran">&times;</button></span>'; }).join('');
+    b.innerHTML = tray.map(function (f, i) { return '<span class="kc-f">' + (f.video ? '<i class="fa-solid fa-film"></i>' : f.doc ? '<i class="fa-solid ' + (DOCS[(f.file.name.split('.').pop() || '').toLowerCase()] || ['fa-file'])[0] + '"></i><em>' + esc(f.file.name) + '</em>' : '<img src="' + f.prev + '" alt="">') + '<small>' + esc(size(f.file.size)) + '</small><button type="button" data-untray="' + i + '" aria-label="Hapus lampiran">&times;</button></span>'; }).join('');
     grow();
   }
-  var EXT = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' };
+  var EXT = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+    pdf: 'application/pdf', zip: 'application/zip', txt: 'text/plain', csv: 'text/csv', doc: 'application/msword', xls: 'application/vnd.ms-excel', ppt: 'application/vnd.ms-powerpoint',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
   function addFiles(list) {
     var c = conv(cur); if (!c || !c.mine) return;
     Array.prototype.slice.call(list || []).forEach(function (f) {
       var mime = EXT[String(f.name || '').split('.').pop().toLowerCase()] || f.type; if (mime === 'video/x-m4v') mime = 'video/mp4';
-      var video = /^video\//.test(mime);
-      if (Object.keys(EXT).every(function (k) { return EXT[k] !== mime; })) { toast('Gagal: file "' + f.name + '" tidak didukung. Kirim foto (JPG, PNG, WEBP, GIF) atau video (MP4, MOV, WEBM).'); return; }
+      var video = /^video\//.test(mime), doc = !/^(image|video)\//.test(mime);
+      if (Object.keys(EXT).every(function (k) { return EXT[k] !== mime; })) { toast('Gagal: file "' + f.name + '" tidak didukung. Kirim foto, video, PDF, Word, Excel, PowerPoint, CSV, TXT, atau ZIP.'); return; }
       if (video && f.size > lim.videoMb * 1048576) { toast('Gagal: video maksimal ' + lim.videoMb + ' MB, file ini ' + size(f.size) + '.'); return; }
+      if (doc && f.size > (lim.fileMb || 20) * 1048576) { toast('Gagal: dokumen maksimal ' + (lim.fileMb || 20) + ' MB, file ini ' + size(f.size) + '.'); return; }
+      if (!f.size) { toast('Gagal: file "' + f.name + '" kosong.'); return; }
       if (tray.length >= 10) { toast('Gagal: maksimal 10 file sekali kirim.'); return; }
-      tray.push({ file: f, mime: mime, video: video, prev: video ? '' : URL.createObjectURL(f) });
+      tray.push({ file: f, mime: mime, video: video, doc: doc, prev: video || doc ? '' : URL.createObjectURL(f) });
     });
     paintTray();
   }
   function submit() {
-    if (rec) { stopRec(true); return; } var c = conv(cur); if (!c || !c.mine) return; var text = $('kcText').value.trim(); if (!text && !tray.length) return; delete marks[cur];
+    if (rec) { stopRec(true); return; } var c = conv(cur); if (!c || !c.mine) return; closeAt(); if (editing && editing.conv === cur) { saveEdit(); return; } var text = $('kcText').value.trim(); if (!text && !tray.length) return; delete marks[cur];
     var rep = replies[cur], list = tray.length ? tray : [null];
     list.forEach(function (f, i) {
-      var p = { id: 0, wait: true, cid: rid(), conv: cur, by: me, name: name(me), at: Date.now(), text: i ? '' : text, media: f ? { mime: f.mime, prev: f.prev, size: f.file.size } : null, f: f, reply: !i && rep ? { id: rep.id, name: rep.name, text: rep.text || label(rep.media) } : null };
+      var p = { id: 0, wait: true, cid: rid(), conv: cur, by: me, name: name(me), at: Date.now(), text: i ? '' : text, media: f ? { mime: f.mime, prev: f.prev, size: f.file.size, name: f.doc ? f.file.name : undefined } : null, f: f, reply: !i && rep ? { id: rep.id, name: rep.name, text: rep.text || label(rep.media) } : null };
       (pend[cur] = pend[cur] || []).push(p); queue.push(p);
     });
     tray = []; delete replies[cur]; $('kcText').value = ''; saveDraft(); atEnd = true; $('kcEmoji').hidden = true; paintTray(); paintReply(); paintRoom(); pump();
@@ -331,6 +392,7 @@
   function draw(src, w, h, max) { var k = Math.min(1, max / Math.max(w, h)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k)); var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(src, 0, 0, c.width, c.height); return c; }
   async function prepare(f) {
     if (f.audio) return { blob: f.file, mime: f.mime, w: 0, h: 0, dur: f.dur, wave: f.wave };
+    if (f.doc) return { blob: f.file, mime: f.mime, w: 0, h: 0, dur: 0, name: f.file.name };
     if (f.video) return videoInfo(f);
     var im = new Image(); im.src = f.prev; try { await im.decode(); } catch (e) { throw new Error('Foto tidak bisa dibuka browser ini.'); }
     var w = im.naturalWidth, h = im.naturalHeight, blob = f.file, mime = f.mime;
@@ -362,11 +424,11 @@
   function start(p, x) { return new Promise(function (ok, no) { call('chatUploadStart', [p.conv, x.mime, x.blob.size], ok, function (m) { no(new Error(m)); }); }); }
   async function upload(p, x) {
     var s = await start(p, x), n = Math.ceil(x.blob.size / s.chunk);
-    var show = function (b) { p.pct = Math.min(99, Math.round(b / x.blob.size * 100)); var el = root.querySelector('[data-up="' + p.cid + '"]'); if (el) { el.querySelector('b').textContent = p.pct + '%'; el.querySelector('i').style.width = p.pct + '%'; } };
+    var show = function (b) { p.pct = Math.min(99, Math.round(b / x.blob.size * 100)); var el = root.querySelector('[data-up="' + p.cid + '"]'); if (el) { el.querySelector('b').textContent = p.pct + '%'; el.querySelector('span i').style.width = p.pct + '%'; } };
     var send = async function (i, blob, base) { for (var k = 0; ; k++) { if (p.gone) throw new Error('Dibatalkan.'); try { return await put(s.url + '&i=' + i, blob, function (b) { if (base >= 0) show(base + b); }); } catch (e) { if (e.stop || k >= 3) throw e; await new Promise(function (r) { setTimeout(r, 1000 * (k + 1)); }); } } };
     for (var i = 0; i < n; i++) await send(i, x.blob.slice(i * s.chunk, (i + 1) * s.chunk), i * s.chunk);
     if (x.thumb) try { await send('t', x.thumb, -1); } catch (e) { /* tanpa gambar kecil: foto penuh dipakai */ }
-    return { id: s.id, w: x.w, h: x.h, dur: x.dur, wave: x.wave };
+    return { id: s.id, w: x.w, h: x.h, dur: x.dur, wave: x.wave, name: x.name };
   }
 
   /* ---------- pesan suara: rekam & putar ---------- */
@@ -437,7 +499,7 @@
     var c = conv(cur), m = rooms[cur] && rooms[cur].items.find(function (i) { return i.id === id; }); if (!c || !m || m.del || m.sys) return;
     var my = (m.re.find(function (r) { return r[0] === me; }) || [])[1], k = kind(m.media), seenBy = c.group && m.by === me ? c.members.filter(function (u) { return u.id !== me && u.read >= m.id; }).map(function (u) { return name(u.id); }) : null;
     openMenu(x, y, (c.mine ? '<div class="kc-reacts">' + REACT.map(function (e) { return '<button type="button" data-react="' + id + '|' + e + '"' + (my === e ? ' class="is-me"' : '') + ' aria-label="Reaksi ' + e + '">' + e + '</button>'; }).join('') + '</div>' : '')
-      + (c.mine ? item('data-reply="' + id + '"', 'fa-reply', 'Balas') : '') + (m.text ? item('data-copy="' + id + '"', 'fa-copy', 'Salin teks') : '') + (k === 'image' ? item('data-copyimg="' + id + '"', 'fa-image', 'Salin foto') : '')
+      + (c.mine ? item('data-reply="' + id + '"', 'fa-reply', 'Balas') : '') + (canEdit(m) ? item('data-edit="' + id + '"', 'fa-pen', m.text ? 'Edit' : 'Tambah keterangan') : '') + (m.text ? item('data-copy="' + id + '"', 'fa-copy', 'Salin teks') : '') + (k === 'image' ? item('data-copyimg="' + id + '"', 'fa-image', 'Salin foto') : '')
       + item('data-fwd="' + id + '"', 'fa-share', 'Teruskan') + (canPin(c) ? c.pin && c.pin.id === id ? item('data-pin="0"', 'fa-thumbtack', 'Lepas sematan') : item('data-pin="' + id + '"', 'fa-thumbtack', 'Sematkan') : '')
       + (k ? item('data-save="' + id + '"', 'fa-download', 'Unduh') : '') + (seenBy ? '<p><i class="fa-solid fa-check-double"></i><span>' + (seenBy.length ? 'Dibaca ' + esc(seenBy.slice(0, 12).join(', ')) + (seenBy.length > 12 ? ', +' + (seenBy.length - 12) : '') : 'Belum dibaca siapa pun') + '</span></p>' : '')
       + (admin ? item('data-del="' + id + '"', 'fa-trash-can', 'Hapus untuk semua', true) : ''));
@@ -468,7 +530,7 @@
     if (fresh) c.last = { id: m.id, at: m.at, by: m.sys ? 0 : m.by, text: (m.text || label(m.media)).slice(0, 120) };
     if (rooms[m.conv] && rooms[m.conv].ok) merge(m.conv, [m]); else if (m.by === me && pend[m.conv]) pend[m.conv] = pend[m.conv].filter(function (p) { return p.cid !== m.cid; });
     stopTyping(m.conv, m.by); if (cur === m.conv) { paintRoom(); var nn = fresh && node(m); if (nn) nn.classList.add('is-new'); }
-    if (fresh && m.by !== me && !m.sys && c.mine) { if (!seeing(m.conv) || !atEnd) c.unread = (c.unread || 0) + 1; }
+    if (fresh && m.by !== me && !m.sys && c.mine) { if (!seeing(m.conv) || !atEnd) { c.unread = (c.unread || 0) + 1; if (mentionsMe(m.text)) c.ment = (c.ment || 0) + 1; } }
     if (m.by !== me && !m.sys && c.mine && !seeing(m.conv)) notify(c, m);
     if (fresh && m.by === me) c.unread = 0;
     paintDown(); paintList(); seen();
@@ -478,6 +540,13 @@
     if (d.t === 'msg') incoming(d.m);
     else if (d.t === 'conv') sync();
     else if (d.t === 'ty') { var tc = conv(d.c); if (!tc || d.u === me || !tc.members.some(function (x) { return x.id === d.u; })) return; var ts = typing[d.c] = typing[d.c] || {}; if (ts[d.u]) clearTimeout(ts[d.u].t); ts[d.u] = { k: d.k, t: setTimeout(function () { stopTyping(d.c, d.u); }, 5000) }; paintList(); if (cur === d.c) paintHead(); }
+    else if (d.t === 'edit') {
+      var em = d.m, er = rooms[d.c], ex = conv(d.c); if (!em) return;
+      if (er) er.items.forEach(function (i) { if (i.id === em.id) { i.text = em.text; i.ed = em.ed; } if (i.reply && i.reply.id === em.id) i.reply.text = (em.text || label(em.media)).slice(0, 120); });
+      if (ex && ex.last.id === em.id) ex.last.text = (em.text || label(em.media)).slice(0, 120); if (ex && ex.pin && ex.pin.id === em.id) { ex.pin.text = (em.text || label(em.media)).slice(0, 120); if (cur === d.c) paintHead(); }
+      if (editing && editing.id === em.id && editing.conv === d.c) editing.text = em.text;
+      if (cur === d.c) paintRoom(); paintList();
+    }
     else if (d.t === 'react') { var ri = rooms[d.c] && rooms[d.c].items.find(function (i) { return i.id === d.id; }); if (ri) { ri.re = d.re; if (cur === d.c) paintRoom(); } }
     else if (d.t === 'pin') { var pc = conv(d.c); if (pc) { pc.pin = d.pin; if (cur === d.c) paintHead(); } }
     else if (d.t === 'pref') { var fc = conv(d.c); if (fc) { fc[d.k] = d.v; paintList(); if (cur === d.c) paintHead(); } }
@@ -493,7 +562,7 @@
     }
   }
   function notify(c, m) {
-    if (c.mute) return; if (window.KDSound) window.KDSound.play('chat'); popConv = c.id; $('kcPopBy').textContent = c.group ? m.name + ' di ' + c.name : m.name; $('kcPopText').textContent = m.text || label(m.media);
+    var at = mentionsMe(m.text); if (c.mute && !at) return; if (window.KDSound) window.KDSound.play('chat'); popConv = c.id; $('kcPopBy').textContent = (at ? m.name + ' menyebut Anda' : m.name) + (c.group ? ' di ' + c.name : ''); $('kcPopText').textContent = plain(m.text) || label(m.media);
     $('kcPop').hidden = false; clearTimeout(popT); popT = setTimeout(function () { $('kcPop').hidden = true; }, 7000);
   }
 
@@ -548,7 +617,7 @@
 
   /* ---------- lihat foto / putar video ---------- */
   var viewing = 0;
-  function album() { return (view === 'info' ? gallery.slice().reverse() : (rooms[cur] ? rooms[cur].items : [])).filter(function (m) { return !m.del && m.media && kind(m.media) !== 'audio'; }); }
+  function album() { return (view === 'info' ? gallery.slice().reverse() : (rooms[cur] ? rooms[cur].items : [])).filter(function (m) { return !m.del && m.media && visual(m.media); }); }
   function openView(id) {
     var l = album(), i = l.findIndex(function (x) { return x.id === id; }), m = l[i]; if (!m) return; stopVoice();
     viewing = id; var src = esc(m.media.url), v = kind(m.media) === 'video';
@@ -565,10 +634,13 @@
   // Konfirmasi di tengah jendela chat. Percakapan terlanjur berganti (mis. lewat notifikasi) -> batal, supaya tidak mengenai yang lain.
   function sure(text, yes, go) { var at = cur; kdAsk(text, { chat: true, ok: yes, danger: true }).then(function (y) { if (y && cur === at) go(); }); }
   root.addEventListener('click', function (e) {
+    var spo = e.target.closest('.kc-spo'); if (spo && !spo.classList.contains('is-open')) { spo.classList.add('is-open'); return; }
+    var atn = e.target.closest('[data-at]'); if (atn) { pickAt(Number(atn.getAttribute('data-at'))); return; }
+    var atb = e.target.closest('.kc-at[data-dm]'); if (atb && Number(atb.getAttribute('data-dm')) !== me) { closeMenu(); openDm(Number(atb.getAttribute('data-dm'))); return; }
     var b = e.target.closest('button'), sk = e.target.closest('[data-seek]'), inMenu = e.target.closest('#kcMenu');
     if (sk) { var sb = sk.getBoundingClientRect(); playVoice(Number(sk.getAttribute('data-seek')), Math.min(.99, Math.max(0, (e.clientX - sb.left) / sb.width))); return; }
     // HP: ketuk bubble = buka menu (reaksi, balas, salin...), seperti Telegram.
-    var bb = e.target.closest('.kc-b'); if (!b && bb && !e.target.closest('a') && matchMedia('(hover: none)').matches && $('kcMenu').hidden && !String(getSelection())) { msgMenu(Number(bb.getAttribute('data-msg')), e.clientX, e.clientY + 8); return; }
+    var bb = e.target.closest('.kc-b'); if (!b && bb && !e.target.closest('a, .kc-at, .kc-spo') && matchMedia('(hover: none)').matches && $('kcMenu').hidden && !String(getSelection())) { msgMenu(Number(bb.getAttribute('data-msg')), e.clientX, e.clientY + 8); return; }
     if (!b || !(b.hasAttribute('data-more') || b.getAttribute('data-act') === 'more')) closeMenu(); if (!b) return; var g = function (k) { return b.getAttribute('data-' + k); }, r = rooms[cur];
     var msg = function (id) { return r && r.items.find(function (x) { return x.id === Number(id); }); };
     if (g('more')) { var mr = b.getBoundingClientRect(); if ($('kcMenu').hidden) msgMenu(Number(g('more')), mr.left, mr.bottom + 4); else closeMenu(); }
@@ -586,7 +658,8 @@
     else if (g('pick')) { var u = g('pick'); if (picked[u]) delete picked[u]; else picked[u] = 1; paintPick(); }
     else if (g('kc-scope')) { scope = g('kc-scope'); loaded = scope === 'mine' || !!all.length; paintList(); loaded = true; if (scope === 'all') sync(); }
     else if (g('view')) openView(Number(g('view')));
-    else if (g('reply')) { replies[cur] = msg(g('reply')); paintReply(); $('kcText').focus(); }
+    else if (g('reply')) { if (editing) stopEdit(); replies[cur] = msg(g('reply')); paintReply(); $('kcText').focus(); }
+    else if (g('edit')) startEdit(msg(g('edit')));
     else if (g('copy')) navigator.clipboard.writeText(msg(g('copy')).text).then(function () { toast('Pesan disalin'); }, function () { toast('Gagal menyalin.'); });
     else if (g('del')) { var id = Number(g('del')), at = cur; sure('Hapus pesan ini untuk semua orang? Tidak bisa dikembalikan.', 'Hapus', function () { call('chatDeleteMessage', [id], function (x) { toast(x.message); push({ t: 'del', c: at, id: id }); }); }); }
     else if (g('jump')) { $('kcFound').hidden = true; jump(Number(g('jump'))); }
@@ -602,7 +675,7 @@
       case 'info': closeFind(); setView('info'); galleryOf = 0; paintInfo(); break; case 'addmem': openPick('add', cur); break;
       case 'older': atEnd = false; if (r.items.length) loadRoom(cur, r.items[0].id); break; case 'reload': loadRoom(cur); break;
       case 'down': atEnd = true; $('kcMsgs').scrollTop = $('kcMsgs').scrollHeight; seen(); break;
-      case 'noreply': delete replies[cur]; paintReply(); break; case 'attach': $('kcFile').click(); break;
+      case 'noreply': delete replies[cur]; paintReply(); break; case 'noedit': stopEdit(); break; case 'attach': $('kcFile').click(); break;
       case 'emoji': var em = $('kcEmoji'); if (em.hidden) em.innerHTML = (recents().length ? [['Sering dipakai', recents().join(' ')]] : []).concat(EMOJI).map(function (x) { return '<b>' + x[0] + '</b>' + x[1].split(' ').map(function (y) { return '<button type="button" data-emo="' + y + '">' + y + '</button>'; }).join(''); }).join(''); em.hidden = !em.hidden; em.scrollTop = 0; if (atEnd) $('kcMsgs').scrollTop = $('kcMsgs').scrollHeight; break;
       case 'find': if ($('kcFind').hidden) openFind(); else closeFind(); break; case 'nofind': closeFind(); break; case 'norec': stopRec(false); break;
       case 'more': if ($('kcMenu').hidden) { var hr = b.getBoundingClientRect(); convMenu(conv(cur), hr.right - 210, hr.bottom + 4); } else closeMenu(); break;
@@ -629,9 +702,22 @@
   ['touchend', 'touchcancel'].forEach(function (t) { mb.addEventListener(t, function () { if (!sw) return; var w = sw; sw = null; w.n.style.transform = ''; if (t === 'touchend' && w.d < -46) w.n.querySelector('[data-reply]').click(); }); });
   root.addEventListener('submit', function (e) { e.preventDefault(); if (e.target.id === 'kcForm') { if (!rec && !$('kcText').value.trim() && !tray.length) startRec(); else submit(); } else if (e.target.id === 'kcRename') update('rename', $('kcNewName').value, function () { toast('Nama grup berhasil diganti.'); }); });
   root.addEventListener('error', function (e) { var i = e.target; if (i.tagName === 'IMG' && i.hasAttribute('data-media')) { var s = document.createElement('span'); s.className = 'kc-lost'; s.innerHTML = '<i class="fa-regular fa-image"></i> Sudah kedaluwarsa'; i.replaceWith(s); } }, true);
-  $('kcText').addEventListener('input', function () { grow(); saveDraft(); if (this.value.trim()) tellTyping(0); });
+  $('kcText').addEventListener('input', function () { grow(); if (!editing) saveDraft(); paintAt(); if (this.value.trim() && !editing) tellTyping(0); });
   $('kcFindQ').addEventListener('input', function () { clearTimeout(findT); findT = setTimeout(find, 300); });
-  $('kcText').addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches) { e.preventDefault(); submit(); } });
+  $('kcText').addEventListener('keydown', function (e) {
+    if (atq && !$('kcAt').hidden) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); atq.i = (atq.i + (e.key === 'ArrowDown' ? 1 : -1) + atq.l.length) % atq.l.length; paintAt(); return; }
+      if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) { e.preventDefault(); pickAt(atq.l[atq.i].id); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAt(); return; }
+    }
+    var k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (k === 'b' || k === 'i' || k === 'e' || (k === 'x' && e.shiftKey))) { e.preventDefault(); fmtWrap(k === 'b' ? '*' : k === 'i' ? '_' : k === 'e' ? '`' : '~'); return; }
+    // Panah atas di kolom kosong = edit pesan terakhir sendiri (seperti Telegram).
+    if (e.key === 'ArrowUp' && !this.value && !editing && !tray.length) { var r = rooms[cur], last = r && r.items.slice().reverse().find(function (m) { return m.by === me && !m.sys && !m.del; }); if (last && canEdit(last)) { e.preventDefault(); startEdit(last); return; } }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches) { e.preventDefault(); submit(); }
+  });
+  $('kcText').addEventListener('keyup', function (e) { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') paintAt(); });
+  $('kcText').addEventListener('blur', function () { setTimeout(function () { if (document.activeElement !== $('kcText')) closeAt(); }, 150); });
   // Tempel (Ctrl+V) di mana saja selama ruang chat terbuka: gambar/file jadi lampiran, teks masuk kolom pesan.
   // Salinan Excel/Word berisi teks sekaligus gambar -> yang dipakai teksnya; file dari Finder membawa teks berupa nama filenya -> tetap file.
   document.addEventListener('paste', function (e) {
@@ -656,7 +742,7 @@
   $('kcView').addEventListener('click', function (e) { if (e.target === this || e.target.closest('[data-x]') || e.target.id === 'kcViewBody') closeView(); });
   document.addEventListener('keydown', function (e) { if (viewing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { step(e.key === 'ArrowLeft' ? -1 : 1); return; }
     if (e.key !== 'Escape') return; var hit = true;
-    if (viewing) closeView(); else if (!window.KDAssistant.isTab('chat')) hit = false; else if (!$('kcMenu').hidden) closeMenu(); else if (rec) stopRec(false); else if (!$('kcFind').hidden) closeFind(); else if (replies[cur] && view === 'room') { delete replies[cur]; paintReply(); } else hit = false;
+    if (viewing) closeView(); else if (!window.KDAssistant.isTab('chat')) hit = false; else if (atq && $('kcAt') && !$('kcAt').hidden) closeAt(); else if (!$('kcMenu').hidden) closeMenu(); else if (rec) stopRec(false); else if (!$('kcFind').hidden) closeFind(); else if (editing && view === 'room') stopEdit(); else if (replies[cur] && view === 'room') { delete replies[cur]; paintReply(); } else hit = false;
     if (hit) e.stopImmediatePropagation(); }, true);
   $('kcPopX').addEventListener('click', function () { $('kcPop').hidden = true; });
   $('kcPopOpen').addEventListener('click', function () { $('kcPop').hidden = true; scope = 'mine'; window.KDAssistant.openTab('chat'); openRoom(popConv); });
@@ -678,7 +764,7 @@
     sync: function () { sync(); if (cur) loadRoom(cur); },
     shown: function () { paintList(); warmTop(); if (cur) { paintRoom(); seen(); } },
     reset: function () {
-      if (rec) stopRec(false); stopVoice(); closeMenu(); closeFind(); Object.keys(vurl).forEach(function (k) { URL.revokeObjectURL(vurl[k]); }); vurl = {}; typing = {}; marks = {}; warming = {}; older = 0; gallery = []; galleryOf = 0; fwd = 0;
+      if (rec) stopRec(false); stopVoice(); closeMenu(); closeFind(); Object.keys(vurl).forEach(function (k) { URL.revokeObjectURL(vurl[k]); }); vurl = {}; typing = {}; marks = {}; warming = {}; older = 0; gallery = []; galleryOf = 0; fwd = 0; editing = null; closeAt();
       gen++; me = 0; admin = enabled = loaded = listing = listAgain = working = false; users = {}; online = {}; convs = []; all = []; rooms = {}; pend = {}; drafts = {}; replies = {}; tray = []; queue = []; late = []; cur = 0; target = 0; scope = 'mine'; query = ''; busy(false);
       $('kcSearch').value = $('kcText').value = ''; $('kcPop').hidden = true; $('kdaTabChat').hidden = true; closeView(); setView('list'); paintHead(); $('kcMsgs').innerHTML = ''; $('kcList').innerHTML = ''; paintTray(); badge();
     }

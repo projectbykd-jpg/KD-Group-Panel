@@ -64,6 +64,7 @@ const ARG_MAP = {
 	chatRead: ["token", "conv", "upTo"],
 	chatSend: ["token", "conv", "body"],
 	chatSendMany: ["token", "conv", "items"],
+	chatEdit: ["token", "id", "text"],
 	chatUploadStart: ["token", "conv", "mime", "size"],
 	chatOpenDm: ["token", "user"],
 	chatCreateGroup: ["token", "name", "users"],

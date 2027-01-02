@@ -6,7 +6,7 @@ vi.mock("../src/lib/turso", () => ({ getTurso: () => turso.current!.d1, tursoGen
 
 import { adminPruneActivityLog } from "../src/api/admin";
 import { checkLogin } from "../src/api/auth";
-import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatForward, chatGroupUpdate, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPin, chatPref, chatPrune, chatReact, chatRead, chatSearch, chatSend, chatSendMany, chatUploadStart, resetChatFlag } from "../src/api/chat";
+import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatEdit, chatForward, chatGroupUpdate, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPin, chatPref, chatPrune, chatReact, chatRead, chatSearch, chatSend, chatSendMany, chatUploadStart, mentioned, resetChatFlag } from "../src/api/chat";
 import { KB_FAQ, selectKnowledge } from "../src/lib/assistant-kb";
 import { hashPassword } from "../src/lib/crypto";
 import { MEDIA_CHUNK, MediaVault, parseRange, sniff } from "../src/lib/media-vault";
@@ -123,6 +123,44 @@ describe("chat pribadi", () => {
 		expect((await ok(chatMessages(ctx.env, tok.Budi, c, 0))).items).toHaveLength(5); // ditolak utuh, tidak setengah
 	});
 
+	it("edit pesan sendiri: tanda diedit, real-time, ringkasan & balasan ikut berubah; orang lain, pesan lama, dan saat dimatikan ditolak", async () => {
+		const c = (await ok(chatOpenDm(ctx.env, tok.Ani, id.Budi))).id;
+		const a = (await ok(say("Ani", c, "halo slah ketik"))).m;
+		const r = (await ok(say("Budi", c, "apa?", { reply: a.id }))).m;
+		const e = (await ok(chatEdit(ctx.env, tok.Ani, a.id, " halo salah ketik "))).m;
+		expect(e).toMatchObject({ id: a.id, text: "halo salah ketik" });
+		expect(e.ed).toBeGreaterThan(0);
+		expect(pushes.at(-1)!.msg).toMatchObject({ t: "edit", m: { id: a.id, text: "halo salah ketik" } });
+		const items = (await ok(chatMessages(ctx.env, tok.Budi, c, 0))).items;
+		expect(items.find((m: Any) => m.id === r.id).reply.text).toBe("halo salah ketik");
+		expect(await no(chatEdit(ctx.env, tok.Budi, a.id, "bajak"))).toMatch(/Hanya pengirim/);
+		expect(await no(chatEdit(ctx.env, tok.Boss, a.id, "bajak"))).toMatch(/Hanya pengirim/); // admin pun tidak bisa mengubah kata-kata orang
+		expect(await no(chatEdit(ctx.env, tok.Ani, a.id, "  "))).toMatch(/kosong/);
+		const last = (await ok(say("Ani", c, "terakhir"))).m;
+		await ok(chatEdit(ctx.env, tok.Ani, last.id, "terakhir (revisi)"));
+		expect((await list("Budi")).convs[0].last.text).toBe("terakhir (revisi)");
+		turso.current!.raw.prepare(`UPDATE chat_msg SET at = ? WHERE id = ?`).run(Date.now() - 49 * 3600e3, a.id);
+		expect(await no(chatEdit(ctx.env, tok.Ani, a.id, "telat"))).toMatch(/sampai 48 jam/);
+		setSys("sys_chat_edit_hours", 0);
+		expect(await no(chatEdit(ctx.env, tok.Ani, last.id, "x"))).toMatch(/dimatikan/);
+		await ok(chatDeleteMessage(ctx.env, tok.Boss, last.id));
+		expect(turso.current!.raw.prepare(`SELECT COUNT(*) AS n FROM chat_edit WHERE msg_id = ?`).get(last.id)).toMatchObject({ n: 0 });
+	});
+
+	it("@sebut: nama persis (boleh berspasi), bukan potongan nama/email; tanda sebutan belum dibaca di daftar", async () => {
+		const ppl = [{ id: 1, name: "Ani" }, { id: 2, name: "Ani Dua" }, { id: 3, name: "Budi" }];
+		expect(mentioned("tolong @ani dua cek, @Budi juga", ppl).sort()).toEqual([2, 3]);
+		expect(mentioned("@Ani, lalu @Ani Dua", ppl).sort()).toEqual([1, 2]);
+		expect(mentioned("email budi@budi.com dan @Budiman", ppl)).toEqual([]);
+		const g = (await ok(chatCreateGroup(ctx.env, tok.Ani, "Tim", [id.Budi, id.Cici]))).id;
+		await ok(chatPref(ctx.env, tok.Budi, g, "mute", true));
+		await ok(say("Ani", g, "@budi tolong cek"));
+		await ok(say("Ani", g, "biasa saja"));
+		const b = (await list("Budi")).convs.find((x: Any) => x.id === g);
+		expect(b).toMatchObject({ unread: 2, ment: 1, mute: true });
+		expect((await list("Cici")).convs.find((x: Any) => x.id === g).ment).toBe(0);
+	});
+
 	it("riwayat panjang dimuat per halaman tanpa celah", async () => {
 		setSys("sys_chat_per_min", 200);
 		const c = (await ok(chatOpenDm(ctx.env, tok.Ani, id.Budi))).id;
@@ -217,6 +255,32 @@ describe("foto & video", () => {
 		expect((vaultDb.prepare(`SELECT COUNT(*) AS n FROM chunk`).get() as Any).n).toBe(0);
 	});
 
+	it("dokumen: PDF/Excel/CSV asli diterima & selalu diunduh dengan nama aslinya; isi palsu & terlalu besar ditolak", async () => {
+		(globalThis as Any).FixedLengthStream ??= class extends TransformStream { constructor() { super(); } }; // bawaan Workers, tidak ada di Node
+		const c = await dm(), enc = (t: string) => new TextEncoder().encode(t);
+		const send = async (mime: string, bytes: Uint8Array, name: string) => {
+			const u = await ok(chatUploadStart(ctx.env, tok.Ani, c, mime, bytes.length));
+			const r = await put(u.url, 0, bytes);
+			if (r.status !== 200) return r.status;
+			return (await ok(say("Ani", c, "", { media: { id: u.id, name, w: 99 } }))).m;
+		};
+		const pdf = await send("application/pdf", enc("%PDF-1.7\n1 0 obj\n"), 'Laporan "Okt"/2026.pdf');
+		expect(pdf.media).toMatchObject({ mime: "application/pdf", name: "Laporan _Okt_2026.pdf", w: 0 });
+		const res = await chatMediaRequest(new Request("https://p" + pdf.media.url), ctx.env);
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-disposition")).toContain("attachment"); // tidak pernah dibuka di halaman panel
+		expect(res.headers.get("content-disposition")).toContain("Laporan%20_Okt_2026.pdf");
+		const xlsx = await send("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", new Uint8Array([0x50, 0x4b, 3, 4, 20, 0, 0, 0]), "rekap.xlsx");
+		expect(xlsx.media.mime).toMatch(/spreadsheet/);
+		expect((await send("text/csv", enc("tanggal,omset\n2026-10-01,100\n"), "a.csv")).media.name).toBe("a.csv");
+		expect(await send("application/pdf", PNG, "palsu.pdf")).toBe(415); // foto diganti nama jadi .pdf
+		expect(await send("text/plain", new Uint8Array([0x4d, 0x5a, 0, 0, 3, 0]), "virus.txt")).toBe(415); // program diganti nama jadi .txt
+		expect(await no(chatUploadStart(ctx.env, tok.Ani, c, "application/pdf", 21 * 1048576))).toMatch(/Dokumen terlalu besar \(maksimal 20 MB\)/);
+		expect(await no(chatUploadStart(ctx.env, tok.Ani, c, "application/x-msdownload", 10))).toMatch(/tidak didukung/);
+		expect((await list("Budi")).convs[0].last.text).toBe("📄 a.csv");
+		expect((await ok(chatSearch(ctx.env, tok.Budi, c, "", "media"))).items).toEqual([]); // galeri foto & video tidak memuat dokumen
+	});
+
 	it("penyimpanan penuh: yang paling lama dibuang; lewat masa simpan dibuang harian", async () => {
 		const c = await dm();
 		setSys("sys_chat_storage_mb", 200);
@@ -248,6 +312,8 @@ describe("Asisten KD paham KD Chat", () => {
 	it.each([
 		["gimana cara chat pribadi sama operator lain", "kd-chat-mulai"], ["cara bikin grup chat", "kd-chat-grup"], ["video saya tidak bisa diputar di chat", "kd-chat-foto-video"],
 		["admin bisa baca chat pribadi ga", "kd-chat-hapus"], ["bisa copy paste gambar di chat ga", "kd-chat-salin-tempel"], ["bulatan chat mau diperbesar", "gelembung-ukuran"], ["tab chat tidak ada di saya", "kd-chat-masalah"],
+		["saya salah ketik di chat bisa diubah ga", "kd-chat-edit"], ["kenapa tombol edit hilang", "kd-chat-edit"], ["cara mention teman di grup", "kd-chat-sebut"], ["cara bikin huruf tebal di chat", "kd-chat-format"],
+		["bisa kirim pdf di chat?", "kd-chat-dokumen"], ["muncul isi file tidak sesuai jenisnya", "kd-chat-dokumen"], ["spoiler itu apa", "kd-chat-format"],
 	])("%s", (q, faq) => expect(selectKnowledge(q)).toContain(KB_FAQ.find((f) => f.id === faq)!.a));
 });
 
