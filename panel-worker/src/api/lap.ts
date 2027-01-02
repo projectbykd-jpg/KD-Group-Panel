@@ -10,7 +10,7 @@ import { logActivity } from "../lib/activity";
 import { tsNow, tsPlusMinutes } from "../lib/time";
 import { getTurso } from "../lib/turso"; // tabel lap_* ada di Turso, bukan D1
 import { rawJson } from "../lib/respond";
-import { cookieHeader, getProxy, getSessions, lapProxyUsesSite, parsePhpSessId, saveLapProxySites, siteBrand } from "../lib/auto-input";
+import { adminUserAgent, cookieHeader, getProxy, getSessions, lapProxyUsesSite, parsePhpSessId, saveLapProxySites, siteBrand } from "../lib/auto-input";
 import type { UserProfile } from "../lib/db";
 import {
 	LapCreds,
@@ -1141,14 +1141,18 @@ export async function lapJobStart(env: Env, jobId: string, key: string) {
 	// Mozart (Playwright) TIDAK memakai proxy (SOCKS5+auth tak didukung Chromium) -> selalu null.
 	const px = kind === "mozart" ? null : await getProxy(env, row.username).catch(() => null);
 	const proxy = px && lapProxyUsesSite(px, String(p.website || "")) ? { scheme: px.scheme, host: px.host, port: px.port, user: px.user, pass: px.pass } : null;
+	// User-Agent disamakan dengan "Versi Chrome" (Admin > Pengaturan Sistem): supaya request runner ke admin memakai
+	// identitas Chrome yang SAMA dengan saat user login -> admin website yang mengikat sesi ke User-Agent tidak menendang
+	// sesi (logout). Runner lama yang belum membaca `ua` mengabaikannya (kompatibel mundur).
+	const ua = adminUserAgent(await getSys(env, "sys_admin_chrome_ver"));
 	return {
 		success: true,
 		creds:
 			kind === "mozart"
-				? { linkMozart: c.linkMozart, cookieMozart: c.cookieMozart }
+				? { linkMozart: c.linkMozart, cookieMozart: c.cookieMozart, ua }
 				: site
-					? { linkAdmin: site.linkAdmin, cookieAdmin: site.cookieAdmin, proxy }
-					: { linkAdmin: c.linkAdmin, cookieAdmin: c.cookieAdmin, proxy },
+					? { linkAdmin: site.linkAdmin, cookieAdmin: site.cookieAdmin, proxy, ua }
+					: { linkAdmin: c.linkAdmin, cookieAdmin: c.cookieAdmin, proxy, ua },
 		params: { kind, startDate: p.startDate, endDate: p.endDate },
 	};
 }
