@@ -5,7 +5,7 @@
 import { requireSession, type Session } from "./auth";
 import { photoIcon } from "./photo";
 import { CHAT_AUDIT, logActivity } from "../lib/activity";
-import { onlineUsers, pushUsers } from "../lib/hub";
+import { onlineUsers, pushUsers, pushUsersMany } from "../lib/hub";
 import { MEDIA_CHUNK, MEDIA_TYPES } from "../lib/media-vault";
 import { getSys } from "../lib/settings";
 import { sharedOnce } from "../lib/shared-once";
@@ -149,21 +149,35 @@ const MSG_SQL = `SELECT m.*, r.by_name AS r_name, r.text AS r_text, r.media AS r
 	(SELECT f.name FROM chat_fwd f WHERE f.msg_id = m.id) AS fwd, (SELECT group_concat(x.uid || ':' || x.e) FROM chat_react x WHERE x.msg_id = m.id) AS re
 	FROM chat_msg m LEFT JOIN chat_msg r ON r.id = m.reply_to AND r.conv_id = m.conv_id`;
 
-/** Simpan pesan + perbarui ringkasan percakapan, lalu kirim real-time ke anggota. */
-async function post(env: Env, by: { uid: number; username: string }, conv: number, uids: number[], p: { text: string; media?: Media; reply?: number; cid?: string; sys?: boolean; fwd?: string }) {
-	const db = getTurso(env), now = Date.now(), cid = p.cid ?? crypto.randomUUID();
-	await db.prepare(`INSERT OR IGNORE INTO chat_msg (conv_id, by_id, by_name, at, kind, text, media, reply_to, cid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-		.bind(conv, by.uid, by.username, now, p.sys ? "sys" : "msg", p.text, p.media ? JSON.stringify(p.media) : "", p.reply ?? 0, cid).run();
-	if (p.fwd) await db.prepare(`INSERT OR IGNORE INTO chat_fwd (msg_id, name) SELECT id, ? FROM chat_msg WHERE by_id = ? AND cid = ?`).bind(p.fwd, by.uid, cid).run();
-	const row = (await db.prepare(`${MSG_SQL} WHERE m.by_id = ? AND m.cid = ?`).bind(by.uid, cid).first<MsgRow>())!;
-	const label = p.text || (p.media ? mediaLabel(p.media.mime) : "");
-	await db.batch([
-		db.prepare(`UPDATE chat_conv SET last_id = ?, last_at = ?, last_by = ?, last_text = ? WHERE id = ? AND last_id < ?`).bind(Number(row.id), now, p.sys ? 0 : by.uid, label.slice(0, 120), conv, Number(row.id)),
-		db.prepare(`UPDATE chat_member SET last_read = MAX(last_read, ?) WHERE conv_id = ? AND uid = ?`).bind(Number(row.id), conv, by.uid),
-	] as never);
-	const m = await toMsg(env, row);
-	await pushUsers(env, uids, { t: "msg", m });
-	return m;
+type NewMsg = { text: string; media?: Media; reply?: number; cid?: string; sys?: boolean; fwd?: string };
+/** Simpan beberapa pesan (urut) + perbarui ringkasan percakapan dalam SATU perjalanan ke database (satu transaksi),
+ *  lalu kirim real-time ke anggota (daftar sesi dibaca sekali untuk semua pesan). */
+async function postMany(env: Env, by: { uid: number; username: string }, conv: number, uids: number[], list: NewMsg[]) {
+	const db = getTurso(env), now = Date.now();
+	const items = list.map((p) => ({ ...p, cid: p.cid ?? crypto.randomUUID() }));
+	const last = items[items.length - 1];
+	const label = last.text || (last.media ? mediaLabel(last.media.mime) : "");
+	const lastId = `(SELECT id FROM chat_msg WHERE by_id = ? AND cid = ?)`;
+	const stmts = [];
+	for (const p of items) {
+		stmts.push(db.prepare(`INSERT OR IGNORE INTO chat_msg (conv_id, by_id, by_name, at, kind, text, media, reply_to, cid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			.bind(conv, by.uid, by.username, now, p.sys ? "sys" : "msg", p.text, p.media ? JSON.stringify(p.media) : "", p.reply ?? 0, p.cid));
+		if (p.fwd) stmts.push(db.prepare(`INSERT OR IGNORE INTO chat_fwd (msg_id, name) SELECT id, ? FROM chat_msg WHERE by_id = ? AND cid = ?`).bind(p.fwd, by.uid, p.cid));
+	}
+	stmts.push(
+		db.prepare(`UPDATE chat_conv SET last_id = ${lastId}, last_at = ?, last_by = ?, last_text = ? WHERE id = ? AND last_id < ${lastId}`)
+			.bind(by.uid, last.cid, now, last.sys ? 0 : by.uid, label.slice(0, 120), conv, by.uid, last.cid),
+		db.prepare(`UPDATE chat_member SET last_read = MAX(last_read, ${lastId}) WHERE conv_id = ? AND uid = ?`).bind(by.uid, last.cid, conv, by.uid),
+		db.prepare(`${MSG_SQL} WHERE m.by_id = ? AND m.cid IN (SELECT value FROM json_each(?)) ORDER BY m.id`).bind(by.uid, JSON.stringify(items.map((p) => p.cid))),
+	);
+	const res = await db.batch<MsgRow>(stmts as never);
+	const rows = res[res.length - 1].results ?? [];
+	const ms = await Promise.all(rows.map((r) => toMsg(env, r)));
+	await pushUsersMany(env, uids, ms.map((m) => ({ t: "msg", m })));
+	return ms;
+}
+async function post(env: Env, by: { uid: number; username: string }, conv: number, uids: number[], p: NewMsg) {
+	return (await postMany(env, by, conv, uids, [p]))[0];
 }
 
 type PinRow = { conv_id: number; id: number; by_name: string; text: string; media: string };
@@ -265,34 +279,75 @@ async function announce(env: Env, s: { uid: number; username: string }, c: { id:
 	}
 }
 
-export async function chatSend(env: Env, token: string, conv: unknown, body: unknown, bg: Bg = () => {}) {
+type SendItem = { text?: unknown; cid?: unknown; reply?: unknown; media?: { id?: unknown; w?: unknown; h?: unknown; dur?: unknown; wave?: unknown } };
+const SEND_MAX = 20;
+
+/** Kirim satu atau beberapa pesan (berurutan) ke satu percakapan. Pesan yang diketik beruntun dikirim panel sekaligus:
+ *  pemeriksaan (akses, anggota, pesan ganda, batas per menit) jalan PARALEL, lalu simpan dalam satu perjalanan database. */
+async function sendItems(env: Env, token: string, conv: unknown, list: SendItem[], bg: Bg) {
 	const s = await open(env, token);
-	const b = (body ?? {}) as { text?: unknown; cid?: unknown; reply?: unknown; media?: { id?: unknown; w?: unknown; h?: unknown; dur?: unknown; wave?: unknown } };
-	const { c, me, uids } = await access(env, s, conv);
+	if (!list.length || list.length > SEND_MAX) return fail(`Kirim 1 sampai ${SEND_MAX} pesan sekaligus.`);
+	const cids = list.map((b) => String(b.cid ?? ""));
+	if (cids.some((c) => !/^[\w-]{8,40}$/.test(c)) || new Set(cids).size !== cids.length) return fail("Pesan tidak valid. Muat ulang panel.");
+	const db = getTurso(env), id = num(conv);
+	const [c, members, dups, recent, max, perMin] = await Promise.all([
+		db.prepare(`SELECT * FROM chat_conv WHERE id = ?`).bind(id).first<Conv>(),
+		membersOf(env, [id]),
+		db.prepare(`${MSG_SQL} WHERE m.by_id = ? AND m.cid IN (SELECT value FROM json_each(?))`).bind(s.uid, JSON.stringify(cids)).all<MsgRow>(),
+		db.prepare(`SELECT COUNT(*) AS n FROM chat_msg WHERE by_id = ? AND at > ?`).bind(s.uid, Date.now() - 60000).first<{ n: number }>(),
+		getSys(env, "sys_chat_max_len"),
+		getSys(env, "sys_chat_per_min"),
+	]);
+	const me = members.find((m) => m.uid === s.uid);
+	if (!c || (!me && !s.admin)) throw new Error("Percakapan tidak ditemukan.");
 	if (!me) return fail("Anda bukan anggota percakapan ini (admin hanya bisa melihat & menghapus).");
-	const db = getTurso(env), cid = String(b.cid ?? "");
-	if (!/^[\w-]{8,40}$/.test(cid)) return fail("Pesan tidak valid. Muat ulang panel.");
+	const uids = members.map((m) => m.uid), cv = { ...c, id: Number(c.id) };
 	// Kirim ulang setelah jaringan putus: pesan yang sama tidak tersimpan dua kali.
-	const dup = await db.prepare(`${MSG_SQL} WHERE m.by_id = ? AND m.cid = ?`).bind(s.uid, cid).first<MsgRow>();
-	if (dup) return { success: true, m: await toMsg(env, dup) };
-	const text = String(b.text ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ").trim();
-	const max = await getSys(env, "sys_chat_max_len");
-	if (text.length > max) return fail(`Pesan terlalu panjang (${text.length} huruf, maksimal ${max}).`);
-	if (!text && !b.media) return fail("Pesan masih kosong.");
-	const why = await blocked(env, s.uid, c, uids);
-	if (why) return fail(why);
-	let media: Media | undefined;
-	if (b.media) {
-		const id = String(b.media.id ?? "");
-		if (!/^[0-9a-f]{32}$/.test(id)) return fail("Foto/video tidak valid.");
-		const f = (await (await vault(env, `/finish?id=${id}&conv=${c.id}`, { method: "POST" })).json()) as { ok: boolean; mime: string; size: number; thumb: boolean };
-		if (!f.ok) return fail("Unggahan foto/video belum lengkap. Kirim ulang.");
-		media = { id, mime: f.mime, size: f.size, thumb: f.thumb, w: Math.min(20000, num(b.media.w)), h: Math.min(20000, num(b.media.h)), dur: Math.min(86400, num(b.media.dur)) };
-		if (f.mime.startsWith("audio/") && /^[0-9a-f]{8,64}$/.test(String(b.media.wave ?? ""))) media.wave = String(b.media.wave);
+	const had = new Map((dups.results ?? []).map((r) => [String(r.cid), r]));
+	const fresh: NewMsg[] = [];
+	for (const b of list) {
+		const cid = String(b.cid);
+		if (had.has(cid)) continue;
+		const text = String(b.text ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ").trim();
+		if (text.length > max) return fail(`Pesan terlalu panjang (${text.length} huruf, maksimal ${max}).`);
+		if (!text && !b.media) return fail("Pesan masih kosong.");
+		let media: Media | undefined;
+		if (b.media) {
+			const mid = String(b.media.id ?? "");
+			if (!/^[0-9a-f]{32}$/.test(mid)) return fail("Foto/video tidak valid.");
+			const f = (await (await vault(env, `/finish?id=${mid}&conv=${cv.id}`, { method: "POST" })).json()) as { ok: boolean; mime: string; size: number; thumb: boolean };
+			if (!f.ok) return fail("Unggahan foto/video belum lengkap. Kirim ulang.");
+			media = { id: mid, mime: f.mime, size: f.size, thumb: f.thumb, w: Math.min(20000, num(b.media.w)), h: Math.min(20000, num(b.media.h)), dur: Math.min(86400, num(b.media.dur)) };
+			if (f.mime.startsWith("audio/") && /^[0-9a-f]{8,64}$/.test(String(b.media.wave ?? ""))) media.wave = String(b.media.wave);
+		}
+		fresh.push({ text, media, reply: num(b.reply), cid });
 	}
-	const m = await post(env, s, c.id, uids, { text, media, reply: num(b.reply), cid });
-	bg(announce(env, s, c, uids, text || mediaLabel(media?.mime)));
-	return { success: true, m };
+	if (fresh.length) {
+		if (cv.kind === "dm") {
+			const other = uids.find((x) => x !== s.uid);
+			const u = other ? await env.DB.prepare(`SELECT status FROM users WHERE id = ?`).bind(other).first<{ status: string }>() : null;
+			if (u?.status !== "AKTIF") return fail("Akun ini sudah tidak aktif, pesan tidak bisa dikirim.");
+		}
+		if (Number(recent?.n) + fresh.length > perMin) return fail("Terlalu banyak pesan dalam satu menit. Tunggu sebentar lalu coba lagi.");
+	}
+	const saved = fresh.length ? await postMany(env, s, cv.id, uids, fresh) : [];
+	const byCid = new Map(saved.map((m) => [m.cid, m]));
+	const out = await Promise.all(cids.map(async (cid) => byCid.get(cid) ?? (had.get(cid) ? toMsg(env, had.get(cid)!) : null)));
+	if (saved.length) {
+		const lastM = saved[saved.length - 1];
+		bg(announce(env, s, cv, uids, saved.length > 1 ? `${saved.length} pesan baru · ${lastM.text || mediaLabel(lastM.media?.mime)}`.slice(0, 200) : lastM.text || mediaLabel(lastM.media?.mime)));
+	}
+	return { success: true, items: out.filter(Boolean) };
+}
+
+export async function chatSend(env: Env, token: string, conv: unknown, body: unknown, bg: Bg = () => {}) {
+	const r = await sendItems(env, token, conv, [(body ?? {}) as SendItem], bg);
+	return "items" in r && r.items ? { success: true, m: r.items[0] } : r;
+}
+
+/** Beberapa pesan teks yang diketik beruntun -> satu permintaan (urutan dijaga). */
+export async function chatSendMany(env: Env, token: string, conv: unknown, items: unknown, bg: Bg = () => {}) {
+	return sendItems(env, token, conv, Array.isArray(items) ? (items as SendItem[]) : [], bg);
 }
 
 /** Teruskan satu pesan ke beberapa percakapan. Foto/video disalin, jadi menghapus yang asli tidak merusak terusannya (dan sebaliknya). */

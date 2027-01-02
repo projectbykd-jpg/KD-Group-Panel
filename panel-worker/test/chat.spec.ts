@@ -6,7 +6,7 @@ vi.mock("../src/lib/turso", () => ({ getTurso: () => turso.current!.d1, tursoGen
 
 import { adminPruneActivityLog } from "../src/api/admin";
 import { checkLogin } from "../src/api/auth";
-import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatForward, chatGroupUpdate, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPin, chatPref, chatPrune, chatReact, chatRead, chatSearch, chatSend, chatUploadStart, resetChatFlag } from "../src/api/chat";
+import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatForward, chatGroupUpdate, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPin, chatPref, chatPrune, chatReact, chatRead, chatSearch, chatSend, chatSendMany, chatUploadStart, resetChatFlag } from "../src/api/chat";
 import { KB_FAQ, selectKnowledge } from "../src/lib/assistant-kb";
 import { hashPassword } from "../src/lib/crypto";
 import { MEDIA_CHUNK, MediaVault, parseRange, sniff } from "../src/lib/media-vault";
@@ -99,6 +99,28 @@ describe("chat pribadi", () => {
 		setSys("sys_chat_per_min", 5);
 		for (let i = 0; i < 4; i++) await ok(say("Ani", c, "p" + i));
 		expect(await no(say("Ani", c, "lagi"))).toMatch(/Terlalu banyak/);
+	});
+
+	it("pesan beruntun dikirim sekaligus: urutan terjaga, satu perjalanan simpan, kirim ulang tidak dobel, batas per menit dihitung semua", async () => {
+		const c = (await ok(chatOpenDm(ctx.env, tok.Ani, id.Budi))).id;
+		const items = ["p1", "p2", "pp", "p4"].map((text, i) => ({ text, cid: "beruntun-" + i }));
+		const r = await ok(chatSendMany(ctx.env, tok.Ani, c, items));
+		expect(r.items.map((m: Any) => m.text)).toEqual(["p1", "p2", "pp", "p4"]);
+		expect(r.items.map((m: Any) => m.id)).toEqual([...r.items.map((m: Any) => m.id)].sort((a: number, b: number) => a - b));
+		expect(pushes.filter((p) => p.msg.t === "msg").map((p) => p.msg.m!.text)).toEqual(["p1", "p2", "pp", "p4"]); // real-time ke penerima, urut
+		const conv = (await list("Budi")).convs[0];
+		expect(conv).toMatchObject({ unread: 4, last: { text: "p4" } });
+		expect((await list("Ani")).convs[0].members.find((x: Any) => x.id === id.Ani).read).toBe(r.items[3].id);
+		// jaringan putus lalu dikirim ulang: tidak dobel, pesan baru di ujung tetap masuk
+		const again = await ok(chatSendMany(ctx.env, tok.Ani, c, [...items.slice(2), { text: "p5", cid: "beruntun-5" }]));
+		expect(again.items.map((m: Any) => m.text)).toEqual(["pp", "p4", "p5"]);
+		expect((await ok(chatMessages(ctx.env, tok.Budi, c, 0))).items.map((m: Any) => m.text)).toEqual(["p1", "p2", "pp", "p4", "p5"]);
+		expect(await no(chatSendMany(ctx.env, tok.Cici, c, [{ text: "x", cid: "bukan-anggota-1" }]))).toBe("Percakapan tidak ditemukan.");
+		expect(await no(chatSendMany(ctx.env, tok.Ani, c, [{ text: "x", cid: "cid-kembar-1" }, { text: "y", cid: "cid-kembar-1" }]))).toMatch(/tidak valid/);
+		expect(await no(chatSendMany(ctx.env, tok.Ani, c, []))).toMatch(/1 sampai 20/);
+		setSys("sys_chat_per_min", 8);
+		expect(await no(chatSendMany(ctx.env, tok.Ani, c, ["a", "b", "c", "d"].map((text, i) => ({ text, cid: "batas-menit-" + i }))))).toMatch(/Terlalu banyak/);
+		expect((await ok(chatMessages(ctx.env, tok.Budi, c, 0))).items).toHaveLength(5); // ditolak utuh, tidak setengah
 	});
 
 	it("riwayat panjang dimuat per halaman tanpa celah", async () => {

@@ -159,14 +159,15 @@ class TDB {
 	prepare(sql: string): TStmt {
 		return new TStmt(this.env, sql);
 	}
-	async batch(stmts: TStmt[]): Promise<{ success: true; meta: { changes: number; last_row_id: number } }[]> {
+	/** Satu perjalanan ke Turso, dalam satu transaksi. `results` = baris hasil (untuk SELECT di dalam batch), sama seperti D1. */
+	async batch<T = Record<string, unknown>>(stmts: TStmt[]): Promise<{ success: true; results: T[]; meta: { changes: number; last_row_id: number } }[]> {
 		const rs = await onTarget(this.env, stmts.map((x) => x.sql), (c) =>
 			c.batch(
 				stmts.map((s) => ({ sql: s.sql, args: clean(s.args) })),
 				"write",
 			),
 		);
-		return rs.map((r) => ({ success: true as const, meta: { changes: r.rowsAffected ?? 0, last_row_id: Number(r.lastInsertRowid ?? 0) } }));
+		return rs.map((r) => ({ success: true as const, results: (r.rows ?? []) as unknown as T[], meta: { changes: r.rowsAffected ?? 0, last_row_id: Number(r.lastInsertRowid ?? 0) } }));
 	}
 }
 

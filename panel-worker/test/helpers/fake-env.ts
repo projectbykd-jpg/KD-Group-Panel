@@ -14,6 +14,9 @@ class FakeStatement {
 		private db: DatabaseSync,
 		private sql: string,
 	) {}
+	get sqlText() {
+		return this.sql;
+	}
 	bind(...values: unknown[]) {
 		this.params = values.map((v) => {
 			if (v === undefined) throw new Error("D1_TYPE_ERROR: undefined bind value");
@@ -41,7 +44,12 @@ export function fakeD1(migrations: string[] = MIGRATIONS) {
 	for (const f of migrations) db.exec(readFileSync(MIGRATION_DIR + f, "utf8"));
 	const d1 = {
 		prepare: (sql: string) => new FakeStatement(db, sql),
-		batch: async (stmts: FakeStatement[]) => Promise.all(stmts.map((s) => s.run())),
+		// seperti D1/Turso: berurutan; SELECT di dalam batch mengembalikan barisnya di `results`
+		batch: async (stmts: FakeStatement[]) => {
+			const out = [];
+			for (const s of stmts) out.push(/^\s*(select|with)\b/i.test(s.sqlText) ? await s.all() : { ...(await s.run()), results: [] });
+			return out;
+		},
 		exec: async (sql: string) => db.exec(sql),
 	};
 	return { d1, raw: db };
