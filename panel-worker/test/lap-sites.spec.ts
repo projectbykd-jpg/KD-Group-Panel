@@ -90,10 +90,12 @@ describe("Lap Admin otomatis untuk setiap website akun", () => {
 		expect(dispatched.map((d) => d.queue_key)).toHaveLength(2);
 		const [hugo, fola] = r.jobs;
 		const key = (id: string) => params(id).key as string;
-		const sh = (await lapJobStart(env, hugo.jobId, key(hugo.jobId))) as { creds: { linkAdmin: string; cookieAdmin: string; proxy: unknown } };
-		expect(sh.creds).toEqual({ linkAdmin: "https://ag.suksesbogil.com", cookieAdmin: "PHPSESSID=hugoauto00000000aaaa", proxy: null });
-		const sf = (await lapJobStart(env, fola.jobId, key(fola.jobId))) as { creds: { linkAdmin: string; cookieAdmin: string; proxy: unknown } };
-		expect(sf.creds).toEqual({ linkAdmin: "https://agwl12.suksesbogil.com", cookieAdmin: "PHPSESSID=folaset0000000000bbbb", proxy: null });
+		// UA = adminUserAgent(sys_admin_chrome_ver) default 128: runner memakai versi Chrome yang diatur panel.
+		const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36";
+		const sh = (await lapJobStart(env, hugo.jobId, key(hugo.jobId))) as { creds: { linkAdmin: string; cookieAdmin: string; proxy: unknown; ua: string } };
+		expect(sh.creds).toEqual({ linkAdmin: "https://ag.suksesbogil.com", cookieAdmin: "PHPSESSID=hugoauto00000000aaaa", proxy: null, ua: UA });
+		const sf = (await lapJobStart(env, fola.jobId, key(fola.jobId))) as { creds: { linkAdmin: string; cookieAdmin: string; proxy: unknown; ua: string } };
+		expect(sf.creds).toEqual({ linkAdmin: "https://agwl12.suksesbogil.com", cookieAdmin: "PHPSESSID=folaset0000000000bbbb", proxy: null, ua: UA });
 		// klik lagi selama masih berjalan -> tidak memicu job ganda per website
 		await lapRunAdmin(env, tok, "2026-10-24", "2026-10-24");
 		expect(dispatched).toHaveLength(2);
