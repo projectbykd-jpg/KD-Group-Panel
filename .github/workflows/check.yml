@@ -11,6 +11,10 @@ on:
       - ".github/workflows/check.yml"
   workflow_dispatch:
 
+# Izin token GitHub seminimal mungkin (repo publik): hanya membaca kode.
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest

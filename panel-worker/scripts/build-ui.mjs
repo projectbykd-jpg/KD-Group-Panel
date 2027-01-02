@@ -78,6 +78,7 @@ const ARG_MAP = {
 	adminDeleteUser: ["token", "targetUsername"],
 	adminResetUserLock: ["token", "targetUsername"],
 	adminListActiveSessions: ["token"],
+	adminRevokeSessions: ["token", "target"],
 	setMaintenance: ["token", "enabled", "message"],
 	getClosedMenus: ["token"],
 	setClosedMenus: ["token", "menus", "message", "until"],
@@ -474,7 +475,18 @@ copyFileSync(resolve(root, "node_modules/animejs/lib/anime.min.js"), resolve(out
 // Cache aset statis (dulu: validasi ulang tiap kunjungan). Logo/ikon jarang berubah -> 1 hari; skrip bot Live Chat selalu segar.
 writeFileSync(
 	resolve(outDir, "_headers"),
-	["/vendor/*", "  Cache-Control: public, max-age=2592000, immutable", "/*.svg", "  Cache-Control: public, max-age=86400", "/logo.png", "  Cache-Control: public, max-age=86400", "/favicon.png", "  Cache-Control: public, max-age=86400", "/app-*.png", "  Cache-Control: public, max-age=86400", "/sw.js", "  Cache-Control: no-cache", "/version.json", "  Cache-Control: no-store", "/daylivechat-autobot.js", "  Cache-Control: no-cache", "/backup-tools.js", "  Cache-Control: no-cache", ""].join("\n"),
+	[
+		// Header keamanan semua halaman/aset: panel tidak boleh dimuat di dalam frame situs lain (clickjacking), tipe file tidak
+		// ditebak browser, alamat panel tidak bocor ke situs lain lewat Referer, HTTPS dipaksa, kamera/lokasi/pembayaran mati
+		// (mikrofon hanya untuk pesan suara KD Chat).
+		"/*",
+		"  X-Frame-Options: DENY",
+		"  Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
+		"  X-Content-Type-Options: nosniff",
+		"  Referrer-Policy: strict-origin-when-cross-origin",
+		"  Strict-Transport-Security: max-age=31536000",
+		"  Permissions-Policy: camera=(), geolocation=(), payment=(), usb=(), microphone=(self)",
+		"/vendor/*", "  Cache-Control: public, max-age=2592000, immutable", "/*.svg", "  Cache-Control: public, max-age=86400", "/logo.png", "  Cache-Control: public, max-age=86400", "/favicon.png", "  Cache-Control: public, max-age=86400", "/app-*.png", "  Cache-Control: public, max-age=86400", "/sw.js", "  Cache-Control: no-cache", "/version.json", "  Cache-Control: no-store", "/daylivechat-autobot.js", "  Cache-Control: no-cache", "/backup-tools.js", "  Cache-Control: no-cache", ""].join("\n"),
 	"utf8",
 );
 // Bot Live Chat untuk BOOKMARKLET (tanpa Tampermonkey, tanpa file di laptop): kode yang sama dengan userscript,

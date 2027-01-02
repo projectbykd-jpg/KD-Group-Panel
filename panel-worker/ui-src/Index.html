@@ -1055,16 +1055,16 @@
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
                 <div class="font-extrabold text-emerald-200"><i class="fa-solid fa-users-viewfinder mr-2"></i>Sesi Login Aktif</div>
-                <div class="text-xs text-slate-400 mt-1">User yang sedang punya sesi aktif. Website milik akun inilah yang ikut auto posting prediksi (kolom <b>Auto Post</b>).</div>
+                <div class="text-xs text-slate-400 mt-1">User yang sedang punya sesi aktif. Website milik akun inilah yang ikut auto posting prediksi (kolom <b>Auto Post</b>). Kolom <b>Perangkat Terakhir</b> = browser, IP, negara &amp; penyedia internet terakhir yang memakai akun itu — yang tidak Anda kenali: tekan <b>Keluarkan</b>, lalu reset password akunnya.</div>
                 <div id="activeSessionsMeta" class="text-[10px] text-slate-500 mt-2">Memuat sesi aktif...</div>
               </div>
-              <button onclick="loadActiveSessions()" class="glass-inner px-4 py-3 rounded-2xl text-[10px] font-bold shrink-0"><i class="fa-solid fa-rotate mr-2"></i>REFRESH SESI</button>
+              <div class="flex gap-2 shrink-0"><button onclick="loadActiveSessions()" class="glass-inner px-4 py-3 rounded-2xl text-[10px] font-bold"><i class="fa-solid fa-rotate mr-2"></i>REFRESH SESI</button><button onclick="revokeSessions('')" class="glass-inner px-4 py-3 rounded-2xl text-[10px] font-bold text-rose-300" title="Cabut semua sesi semua user (kecuali Anda). Pakai bila ada tanda akun dibobol."><i class="fa-solid fa-right-from-bracket mr-2"></i>KELUARKAN SEMUA</button></div>
             </div>
             <div class="pretty-table-wrap overflow-x-auto">
-              <table class="pretty-table stack-sm" style="min-width:720px">
+              <table class="pretty-table stack-sm" style="min-width:980px">
                 <thead><tr>
                   <th>Username</th><th>Role</th><th>Website</th>
-                  <th class="text-center">Sesi</th><th>Login</th><th>Sesi Berakhir</th><th class="text-center">Auto Post</th>
+                  <th class="text-center">Sesi</th><th>Login</th><th>Sesi Berakhir</th><th>Perangkat Terakhir</th><th class="text-center">Auto Post</th><th class="text-center">Aksi</th>
                 </tr></thead>
                 <tbody id="activeSessionsBody"></tbody>
               </table>

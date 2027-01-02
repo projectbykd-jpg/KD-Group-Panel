@@ -1,5 +1,6 @@
-// CORS terbuka: endpoint /api dipanggil juga dari bookmarklet yang jalan di
-// origin situs lain (mis. Mozart) untuk impor data dari browser user.
+// CORS terbuka: endpoint /api dipanggil juga dari bookmarklet/userscript yang jalan di origin situs lain (bot Live Chat
+// daylivechat). AMAN karena izin masuk TIDAK memakai cookie otomatis: token sesi dikirim di isi permintaan dan kunci
+// perangkat (cookie kd_dev) SameSite=Strict -> situs lain tidak bisa memakai sesi user yang sedang login (lib/sec-guard.ts).
 export const CORS_HEADERS: Record<string, string> = {
 	"access-control-allow-origin": "*",
 	"access-control-allow-methods": "GET, POST, OPTIONS",
@@ -10,7 +11,7 @@ export const CORS_HEADERS: Record<string, string> = {
 export function json(data: unknown, status = 200): Response {
 	return new Response(JSON.stringify(data), {
 		status,
-		headers: { "content-type": "application/json; charset=utf-8", ...CORS_HEADERS },
+		headers: { "content-type": "application/json; charset=utf-8", "x-content-type-options": "nosniff", ...CORS_HEADERS },
 	});
 }
 
@@ -18,6 +19,6 @@ export function json(data: unknown, status = 200): Response {
 export function rawJson(text: string, status = 200): Response {
 	return new Response(text, {
 		status,
-		headers: { "content-type": "application/json; charset=utf-8", ...CORS_HEADERS },
+		headers: { "content-type": "application/json; charset=utf-8", "x-content-type-options": "nosniff", ...CORS_HEADERS },
 	});
 }

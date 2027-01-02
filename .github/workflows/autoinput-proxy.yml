@@ -21,6 +21,12 @@ on:
         required: true
         type: string
 
+# Izin token GitHub seminimal mungkin (repo publik): hanya membaca kode. id-token: write = boleh meminta token OIDC, bukti
+# ke panel bahwa permintaan datang dari workflow ini di branch main (wajib untuk job yang membawa PHPSESSID + proxy).
+permissions:
+  contents: read
+  id-token: write
+
 concurrency:
   group: autoinput-proxy-${{ github.event.inputs.user }}
   cancel-in-progress: false # jangan tabrak run utk user yg sama, antre saja
