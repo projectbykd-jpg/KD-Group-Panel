@@ -95,7 +95,7 @@
       <button onclick="handleLogin()" id="btnLogin" class="login-btn">Masuk</button>
     </div>
     <p id="login-err" class="login-err" role="alert" aria-live="assertive"></p>
-      <p class="login-help"><i class="fa-solid fa-circle-question"></i>Lupa password atau akun terkunci? Hubungi admin.</p>
+      <p class="login-help"><i class="fa-solid fa-circle-question"></i>Lupa password atau akun terkunci? <button type="button" class="login-forgot" onclick="KDAccount.forgot()">Lupa password</button></p>
     </section>
   </div>
   <div id="login-bg" aria-hidden="true">
@@ -1079,6 +1079,7 @@
               <div class="flex gap-2"><button onclick="loadUsers(true)" class="glass-inner px-4 py-3 rounded-2xl text-xs font-bold"><i class="fa-solid fa-rotate mr-2"></i>REFRESH</button><button id="bulkMenuBtn" onclick="openBulkMenuModal()" class="glass-inner px-4 py-3 rounded-2xl text-xs font-bold" title="Atur Akses Menu banyak user sekaligus"><i class="fa-solid fa-users-gear mr-2"></i>AKSES MASSAL</button><button onclick="openUserModal()" class="bg-gradient-to-r from-cyan-400 to-blue-600 text-slate-950 px-4 py-3 rounded-2xl text-xs font-extrabold"><i class="fa-solid fa-user-plus mr-2"></i>TAMBAH USER</button></div>
             </div>
             <div class="flex flex-col sm:flex-row gap-3"><input id="userSearch" oninput="filterUserRows()" class="glass-inner rounded-2xl px-4 py-3 text-xs flex-1" placeholder="Cari username, nama, website, role..."><select id="userRoleFilter" onchange="filterUserRows()" class="glass-inner rounded-2xl px-4 py-3 text-xs"><option value="">Semua Role</option><option>ADMIN</option><option>OPERATOR</option><option>VIEWER</option><option>BOT</option></select><select id="userStatusFilter" onchange="filterUserRows()" class="glass-inner rounded-2xl px-4 py-3 text-xs"><option value="">Semua Status</option><option>AKTIF</option><option>NONAKTIF</option><option>TERKUNCI</option></select></div>
+            <div id="pwResetBox" class="pwr-box" hidden></div>
             <div id="userManageStatus" class="text-xs text-slate-400">Memuat daftar user...</div>
             <div class="admin-users-table-wrap"><table class="admin-users-table stack-sm"><thead><tr><th>Username</th><th>Nama</th><th>Website</th><th>Role</th><th>Status</th><th>Telegram</th><th>LinkTree</th><th>Panel-Z</th><th>Login Terakhir</th><th>Aksi</th></tr></thead><tbody id="userTableBody"></tbody></table></div>
           </div>
@@ -1743,8 +1744,26 @@
       <p id="phHint"></p><p id="phMsg" role="status" hidden></p>
       <input type="file" id="phFile" accept="image/*" hidden>
       <div class="ph-btns"><button type="button" class="bc-btn" id="phPick">PILIH FOTO</button><button type="button" class="bc-btn is-off" id="phDel">HAPUS FOTO</button><button type="button" class="bc-btn is-off" id="phBack">BATAL</button><button type="button" class="bc-btn" id="phSave">SIMPAN</button></div>
+      <button type="button" class="ph-pw" onclick="KDAccount.change()"><i class="fa-solid fa-key"></i> Ganti Password</button>
     </div>
   </div>
+
+  <div id="acctModal" class="modal-shell" role="dialog" aria-modal="true" aria-labelledby="acctTitle">
+  <form class="glass-card popup-card acct-card" id="acctCard" autocomplete="off" novalidate>
+    <h3 id="acctTitle"><i class="fa-solid fa-key"></i><span></span></h3>
+    <p id="acctText"></p>
+    <label id="acctUserRow">Username<input type="text" id="acctUser" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="60"></label>
+    <label id="acctNoteRow">Pesan untuk admin (opsional)<textarea id="acctNote" maxlength="200" placeholder="Mis. nama lengkap & cara admin menghubungi kamu"></textarea></label>
+    <label id="acctOldRow"><span id="acctOldLabel">Password lama</span><input type="password" id="acctOld" autocomplete="current-password"></label>
+    <label id="acctNewRow">Password baru<input type="password" id="acctNew" autocomplete="new-password"></label>
+    <label id="acctNew2Row">Ulangi password baru<input type="password" id="acctNew2" autocomplete="new-password"></label>
+    <label class="acct-show" id="acctShowRow"><input type="checkbox" id="acctShow"> Tampilkan password</label>
+    <ul class="acct-rules" id="acctRules"></ul>
+    <div class="acct-temp" id="acctTemp"></div>
+    <div class="acct-msg" id="acctMsg" role="status" hidden></div>
+    <div class="acct-btns"><button type="button" class="bc-btn is-off" id="acctNo">Batal</button><button type="button" class="bc-btn" id="acctCopy">Salin</button><button type="submit" class="bc-btn" id="acctYes">Simpan</button></div>
+  </form>
+</div>
 
   <div id="userEditModal" class="modal-shell" style="display:none" role="dialog" aria-modal="true" aria-labelledby="userModalTitle">
     <div class="glass-card popup-card w-full max-w-3xl rounded-[2rem] p-6 flex flex-col gap-5 relative max-h-[92vh] overflow-y-auto">
@@ -1753,6 +1772,7 @@
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         <label class="text-xs text-slate-400">Username<input id="editUsername" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1" autocomplete="off"></label>
         <label class="text-xs text-slate-400">Password<input id="editPassword" type="text" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1" autocomplete="new-password" placeholder="Kosongkan jika tidak diubah"></label>
+        <label class="text-xs text-slate-400 md:col-span-2" id="editCopyFromRow">Salin pengaturan awal dari<select id="editCopyFrom" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1"></select><span class="block mt-1 text-[11px] text-slate-500">Sekali saat akun dibuat: Lap Admin/Motion &amp; sesi Auto Prediksi per website + Jalur Kedua (proxy) diambil dari akun lain yang memegang website yang sama. Sesudahnya tiap akun berdiri sendiri. Saklar Auto Prediksi tidak ikut (tetap mati).</span></label>
         <label class="text-xs text-slate-400 md:col-span-2">Website<input id="editWebsite" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1" placeholder="Contoh: HUGO,FOLA"></label>
         <label class="text-xs text-slate-400">Nama Pengguna<input id="editDisplayName" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1"></label>
         <label class="text-xs text-slate-400">Role<select id="editRole" onchange="syncUserMenuAccessState()" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1"><option>OPERATOR</option><option>ADMIN</option><option>VIEWER</option><option>BOT</option></select></label>

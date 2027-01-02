@@ -580,6 +580,9 @@
     }
 
     function applyAuthenticatedSession(res, tokenOverride) {
+      // Masih memakai password sementara dari admin -> layar Buat Password Baru dulu; panel (dan semua poller) belum dibuka.
+      const mustPw = (res && res.profile && typeof res.profile === 'object') ? res.profile.mustChangePassword : (res && res.mustChangePassword);
+      if (mustPw && window.KDAccount) { KDAccount.gate(res, tokenOverride); return; }
       currentSessionToken = String(tokenOverride || res.sessionToken || currentSessionToken || '');
       currentUser = String(res.user || res.username || '');
       // Profil sesi adalah sumber kebenaran. Normalisasi websites di sini
@@ -7615,7 +7618,7 @@
     function loadUsers(force){
       const status=document.getElementById('userManageStatus'); if(!status)return;
       status.textContent='Memuat daftar user...';
-      google.script.run.withSuccessHandler(data=>{if(!Array.isArray(data)){status.textContent='Gagal memuat user: '+apiMessage(data);return;}adminUsersData=data;renderUserRows(adminUsersData);status.textContent=`${adminUsersData.length} akun berhasil dimuat.`;}).withFailureHandler(e=>{status.textContent='Gagal memuat users: '+((e&&e.message)||e);toast('Gagal memuat daftar user');}).adminListUsers(currentSessionToken);
+      google.script.run.withSuccessHandler(data=>{if(!Array.isArray(data)){status.textContent='Gagal memuat user: '+apiMessage(data);return;}adminUsersData=data;renderUserRows(adminUsersData);if(window.KDAccount)KDAccount.loadRequests();status.textContent=`${adminUsersData.length} akun berhasil dimuat.`;}).withFailureHandler(e=>{status.textContent='Gagal memuat users: '+((e&&e.message)||e);toast('Gagal memuat daftar user');}).adminListUsers(currentSessionToken);
     }
     function renderUserRows(rows){
       const body=document.getElementById('userTableBody');
@@ -7647,6 +7650,9 @@
             <div class="admin-action-group">
               <button onclick="openUserModal(${i})" class="admin-icon-btn admin-icon-edit" title="Edit user">
                 <i class="fa-solid fa-pen"></i>
+              </button>
+              <button onclick="adminResetPw(${jsArg(encodeURIComponent(u.username))})" class="admin-icon-btn admin-icon-key" title="Reset Password: buat password sementara baru">
+                <i class="fa-solid fa-key"></i>
               </button>
               <button onclick="resetUserLock(${jsArg(encodeURIComponent(u.username))})" class="admin-icon-btn admin-icon-unlock" title="Reset login gagal dan buka kunci">
                 <i class="fa-solid fa-unlock-keyhole"></i>
@@ -7746,7 +7752,8 @@
       document.getElementById('userOriginalUsername').value=u?u.username:'';
       document.getElementById('editUsername').value=u?u.username:'';
       document.getElementById('editPassword').value='';
-      document.getElementById('editPassword').placeholder=u?'Kosongkan jika password tidak diubah':'Masukkan password';
+      document.getElementById('editPassword').placeholder=u?'Kosongkan jika tidak diubah (diisi = password sementara, user wajib ganti)':'Kosongkan = dibuat otomatis (disarankan)';
+      if(window.KDAccount)KDAccount.fillCopyFrom(u);
       document.getElementById('editWebsite').value=u?u.websites:'';
       document.getElementById('editDisplayName').value=u?u.displayName:'';
       document.getElementById('editRole').value=u?u.role:'OPERATOR';
@@ -7895,9 +7902,10 @@
     function saveUserFromModal(){
       const btn=document.getElementById('saveUserBtn'),err=document.getElementById('userModalError');err.classList.add('hidden');
       const payload={originalUsername:document.getElementById('userOriginalUsername').value,username:document.getElementById('editUsername').value.trim(),password:document.getElementById('editPassword').value,websites:document.getElementById('editWebsite').value.trim(),displayName:document.getElementById('editDisplayName').value.trim(),role:document.getElementById('editRole').value,status:document.getElementById('editStatus').value,menus:collectUserMenus(),note:document.getElementById('editNote').value.trim(),telegram:document.getElementById('editTelegram').checked,linktree:document.getElementById('editLinktree').checked,panelz:document.getElementById('editPanelz').checked};
-      if(!payload.username||(!payload.originalUsername&&!payload.password)){err.textContent='Username dan password wajib diisi untuk akun baru.';err.classList.remove('hidden');return;}
+      if(!payload.username){err.textContent='Username wajib diisi.';err.classList.remove('hidden');return;}
+      if(!payload.originalUsername){const cf=document.getElementById('editCopyFrom');payload.copyFrom=cf?cf.value:'';}
       btn.disabled=true;btn.innerHTML='<i class="fa-solid fa-spinner fa-spin mr-2"></i>MENYIMPAN...';
-      google.script.run.withSuccessHandler(res=>{btn.disabled=false;btn.innerHTML='<i class="fa-solid fa-floppy-disk mr-2"></i>SIMPAN USER';if(apiFailed(res)){err.textContent=apiMessage(res,'Gagal menyimpan user');err.classList.remove('hidden');return;}closeUserModal();toast(res.message||'User berhasil disimpan');loadUsers(true);pageFetchedAt.activity=0;}).withFailureHandler(e=>{btn.disabled=false;btn.innerHTML='<i class="fa-solid fa-floppy-disk mr-2"></i>SIMPAN USER';err.textContent=(e&&e.message)||'Gagal menyimpan user';err.classList.remove('hidden');}).adminSaveUser(currentSessionToken,payload);
+      google.script.run.withSuccessHandler(res=>{btn.disabled=false;btn.innerHTML='<i class="fa-solid fa-floppy-disk mr-2"></i>SIMPAN USER';if(apiFailed(res)){err.textContent=apiMessage(res,'Gagal menyimpan user');err.classList.remove('hidden');return;}closeUserModal();toast(res.message||'User berhasil disimpan');if(res.tempPassword&&window.KDAccount)KDAccount.showTemp(res.username,res.tempPassword,res.tempHours,res.message);loadUsers(true);pageFetchedAt.activity=0;}).withFailureHandler(e=>{btn.disabled=false;btn.innerHTML='<i class="fa-solid fa-floppy-disk mr-2"></i>SIMPAN USER';err.textContent=(e&&e.message)||'Gagal menyimpan user';err.classList.remove('hidden');}).adminSaveUser(currentSessionToken,payload);
     }
 
     let centerNoticeResolver = null;
@@ -8060,6 +8068,8 @@ Tindakan ini tidak dapat dibatalkan.`,
        modal lain menjebak pengguna keyboard. */
     function closeTopModal() {
       const openShell = [...document.querySelectorAll('.modal-shell.open')].pop();
+      // Jendela akun punya aturan tutup sendiri: layar wajib "Buat Password Baru" TIDAK boleh ditutup (hanya Simpan / Keluar).
+      if (openShell && openShell.id === 'acctModal' && window.KDAccount) { KDAccount.close(); return true; }
       if (openShell) {
         openShell.classList.remove('open');
         if (!document.querySelector('.modal-shell.open')) document.body.classList.remove('modal-open');

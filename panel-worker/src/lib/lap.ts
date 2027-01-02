@@ -320,7 +320,7 @@ export function lapSiteKey(module: string, site: string): string {
 
 /** Generasi database Turso (tursoGeneration) tempat tabel ini sudah disiapkan; -1 = belum. */
 let lapAdminSiteGen = -1;
-async function ensureLapAdminSiteTable(env: Env): Promise<void> {
+export async function ensureLapAdminSiteTable(env: Env): Promise<void> {
 	if (lapAdminSiteGen === tursoGeneration()) return;
 	const gen = tursoGeneration();
 	await getTurso(env)

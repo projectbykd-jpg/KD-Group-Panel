@@ -7,7 +7,9 @@ import { CHAT_AUDIT, logActivity } from "../lib/activity";
 import { getUserProfiles, withUserMenusColumn } from "../lib/db";
 import { MENU_ITEMS, MENU_KEYS, menuLabel, parseMenus, serializeMenus, type MenuKey } from "../lib/menus";
 import { listActiveSessions, migrateKvSessionsOnce, revokeUserSessions } from "../lib/session";
-import { tsNow } from "../lib/time";
+import { tsNow, tsPlusMinutes } from "../lib/time";
+import { checkNewPassword, makeTempPassword } from "../lib/password-policy";
+import { seedNewUserSettings, seedSummary } from "../lib/account-setup";
 import { SYS_SETTINGS, getAllSys, getSys, saveSys } from "../lib/settings";
 
 const OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -211,9 +213,14 @@ export async function adminSaveUser(env: Env, token: string, data: Record<string
 			displayName,
 			note,
 		];
+		const self = originalRow.username.toLowerCase() === admin.username.toLowerCase();
 		if (password) {
-			sets.push("password_hash = ?");
-			args.push(await hashPassword(password));
+			// Admin mengganti password akunnya SENDIRI -> berlaku aturan password biasa, tanpa wajib ganti.
+			// Akun orang lain -> password ini SEMENTARA: berlaku sys_pw_temp_hours jam dan user wajib membuat password sendiri.
+			const bad = self ? await checkNewPassword(env, password, { username, websites: JSON.parse(websitesJson) as string[] }) : password.length < 8 ? "Password sementara minimal 8 karakter (atau pakai tombol Reset Password agar dibuat otomatis)." : "";
+			if (bad) throw new Error(bad);
+			sets.push("password_hash = ?", "must_change_pw = ?", "pw_temp_until = ?", "failed_login = 0", "locked_until = NULL");
+			args.push(await hashPassword(password), self ? 0 : 1, self ? "" : tsPlusMinutes((await getSys(env, "sys_pw_temp_hours")) * 60));
 		}
 		// Form lama (cache browser) belum mengirim `menus` -> jangan diubah.
 		if (hasMenusField || role === "ADMIN") {
@@ -240,17 +247,27 @@ export async function adminSaveUser(env: Env, token: string, data: Record<string
 			"BERHASIL",
 			`Website: ${websitesJson} | Menu: ${menus || "semua"}`,
 		);
-		return { success: true, message: "User berhasil diperbarui." };
+		const renamed = originalRow.username.toLowerCase() !== username.toLowerCase();
+		return {
+			success: true,
+			message:
+				"User berhasil diperbarui." +
+				(password && !self ? ` Password sementara berlaku ${await getSys(env, "sys_pw_temp_hours")} jam; saat login ${username} wajib membuat password sendiri.` : "") +
+				(renamed ? ` Catatan: pengaturan per akun (Lap, sesi Auto Prediksi, Jalur Kedua, Invest) tetap tercatat atas nama ${originalRow.username} dan tidak ikut pindah.` : ""),
+		};
 	}
 
-	if (!password) throw new Error("Password wajib untuk akun baru.");
-	const passwordHash = await hashPassword(password);
+	// Akun baru: password dari admin selalu SEMENTARA. Kosong = dibuat otomatis (acak, ditampilkan sekali ke admin).
+	if (password && password.length < 8) throw new Error("Password sementara minimal 8 karakter. Kosongkan agar dibuat otomatis.");
+	const tempPassword = password || makeTempPassword();
+	const passwordHash = await hashPassword(tempPassword);
+	const tempUntil = tsPlusMinutes((await getSys(env, "sys_pw_temp_hours")) * 60);
 	await withUserMenusColumn(env, () =>
 		env.DB.prepare(
 			`INSERT INTO users
 			   (username, username_lc, password_hash, websites, perm_telegram, perm_linktree, perm_panelz,
-			    role, status, display_name, note, menus)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			    role, status, display_name, note, menus, must_change_pw, pw_temp_until)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
 		)
 			.bind(
 				username,
@@ -265,18 +282,28 @@ export async function adminSaveUser(env: Env, token: string, data: Record<string
 				displayName,
 				note,
 				menus,
+				tempUntil,
 			)
 			.run(),
 	);
+	const seed = await seedNewUserSettings(env, username, JSON.parse(websitesJson) as string[], String(data.copyFrom ?? ""));
+	const seedText = seedSummary(seed);
 	await logActivity(
 		env,
 		admin.username,
 		"TAMBAH USER",
 		`Target: ${username} | Role: ${role} | Status: ${status}`,
 		"BERHASIL",
-		`Website: ${websitesJson}`,
+		`Website: ${websitesJson}` + (seedText ? " | " + seedText : "") + (seed.errors.length ? " | Gagal salin: " + seed.errors.join("; ").slice(0, 300) : ""),
 	);
-	return { success: true, message: "User baru berhasil ditambahkan." };
+	return {
+		success: true,
+		message: "User baru berhasil ditambahkan." + (seedText ? " " + seedText : "") + (seed.errors.length ? " Sebagian pengaturan gagal disalin; user bisa mengisinya sendiri." : ""),
+		username,
+		// hanya bila dibuat otomatis: ditampilkan SEKALI ke admin, tidak disimpan polos di mana pun
+		tempPassword: password ? "" : tempPassword,
+		tempHours: await getSys(env, "sys_pw_temp_hours"),
+	};
 }
 
 export async function adminDeleteUser(env: Env, token: string, targetUsername: string) {

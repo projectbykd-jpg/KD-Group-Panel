@@ -19,7 +19,7 @@ const src = (name) => readFileSync(resolve(root, "ui-src", name), "utf8");
 const indexHtml = src("Index.html");
 const stylesHtml = src("Styles.html");
 const scriptsHtml = src("Scripts.html");
-const fixesHtml = src("Sound.html") + src("Photo.html") + src("Chat.html") + src("Fixes.html") + src("Notif.html") + src("Backup.html"); // Chat dulu: Fixes (Broadcast) memakai window.KDChat
+const fixesHtml = src("Sound.html") + src("Photo.html") + src("Chat.html") + src("Fixes.html") + src("Notif.html") + src("Backup.html") + src("Account.html"); // Chat dulu: Fixes (Broadcast) memakai window.KDChat
 const liveResultFixHtml = src("LiveResultFix.html");
 const redesignCss = src("Redesign.css") + src("Chat.css");
 
@@ -29,6 +29,11 @@ const ARG_MAP = {
 	resumeSession: ["token"],
 	logout: ["token"],
 	logoutSession: ["token"],
+	changeMyPassword: ["token", "oldPassword", "newPassword"],
+	requestPasswordReset: ["username", "note"],
+	adminListResetRequests: ["token"],
+	adminDismissResetRequest: ["token", "id"],
+	adminResetPassword: ["token", "targetUsername"],
 	getBootstrapData: ["token"],
 	getDashboardData: ["token", "options"],
 	getLivePanelData: ["token", "opts"],
@@ -215,7 +220,7 @@ const shim = `<script>
 (function () {
   var API = "/api";
   var ARG_MAP = ${JSON.stringify(ARG_MAP)};
-  var SESSION_EXEMPT = { checkLogin: 1, resumeSession: 1, getBootstrapData: 1, logout: 1, logoutSession: 1 };
+  var SESSION_EXEMPT = { checkLogin: 1, resumeSession: 1, getBootstrapData: 1, logout: 1, logoutSession: 1, changeMyPassword: 1, requestPasswordReset: 1 };
   // Terjemahkan jawaban galat non-JSON jadi kalimat yang bisa ditindaklanjuti.
   function describeHttp(status, text) {
     var snip = String(text || "").replace(/<[^>]*>/g, " ").replace(/\\s+/g, " ").trim().slice(0, 160);
@@ -287,6 +292,10 @@ const shim = `<script>
               /sesi tidak valid|telah berakhir|akun tidak ditemukan|akun sedang|akun terkunci/i.test(String(data.message || ""))) {
             // Sertakan token yang DIPAKAI permintaan ini: jawaban untuk token lama (poller sisa sesi sebelumnya) tidak boleh menendang sesi baru yang sah.
             try { window.dispatchEvent(new CustomEvent("kd:session-expired", { detail: { message: String(data.message), token: String(body.token == null ? "" : body.token) } })); } catch (e) {}
+          }
+          // Masih memakai password sementara -> panel membuka layar Buat Password Baru (jaring pengaman bila ada permintaan lolos).
+          if (data && data.success === false && /Buat password baru dulu sebelum memakai panel/.test(String(data.message || ""))) {
+            try { window.dispatchEvent(new CustomEvent("kd:must-change-pw")); } catch (e) {}
           }
           // Server menolak karena menu DITUTUP admin -> sinkronkan sidebar seketika (tanpa menunggu poll 1-3 menit).
           if (data && data.success === false && /sedang ditutup oleh admin/i.test(String(data.message || ""))) {

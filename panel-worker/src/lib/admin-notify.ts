@@ -18,7 +18,7 @@ import { tsNow, tsPlusMinutes } from "./time";
 import { TOTO_MAX_ATTEMPTS } from "./toto-macau";
 import { finalFailureSql, RETRY_WINDOW_MIN } from "./auto-input";
 
-export type NotifyKind = "err" | "err-bg" | "autopost" | "autoinput" | "toto" | "channel" | "daily";
+export type NotifyKind = "err" | "err-bg" | "autopost" | "autoinput" | "toto" | "channel" | "daily" | "pwreset";
 
 /** Kategori -> pengaturan on/off di Admin > Pengaturan Sistem. */
 export const NOTIFY_TOGGLE: Record<NotifyKind, string> = {
@@ -29,6 +29,7 @@ export const NOTIFY_TOGGLE: Record<NotifyKind, string> = {
 	toto: "sys_tgn_toto",
 	channel: "sys_tgn_channel",
 	daily: "sys_tgn_daily",
+	pwreset: "sys_tgn_pwreset",
 };
 const KIND_TITLE: Record<NotifyKind, string> = {
 	err: "⚠️ Error — menghambat user",
@@ -38,8 +39,9 @@ const KIND_TITLE: Record<NotifyKind, string> = {
 	toto: "🎰 Toto Macau perlu dicek",
 	channel: "📢 Channel Telegram berhenti posting",
 	daily: "",
+	pwreset: "🔑 Permintaan Lupa Password",
 };
-const ORDER: NotifyKind[] = ["err", "autopost", "autoinput", "toto", "channel", "err-bg", "daily"];
+const ORDER: NotifyKind[] = ["err", "autopost", "autoinput", "toto", "channel", "pwreset", "err-bg", "daily"];
 const MAX_TRIES = 5;
 const MSG_LIMIT = 3800; // Telegram 4096, sisakan ruang header
 

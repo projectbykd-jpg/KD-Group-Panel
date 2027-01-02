@@ -1,5 +1,5 @@
 // Port checkLogin / resumeSession / requireSession_ / logout dari V6Core.gs.
-import { getSys } from "../lib/settings";
+import { getSys, getSysCached } from "../lib/settings";
 import { getMaintenance, getUserProfile, Maintenance, UserProfile } from "../lib/db";
 import { hashPassword, isHashed, verifyPassword } from "../lib/crypto";
 import { createSession, deleteSession, loadSession } from "../lib/session";
@@ -9,6 +9,7 @@ import { clearLoginFailures, loginBlockedMinutes, recordLoginFailure } from "../
 import { hasMenu, fmtOpenAt, isMenuClosed, menuLabel, type MenuKey } from "../lib/menus";
 
 const SERVER_VERSION = "PANEL-WORKER-1.0";
+export const MUST_CHANGE_MSG = "Buat password baru dulu sebelum memakai panel.";
 
 export function publicProfile(p: UserProfile, token: string, maintenance: Maintenance) {
 	return {
@@ -24,6 +25,10 @@ export function publicProfile(p: UserProfile, token: string, maintenance: Mainte
 		maintenance,
 		sessionToken: token,
 		serverVersion: SERVER_VERSION,
+		// true = login memakai password sementara dari admin -> panel menampilkan layar "Buat Password Baru" dulu.
+		mustChangePassword: p.mustChangePw,
+		// panjang minimal password baru (Admin > Pengaturan Sistem) -- untuk petunjuk di layar; server tetap memeriksa
+		pwMinLen: getSysCached("sys_pw_min_len"),
 	};
 }
 
@@ -68,6 +73,12 @@ export async function checkLogin(env: Env, username: string, password: string, i
 			return { success: false, message: "Username atau Password Salah!" };
 		}
 
+		// Password sementara dari admin hanya berlaku sys_pw_temp_hours jam sejak dibuat.
+		if (p.mustChangePw && p.pwTempUntil && p.pwTempUntil <= tsNow()) {
+			await logActivity(env, p.username, "LOGIN", "Password sementara sudah kedaluwarsa", "GAGAL");
+			return { success: false, message: "Password sementara sudah kedaluwarsa. Tekan Lupa password atau minta admin Reset Password lagi." };
+		}
+
 		// migrasi otomatis password plaintext -> hash
 		if (!isHashed(p.passwordHash)) {
 			const h = await hashPassword(password);
@@ -81,6 +92,7 @@ export async function checkLogin(env: Env, username: string, password: string, i
 			.run();
 
 		await clearLoginFailures(env, ip);
+		if (p.mustChangePw) await getSys(env, "sys_pw_min_len"); // mengisi cache untuk pwMinLen di profil
 		const maintenance = await getMaintenance(env);
 		const token = await createSession(env, p.username);
 		await logActivity(env, p.username, "LOGIN", "Login berhasil ke KD-Agent Panel", "BERHASIL");
@@ -112,7 +124,7 @@ export interface Session {
 export async function requireSession(
 	env: Env,
 	token: string,
-	opts: { admin?: boolean; ignoreMaintenance?: boolean; allowBot?: boolean; menu?: MenuKey | readonly MenuKey[] } = {},
+	opts: { admin?: boolean; ignoreMaintenance?: boolean; allowBot?: boolean; allowPwChange?: boolean; menu?: MenuKey | readonly MenuKey[] } = {},
 ): Promise<Session> {
 	// Status maintenance TIDAK bergantung pada sesi/profil -> dimulai barengan
 	// dengan pembacaan sesi, bukan menunggu giliran sesudahnya. Fungsi ini jalan
@@ -132,6 +144,13 @@ export async function requireSession(
 	if (!p) throw new Error("Akun tidak ditemukan.");
 	if (p.status !== "AKTIF") throw new Error("Akun sedang " + String(p.status || "NONAKTIF").toLowerCase() + ".");
 	if (p.lockedUntil && p.lockedUntil > tsNow()) throw new Error("Akun terkunci sementara.");
+	// Masih memakai password sementara dari admin: SEMUA fitur ditolak di server (bukan cuma disembunyikan di layar)
+	// sampai user membuat password sendiri. Pesan sengaja tanpa kata "sesi" supaya panel tidak mengira sesinya habis.
+	if (p.mustChangePw && !opts.allowPwChange) {
+		maintenanceP.catch(() => {});
+		throw new Error(MUST_CHANGE_MSG);
+	}
+	if (p.mustChangePw) await getSys(env, "sys_pw_min_len"); // mengisi cache untuk pwMinLen di profil
 	const maintenance = await maintenanceP;
 	if (maintenance.enabled && p.role !== "ADMIN" && !opts.ignoreMaintenance) {
 		throw new Error(maintenance.message);
@@ -156,7 +175,7 @@ export async function requireSession(
 
 export async function resumeSession(env: Env, token: string) {
 	try {
-		const s = await requireSession(env, token, { ignoreMaintenance: true, allowBot: true });
+		const s = await requireSession(env, token, { ignoreMaintenance: true, allowBot: true, allowPwChange: true });
 		return publicProfile(s.profile, String(token ?? ""), s.maintenance);
 	} catch (e) {
 		return { success: false, message: e instanceof Error ? e.message : String(e) };
