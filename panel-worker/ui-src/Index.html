@@ -1070,6 +1070,22 @@
               </table>
             </div>
           </div>
+          <div class="mini-card flex flex-col gap-4 mt-4" id="agentCard">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <div class="font-extrabold text-amber-200"><i class="fa-solid fa-laptop-code mr-2"></i>Agen Laptop (kd-agent)</div>
+                <div class="text-xs text-slate-400 mt-1">Program <b>kd-agent.cmd</b> yang berjalan tersembunyi di laptop kantor (Jalur Kedua). <b>Matikan</b> = agen di laptop menutup diri <b>total</b> dalam ±10 detik dan tidak menyala ulang sendiri, walau laptop dinyalakan ulang. <b>Izinkan nyala</b> = boleh dipakai lagi; agen harus dijalankan ulang di laptop (klik dua kali kd-agent.cmd) karena program yang sudah tertutup tidak bisa dihidupkan dari jarak jauh.</div>
+                <div id="agentMeta" class="text-[10px] text-slate-500 mt-2">Memuat agen...</div>
+              </div>
+              <div class="flex gap-2 shrink-0"><button onclick="loadAgents()" class="glass-inner px-4 py-3 rounded-2xl text-[10px] font-bold"><i class="fa-solid fa-rotate mr-2"></i>REFRESH AGEN</button><button onclick="agentStop('', true)" class="glass-inner px-4 py-3 rounded-2xl text-[10px] font-bold text-rose-300" title="Matikan semua agen laptop sekaligus"><i class="fa-solid fa-power-off mr-2"></i>MATIKAN SEMUA AGEN</button></div>
+            </div>
+            <div class="pretty-table-wrap overflow-x-auto">
+              <table class="pretty-table stack-sm" style="min-width:760px">
+                <thead><tr><th>Akun</th><th>Status</th><th>Terakhir Terlihat</th><th>IP Laptop</th><th>Versi</th><th class="text-center">Aksi</th></tr></thead>
+                <tbody id="agentBody"></tbody>
+              </table>
+            </div>
+          </div>
           </div>
 
           <div class="admin-panel active" data-admin-panel="users">

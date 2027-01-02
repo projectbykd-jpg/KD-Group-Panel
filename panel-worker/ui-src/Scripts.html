@@ -5731,11 +5731,13 @@
       const via = p.via === 'agent' ? 'agent' : 'proxy';
       const esc = escapeHtml;
       const cls = 'glass-inner border border-white/10 rounded-lg p-2 text-xs font-mono text-white';
-      const agentPill = a.online ? '<span class="ai-pill ok"><i class="fa-solid fa-circle"></i> Agen ONLINE</span>'
+      const agentPill = a.stopAt ? `<span class="ai-pill bad"><i class="fa-solid fa-power-off"></i> Agen DIMATIKAN${a.stopBy ? ' oleh ' + escapeHtml(a.stopBy) : ''}</span>`
+        : a.online ? '<span class="ai-pill ok"><i class="fa-solid fa-circle"></i> Agen ONLINE</span>'
         : a.seenAt ? '<span class="ai-pill bad"><i class="fa-solid fa-circle-xmark"></i> Agen OFFLINE</span>'
         : `<span class="ai-pill">${a.hasKey ? 'Agen belum pernah tersambung' : 'Kunci agen belum dibuat'}</span>`;
       const agentMeta = [a.ip ? `IP laptop terlihat: <b>${esc(a.ip)}</b>` : '', a.seenAt ? 'terakhir ' + esc(String(a.seenAt).slice(5, 16)) : '', a.ver ? 'versi ' + esc(a.ver) : ''].filter(Boolean).join(' · ');
-      const offlineWarn = p.enabled && via === 'agent' && !a.online
+      const offlineWarn = a.stopAt ? `<div class="ai-alert mt-2"><i class="fa-solid fa-power-off"></i><div>Agen laptop sedang <b>DIMATIKAN</b> dari panel${a.stopBy ? ' oleh <b>' + escapeHtml(a.stopBy) + '</b>' : ''}. Agen menolak semua job; job website Jalur Kedua lewat laptop akan GAGAL. Untuk memakai lagi: klik <b>Izinkan nyala</b>, lalu klik dua kali <b>kd-agent.cmd</b> di laptop.</div></div>`
+        : p.enabled && via === 'agent' && !a.online
         ? `<div class="ai-alert mt-2"><i class="fa-solid fa-triangle-exclamation"></i><div>Jalur Kedua AKTIF lewat Laptop kantor, tetapi agen <b>tidak tersambung</b>. Job website yang dicentang akan menunggu lalu GAGAL ("Tidak sempat dijalankan"). Nyalakan laptop kantor dan buka <b>kd-agent.cmd</b>.</div></div>` : '';
       return `<div class="ai-box mt-4" id="aiProxyBox">
         <div class="flex items-center gap-2 flex-wrap">
@@ -5765,6 +5767,8 @@
             <a class="ai-btn" href="/kd-agent.mjs" download="kd-agent.mjs"><i class="fa-solid fa-download"></i>Unduh kd-agent.mjs</a>
             <button onclick="autoInputAgentKey(${a.hasKey ? 'true' : 'false'})" class="ai-btn"><i class="fa-solid fa-key"></i>${a.hasKey ? 'Buat ulang kunci' : 'Buat kunci agen'}</button>
             <button onclick="autoInputProxyTest('agent')" class="ai-btn"><i class="fa-solid fa-stethoscope"></i>Cek agen</button>
+            ${a.stopAt ? `<button onclick="autoInputAgentPower(false)" class="ai-btn primary"><i class="fa-solid fa-play"></i>Izinkan nyala</button>`
+              : `<button onclick="autoInputAgentPower(true)" class="ai-btn danger" ${a.hasKey ? '' : 'disabled'} title="Agen di laptop menutup diri total (tidak menyala ulang)"><i class="fa-solid fa-power-off"></i>Matikan agen</button>`}
             <button onclick="autoInputAgentRevoke()" class="ai-btn danger" ${a.hasKey ? '' : 'disabled'}><i class="fa-solid fa-ban"></i>Cabut kunci</button>
           </div>
         </div>
@@ -5825,6 +5829,13 @@
         .autoInputAgentKeyCreate(currentSessionToken);
       if (!hasKey) { go(); return; }
       confirmCenter({ type: 'warning', title: 'Buat ulang kunci agen?', message: 'Kunci lama langsung tidak berlaku. Agen di laptop harus diberi kunci baru: jalankan kd-agent.cmd lalu tempel kunci baru di popup.', confirmText: 'BUAT ULANG', showCancel: true }).then(ok => { if (ok) go(); });
+    }
+    async function autoInputAgentPower(stop) {
+      if (stop && !await kdAsk('Matikan agen laptop sekarang? Agen di laptop menutup diri total dalam ±10 detik dan tidak menyala ulang sendiri. Job Jalur Kedua lewat laptop berhenti sampai Anda klik Izinkan nyala dan menjalankan kd-agent.cmd lagi.', { ok: 'Matikan agen', danger: true })) return;
+      const run = google.script.run
+        .withSuccessHandler(res => { toast(apiMessage(res)); if (!apiFailed(res)) loadAutoInputPage(true); })
+        .withFailureHandler(err => toast((err && err.message) || 'Gagal'));
+      if (stop) run.autoInputAgentStop(currentSessionToken); else run.autoInputAgentStart(currentSessionToken);
     }
     function autoInputAgentRevoke() {
       confirmCenter({ type: 'danger', title: 'Cabut kunci agen?', message: 'Agen di laptop langsung ditolak panel. Job Jalur Kedua lewat Laptop kantor tidak akan dijalankan sampai kunci baru dibuat.', confirmText: 'CABUT', showCancel: true }).then(ok => {
@@ -7559,6 +7570,41 @@
       }).withFailureHandler(e => toast('Gagal: ' + ((e && e.message) || e))).adminRevokeSessions(currentSessionToken, user || '');
     }
 
+    // ================= ADMIN > SESI AKTIF > AGEN LAPTOP =================
+    function loadAgents() {
+      const body = document.getElementById('agentBody'), meta = document.getElementById('agentMeta');
+      if (!body) return;
+      google.script.run.withSuccessHandler(r => {
+        if (apiFailed(r)) { if (meta) meta.textContent = apiMessage(r, 'Gagal memuat agen.'); return; }
+        const rows = r.agents || [];
+        const on = rows.filter(a => a.state === 'ONLINE').length, off = rows.filter(a => a.state === 'DIMATIKAN').length;
+        if (meta) meta.textContent = `${rows.length} agen • ${on} online • ${off} dimatikan`;
+        const pill = st => st === 'ONLINE' ? '<span class="px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-300 text-[9px] font-bold">● ONLINE</span>'
+          : st === 'DIMATIKAN' ? '<span class="px-2 py-1 rounded-full bg-rose-500/15 text-rose-300 text-[9px] font-bold"><i class="fa-solid fa-power-off mr-1"></i>DIMATIKAN</span>'
+          : '<span class="px-2 py-1 rounded-full bg-slate-500/15 text-slate-400 text-[9px] font-bold">' + escapeHtml(st) + '</span>';
+        body.innerHTML = !rows.length ? '<tr><td colspan="6" class="p-3 text-center text-slate-500 py-6">Belum ada akun yang membuat kunci agen laptop.</td></tr>'
+          : rows.map(a => `<tr>
+              <td class="p-3 font-extrabold text-white" data-label="Akun">${escapeHtml(a.username)}</td>
+              <td class="p-3" data-label="Status">${pill(a.state)}${a.stopAt ? `<div class="text-[10px] text-slate-500 mt-1">oleh ${escapeHtml(a.stopBy || '-')} · ${escapeHtml(String(a.stopAt).slice(5, 16))}</div>` : ''}</td>
+              <td class="p-3 text-slate-400 font-mono text-[10px]" data-label="Terakhir terlihat">${escapeHtml(a.seenAt || '-')}</td>
+              <td class="p-3 text-slate-300 font-mono text-[10px]" data-label="IP laptop">${escapeHtml(a.ip || '-')}</td>
+              <td class="p-3 text-slate-400 font-mono text-[10px]" data-label="Versi">${escapeHtml(a.ver || '-')}</td>
+              <td class="p-3 text-center" data-label="Aksi">${a.stopAt
+                ? `<button class="glass-inner px-3 py-2 rounded-xl text-[9px] font-bold text-emerald-300" data-agent-start="${escapeHtml(a.username)}"><i class="fa-solid fa-play mr-1"></i>Izinkan nyala</button>`
+                : `<button class="glass-inner px-3 py-2 rounded-xl text-[9px] font-bold text-rose-300" data-agent-stop="${escapeHtml(a.username)}"><i class="fa-solid fa-power-off mr-1"></i>Matikan</button>`}</td>
+            </tr>`).join('');
+        body.querySelectorAll('[data-agent-stop]').forEach(b => { b.onclick = () => agentStop(b.dataset.agentStop, true); });
+        body.querySelectorAll('[data-agent-start]').forEach(b => { b.onclick = () => agentStop(b.dataset.agentStart, false); });
+      }).withFailureHandler(e => { if (meta) meta.textContent = 'Gagal memuat agen: ' + ((e && e.message) || e); }).adminListAgents(currentSessionToken);
+    }
+    async function agentStop(user, stop) {
+      if (stop && !await kdAsk(user
+        ? 'Matikan agen laptop milik ' + user + '? Agen di laptop menutup diri total dan Jalur Kedua lewat laptop akun ini berhenti sampai diizinkan lagi.'
+        : 'Matikan SEMUA agen laptop? Semua agen menutup diri total dan semua Jalur Kedua lewat laptop berhenti sampai diizinkan lagi.', { ok: user ? 'Matikan' : 'Matikan semua', danger: true })) return;
+      google.script.run.withSuccessHandler(r => { toast(apiMessage(r, r && r.success ? 'Berhasil.' : 'Gagal.')); loadAgents(); })
+        .withFailureHandler(e => toast('Gagal: ' + ((e && e.message) || e))).adminAgentStop(currentSessionToken, user || '', !!stop);
+    }
+
     // ================= ADMIN > ERROR & BUG =================
     const ERR_SRC = { api: 'API', cron: 'CRON', browser: 'BROWSER', toto: 'TOTO MACAU', 'auto-input': 'AUTO PREDIKSI', lainnya: 'LAIN' };
     const errState = { rows: [], counts: { open: 0, resolved: 0, ignored: 0, total: 0, blocking: 0 }, status: 'open', source: '', impact: '', sel: new Set(), days: 14, loading: false };
@@ -7705,6 +7751,7 @@
     }
 
     function loadActiveSessions() {
+      loadAgents();
       const meta = document.getElementById('activeSessionsMeta');
       const body = document.getElementById('activeSessionsBody');
       if (!body) return;

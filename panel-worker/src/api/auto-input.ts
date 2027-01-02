@@ -49,7 +49,7 @@ import {
 	startJob,
 } from "../lib/auto-input";
 import { adminFetcherFor, agentMode, claimNextProxyJob, deleteProxy, getJobById, getLatestJobFor, getProxy, parseVia, proxyReady, proxyUsesSite, saveProxy, type UserProxy } from "../lib/auto-input";
-import { agentAgeSec, createAgentKey, getAgentInfo, revokeAgentKey, type AgentInfo } from "../lib/agent-key";
+import { agentAgeSec, createAgentKey, getAgentInfo, revokeAgentKey, setAgentStop, type AgentInfo } from "../lib/agent-key";
 import { cleanProxyInput, probeTunnel, proxyFetcher, tlsClientHello } from "../lib/proxy-fetch";
 import { findMarketCode, readPrediksiLastTotals, readPrediksiTotals, runAutoInput, type Fetcher } from "../lib/auto-input-run";
 
@@ -198,6 +198,7 @@ export async function autoInputTestProxy(env: Env, token: string, fetchFn?: Fetc
 	if (p?.via === "agent") {
 		const a = await agentStatus(env, s.username);
 		if (!a.hasKey) return { success: false, message: "Jalur Kedua memakai Laptop kantor, tetapi kunci agen belum dibuat. Klik 'Buat kunci agen', lalu pasang agen di laptop." };
+		if (a.stopAt) return { success: false, message: `Agen laptop sedang DIMATIKAN dari panel${a.stopBy ? " oleh " + a.stopBy : ""} (${a.stopAt} WIB). Klik "Izinkan nyala", lalu jalankan kd-agent.cmd di laptop.` };
 		if (!a.seenAt) return { success: false, message: "Agen laptop belum pernah tersambung. Jalankan kd-agent.cmd di laptop kantor dan tempel kunci agen saat diminta." };
 		return a.online
 			? { success: true, ip: a.ip || undefined, message: `Agen laptop ONLINE (terakhir ${a.ageSec} dtk lalu, versi ${a.ver || "?"}). IP laptop terlihat: ${a.ip || "?"} — pastikan sama dengan IP kantor yang di-whitelist admin.` }
@@ -613,7 +614,9 @@ function agentStatusOf(a: AgentInfo | null, offlineSec: number) {
 		ageSec,
 		ip: a?.seenIp ?? "",
 		ver: a?.ver ?? "",
-		online: ageSec >= 0 && ageSec <= offlineSec,
+		stopAt: a?.stopAt ?? "",
+		stopBy: a?.stopBy ?? "",
+		online: !a?.stopAt && ageSec >= 0 && ageSec <= offlineSec,
 		offlineSec,
 	};
 }
@@ -640,6 +643,31 @@ export async function autoInputAgentKeyRevoke(env: Env, token: string) {
 	await logActivity(env, s.username, "AUTO PREDIKSI AGEN LAPTOP", "Kunci agen dicabut", "BERHASIL", "");
 	return { success: true, message: "Kunci agen dicabut. Agen di laptop tidak bisa mengambil job lagi sampai dibuatkan kunci baru." };
 }
+
+/** Matikan agen laptop akun sendiri dari panel: agen di laptop menutup diri total (CMD tidak menyala ulang). */
+export async function autoInputAgentStop(env: Env, token: string) {
+	const s = await gate(env, token);
+	if (!(await setAgentStop(env, s.username, s.username))) return { success: false, message: "Akun ini belum punya kunci agen — tidak ada agen yang bisa dimatikan." };
+	await logActivity(env, s.username, "AUTO PREDIKSI AGEN LAPTOP", "Agen laptop dimatikan dari panel", "BERHASIL", "");
+	return { success: true, message: "Agen dimatikan. Dalam ±10 detik (selama laptop tersambung) agen di laptop menutup diri total dan tidak menyala ulang." };
+}
+
+/** Izinkan agen akun sendiri menyala lagi. Agen yang dimatikan ADMIN hanya bisa diizinkan lagi oleh admin. */
+export async function autoInputAgentStart(env: Env, token: string) {
+	const s = await gate(env, token);
+	const a = await getAgentInfo(env, s.username);
+	if (!a) return { success: false, message: "Akun ini belum punya kunci agen." };
+	if (!a.stopAt) return { success: true, message: "Agen memang tidak sedang dimatikan." };
+	if (a.stopBy && a.stopBy.toLowerCase() !== s.username.toLowerCase() && s.profile.role !== "ADMIN") {
+		return { success: false, message: `Agen ini dimatikan oleh admin ${a.stopBy}. Minta admin menyalakannya di Admin › Sesi Aktif › Agen Laptop.` };
+	}
+	await setAgentStop(env, s.username, "");
+	await logActivity(env, s.username, "AUTO PREDIKSI AGEN LAPTOP", "Agen laptop diizinkan nyala lagi", "BERHASIL", "");
+	return { success: true, message: AGENT_RESTART_HINT };
+}
+
+export const AGENT_RESTART_HINT =
+	"Agen boleh menyala lagi. Agen yang sudah tertutup TIDAK bisa dinyalakan dari jarak jauh: klik dua kali kd-agent.cmd di laptop (atau nyalakan ulang laptop bila kd-agent.cmd ada di shell:startup).";
 
 /** Website (yang punya PHPSESSID) untuk pembacaan Total pasaran manual. Galat apa pun -> daftar kosong: tidak boleh mengganggu KIRIM SEMUA. */
 async function manualChecks(env: Env, profile: UserProfile, plan: Extract<AutoInputPlan, { ok: true }>, websites: string[]): Promise<ManualCheck[]> {
