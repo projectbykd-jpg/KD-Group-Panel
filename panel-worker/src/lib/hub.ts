@@ -146,6 +146,19 @@ export async function pushUsers(env: Env, uids: number[], payload: unknown): Pro
 	}
 }
 
+/** Seperti pushUsers untuk beberapa isi berurutan (mis. beberapa pesan chat sekaligus): daftar sesi dibaca SEKALI. */
+export async function pushUsersMany(env: Env, uids: number[], payloads: unknown[]): Promise<void> {
+	if (!env.HUB || !uids.length || !payloads.length) return;
+	try {
+		const to = await liveSessionTags(env, uids);
+		if (!to.length) return;
+		const hub = env.HUB.get(env.HUB.idFromName(HUB_NAME));
+		for (const p of payloads) await hub.fetch("https://hub/push", { method: "POST", body: JSON.stringify({ to, msg: JSON.stringify(p) }), signal: AbortSignal.timeout(5000) });
+	} catch (e) {
+		console.error("hub push gagal", e);
+	}
+}
+
 /** Id akun yang panelnya sedang terbuka. */
 export async function onlineUsers(env: Env): Promise<number[]> {
 	if (!env.HUB) return [];

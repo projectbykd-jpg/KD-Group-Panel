@@ -310,7 +310,17 @@
       if (g !== gen || p.gone) { fin(); return; }
       call('chatSend', [p.conv, { text: p.text, cid: p.cid, reply: p.reply ? p.reply.id : 0, media: media }], function (r) { incoming(r.m); fin(); }, bad);
     };
-    if (!p.f) { send(null); return; }
+    if (!p.f) {
+      // Teks yang diketik beruntun (antre di belakang pesan yang sedang terkirim) -> satu permintaan, urutan tetap.
+      var group = [p];
+      while (group.length < 20 && queue.length && !queue[0].f && queue[0].conv === p.conv && !queue[0].gone) group.push(queue.shift());
+      if (group.length === 1) { send(null); return; }
+      var badAll = function (e) { if (g !== gen) return; group.forEach(function (q) { q.err = String(e || 'Gagal terkirim.'); }); if (cur === p.conv) paintRoom(); fin(); };
+      call('chatSendMany', [p.conv, group.map(function (q) { return { text: q.text, cid: q.cid, reply: q.reply ? q.reply.id : 0 }; })], function (r) {
+        if (g !== gen) return; (r.items || []).forEach(incoming); fin();
+      }, badAll);
+      return;
+    }
     if (p.up) { send(p.up); return; }
     prepare(p.f).then(function (x) {
       p.media.w = x.w; p.media.h = x.h; if (x.thumbUrl) p.media.prev = p.media.prev || x.thumbUrl; if (cur === p.conv) paintRoom();

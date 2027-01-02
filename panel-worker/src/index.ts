@@ -10,7 +10,7 @@ import { adminGetMasterData, adminSaveMasterData, shioMapGet, adminGetIntegratio
 import { assistantAsk, assistantClearGaps, assistantGetConfig, assistantModels, assistantSaveConfig, assistantStatus, assistantTest } from "./api/assistant";
 import { CORS_HEADERS, json } from "./lib/respond";
 import { adminDeleteBroadcast, adminSendBroadcast, getBroadcasts, markBroadcastsRead } from "./api/broadcast";
-import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatGroupUpdate, chatForward, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPin, chatPref, chatPrune, chatReact, chatRead, chatSearch, chatSend, chatUploadStart } from "./api/chat";
+import { chatCreateGroup, chatDeleteConv, chatDeleteMessage, chatGroupUpdate, chatForward, chatList, chatMediaRequest, chatMessages, chatOpenDm, chatPin, chatPref, chatPrune, chatReact, chatRead, chatSearch, chatSend, chatSendMany, chatUploadStart } from "./api/chat";
 import { openLiveSocket } from "./lib/hub";
 import { getPhotos, photoPrune, photoRequest, removePhoto, setMyPhoto } from "./api/photo";
 import { pushInfo, pushSubscribe, pushTest, pushUnsubscribe, type Bg } from "./lib/webpush";
@@ -254,6 +254,7 @@ const ROUTES: Record<string, Handler> = {
 	chatPref: (env, b) => chatPref(env, s(b.token), b.conv, b.key, b.on),
 	chatRead: (env, b) => chatRead(env, s(b.token), b.conv, b.upTo),
 	chatSend: (env, b) => chatSend(env, s(b.token), b.conv, b.body, b.__bg as Bg),
+	chatSendMany: (env, b) => chatSendMany(env, s(b.token), b.conv, b.items, b.__bg as Bg),
 	chatUploadStart: (env, b) => chatUploadStart(env, s(b.token), b.conv, b.mime, b.size),
 	chatOpenDm: (env, b) => chatOpenDm(env, s(b.token), b.user),
 	chatCreateGroup: (env, b) => chatCreateGroup(env, s(b.token), b.name, b.users),
