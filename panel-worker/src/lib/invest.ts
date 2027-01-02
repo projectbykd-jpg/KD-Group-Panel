@@ -309,8 +309,8 @@ export function investCookieHeader(cfg: InvestConfig): string {
 
 // investIsLoginPage / InvestSessionExpired / InvestSiteDown / investSiteDownReason: murni (tanpa DB), dipindah ke invest-parse
 // supaya agen laptop kantor memakai logika yang SAMA persis.
-export { investIsLoginPage, InvestSessionExpired, InvestSiteDown, investSiteDownReason } from "./invest-parse";
-import { InvestSessionExpired, InvestSiteDown, investIsLoginPage, investSiteDownReason } from "./invest-parse";
+export { investIsLoginPage, InvestSessionExpired, InvestSiteDown, investSiteDownReason, InvestBlocked, investBlockedReason } from "./invest-parse";
+import { InvestBlocked, InvestSessionExpired, InvestSiteDown, investBlockedReason, investIsLoginPage, investSiteDownReason } from "./invest-parse";
 
 // Header ala browser sungguhan. Panel agwlXX ada di belakang Cloudflare dgn
 // Bot Fight Mode — subrequest Worker yang cuma kirim UA + Cookie sering di-
@@ -334,6 +334,10 @@ export function investBrowserHeaders(cfg: InvestConfig): Record<string, string> 
 	};
 }
 
+/** Petunjuk bila situs agen memblokir server panel (IP pusat data Cloudflare/GitHub). */
+export const INVEST_BLOCKED_SERVER_HINT =
+	"Server panel tidak bisa dipakai untuk situs ini — tarik lewat laptop kantor: menu Auto Prediksi › Jalur Kedua › Lewat 'Laptop kantor', jalankan kd-agent.cmd, lalu centang 'Tarik lewat Laptop kantor' di Setting Invest, SIMPAN, dan klik LANJUTKAN SCAN.";
+
 export async function investFetch(cfg: InvestConfig, path: string): Promise<string> {
 	if (!cfg.PHPSESSID && !cfg.COOKIE_EXTRA) {
 		throw new Error("PHPSESSID kosong — isi & simpan dulu di menu INVEST.");
@@ -344,6 +348,8 @@ export async function investFetch(cfg: InvestConfig, path: string): Promise<stri
 		redirect: "manual",
 	});
 	const body = await res.text();
+	const blocked = investBlockedReason(body);
+	if (blocked) throw new InvestBlocked(`Situs agen MEMBLOKIR server panel (${blocked}) — bukan halaman admin.`);
 	if (investIsLoginPage(res.headers.get("location") || "", body)) throw new InvestSessionExpired();
 	const down = investSiteDownReason(body);
 	if (down) throw new InvestSiteDown(down);

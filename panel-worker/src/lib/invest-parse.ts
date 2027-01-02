@@ -32,6 +32,29 @@ export class InvestSiteDown extends Error {
 	}
 }
 
+/** Situs agen MEMBLOKIR peminta (halaman blokir/penjaga Cloudflare, bukan halaman admin) -- biasanya karena IP peminta
+ *  (server panel/runner GitHub = IP pusat data). Turunan InvestSiteDown supaya penanganan lama tetap berlaku. */
+export class InvestBlocked extends InvestSiteDown {
+	constructor(msg: string) {
+		super(msg);
+		this.name = "InvestBlocked";
+	}
+}
+
+/** Halaman blokir/tantangan Cloudflare? -> keterangan singkat ("Cloudflare 1020, Ray 8f…"), selain itu null. */
+export function investBlockedReason(body: string): string | null {
+	const b = String(body || "");
+	if (b.length > 60_000 || /admin_invoice|name=["']periode["']/i.test(b)) return null;
+	const cf =
+		/cf-error-details|cf-wrapper|Cloudflare Ray ID|Attention Required! \| Cloudflare|Sorry, you have been blocked|cdn-cgi\/styles\/cf\.errors|cf-browser-verification|challenge-platform|cf_chl_opt|<title>Just a moment\.\.\.<\/title>/i.test(b);
+	// Template halaman galat Cloudflare (HTML5 boilerplate "no-js ie6 oldie") -- yang terlihat di laporan user.
+	const boiler = /<html class="no-js ie6 oldie"/i.test(b) && b.length < 12_000;
+	if (!cf && !boiler) return null;
+	const code = b.match(/cf-error-code[^>]*>\s*(\d{3,4})|Error(?: code)?\s*(?:<\/span>\s*<span[^>]*>)?\s*(\d{4})\b/i);
+	const ray = b.match(/Ray ID:?\s*(?:<[^>]+>\s*)*([0-9a-f]{8,})/i);
+	return ["Cloudflare", code ? code[1] || code[2] : "", ray ? "Ray " + ray[1].slice(0, 16) : ""].filter(Boolean).join(" ");
+}
+
 export function investSiteDownReason(body: string): string | null {
 	const b = String(body || "");
 	if (b.length < 4000 && /images\/maintenance\.jpg|sedang (?:dalam )?(?:maintenance|perbaikan)|under maintenance/i.test(b)) {
@@ -153,7 +176,8 @@ export async function discoverPasaran(doFetch: (path: string) => Promise<string>
 			const disc = parsePasaranOptions(html);
 			discDiag.push(cand.replace(".php", "") + ":" + html.length + "b/" + disc.length + "opt");
 			if (disc.length >= 20) return { pas: disc, pasSrc: cand.replace(".php", "") + "(" + disc.length + ")", discDiag };
-		} catch {
+		} catch (e) {
+			if (e instanceof InvestBlocked) throw e; // diblokir: semua halaman sama, tidak ada gunanya mencoba kandidat lain
 			discDiag.push(cand.replace(".php", "") + ":ERR");
 		}
 	}

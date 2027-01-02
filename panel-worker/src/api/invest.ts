@@ -7,6 +7,8 @@ import { tsNow } from "../lib/time";
 import {
 	INVEST_PASARAN,
 	InvestSessionExpired,
+	InvestBlocked,
+	INVEST_BLOCKED_SERVER_HINT,
 	investConfigForClient,
 	investFetch,
 	investGetState,
@@ -90,6 +92,7 @@ export async function investTestSession(env: Env, token: string) {
 		return { success: true, message: `Session valid (${html.length} bytes diterima).` };
 	} catch (e) {
 		const expired = e instanceof InvestSessionExpired;
+		if (e instanceof InvestBlocked) return { success: false, message: `${e.message} ${INVEST_BLOCKED_SERVER_HINT}` };
 		return {
 			success: false,
 			message: expired
