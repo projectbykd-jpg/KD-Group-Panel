@@ -2054,13 +2054,13 @@
       if (!pl.configured) {
         return `<div class="lap-setting-section">
           <div class="lap-setting-title"><i class="fa-solid fa-route"></i>Jalur Kedua (Proxy) untuk Lap Admin</div>
-          <div class="text-[11px] text-slate-400">Belum ada proxy. Untuk website IP-locked (mis. agwl), atur proxy dulu di <b>menu Auto Prediksi › Sesi Website › kartu 'Jalur Kedua (Proxy)'</b> (host/port/user/sandi). Setelah itu kembali ke sini untuk memilih website Lap Admin mana yang memakainya. Website yang tidak dipilih tetap <b>jalur normal</b> seperti biasa.</div>
+          <div class="text-[11px] text-slate-400">Belum ada proxy. Untuk website IP-locked (mis. agwl), atur proxy dulu di <b>menu Auto Prediksi › Sesi Website › kartu 'Jalur Kedua'</b> (Lewat: Proxy; host/port/user/sandi). Agen Laptop kantor belum melayani Lap Admin. Setelah itu kembali ke sini untuk memilih website Lap Admin mana yang memakainya. Website yang tidak dipilih tetap <b>jalur normal</b> seperti biasa.</div>
         </div>`;
       }
       const chips = (sites || []).map(x => `<label class="ai-chip" style="cursor:pointer"><input type="checkbox" class="lapPxSite" value="${esc(x.website)}" ${(pl.lapSites || []).includes(x.website) ? 'checked' : ''} style="margin-right:6px">${esc(x.brand || x.website)}</label>`).join('') || '<span class="text-[11px] text-slate-400">Belum ada website.</span>';
       return `<div class="lap-setting-section">
         <div class="lap-setting-title"><i class="fa-solid fa-route"></i>Jalur Kedua (Proxy) untuk Lap Admin</div>
-        <div class="text-[11px] text-slate-400 mb-2">Proxy: <b>${esc(pl.scheme || '')}://${esc(pl.host || '')}:${esc(String(pl.port || ''))}</b> (diatur di menu Auto Prediksi). Centang website yang <b>tarik datanya lewat proxy</b> (IP tetap, untuk agwl). Yang <b>tidak dicentang tetap JALUR NORMAL</b> (lebih cepat). Lap Mozart tidak lewat proxy.</div>
+        <div class="text-[11px] text-slate-400 mb-2">Proxy: <b>${esc(pl.scheme || '')}://${esc(pl.host || '')}:${esc(String(pl.port || ''))}</b> (diatur di menu Auto Prediksi; agen Laptop kantor belum melayani Lap Admin — tanpa proxy aktif, jangan centang). Centang website yang <b>tarik datanya lewat proxy</b> (IP tetap, untuk agwl). Yang <b>tidak dicentang tetap JALUR NORMAL</b> (lebih cepat). Lap Mozart tidak lewat proxy.</div>
         <div class="ai-chips">${chips}</div>
         <div class="mt-2"><button type="button" onclick="lapSaveProxySites()" class="bg-sky-500/90 hover:bg-sky-500 text-slate-950 font-bold px-4 py-2 rounded-lg text-xs"><i class="fa-solid fa-floppy-disk mr-1"></i>SIMPAN JALUR 2 LAP ADMIN</button></div>
       </div>`;
@@ -5712,23 +5712,63 @@
       autoInputBadges();
       autoInputTotoLoad();
     }
-    // Jalur Kedua: permintaan ke admin website dikirim lewat proxy milik user (IP tetap). Berlaku untuk semua website akun ini bila dinyalakan.
+    // Jalur Kedua: permintaan ke admin website dijalankan dari IP yang benar -- lewat proxy milik user (runner GitHub) ATAU langsung
+    // dari laptop kantor ber-IP terdaftar (agen laptop, tanpa proxy). Berlaku untuk website akun ini yang dicentang.
+    let aiAgentNewKey = ''; // kunci agen yang BARU dibuat: hanya ada di memori halaman ini (server tidak pernah mengirimnya lagi)
     function aiProxyHtml(st) {
       const p = (st && st.proxy) || {};
+      const a = (st && st.agent) || {};
+      const via = p.via === 'agent' ? 'agent' : 'proxy';
       const esc = escapeHtml;
       const cls = 'glass-inner border border-white/10 rounded-lg p-2 text-xs font-mono text-white';
+      const agentPill = a.online ? '<span class="ai-pill ok"><i class="fa-solid fa-circle"></i> Agen ONLINE</span>'
+        : a.seenAt ? '<span class="ai-pill bad"><i class="fa-solid fa-circle-xmark"></i> Agen OFFLINE</span>'
+        : `<span class="ai-pill">${a.hasKey ? 'Agen belum pernah tersambung' : 'Kunci agen belum dibuat'}</span>`;
+      const agentMeta = [a.ip ? `IP laptop terlihat: <b>${esc(a.ip)}</b>` : '', a.seenAt ? 'terakhir ' + esc(String(a.seenAt).slice(5, 16)) : '', a.ver ? 'versi ' + esc(a.ver) : ''].filter(Boolean).join(' · ');
+      const offlineWarn = p.enabled && via === 'agent' && !a.online
+        ? `<div class="ai-alert mt-2"><i class="fa-solid fa-triangle-exclamation"></i><div>Jalur Kedua AKTIF lewat Laptop kantor, tetapi agen <b>tidak tersambung</b>. Job website yang dicentang akan menunggu lalu GAGAL ("Tidak sempat dijalankan"). Nyalakan laptop kantor dan buka <b>kd-agent.cmd</b>.</div></div>` : '';
       return `<div class="ai-box mt-4" id="aiProxyBox">
         <div class="flex items-center gap-2 flex-wrap">
-          <div class="text-xs font-bold text-white"><i class="fa-solid fa-route mr-1"></i>Jalur Kedua (Proxy)</div>
-          <span class="ai-pill ${p.enabled ? 'ok' : ''}">${p.enabled ? '<i class="fa-solid fa-check"></i> AKTIF' : 'Nonaktif'}</span>
+          <div class="text-xs font-bold text-white"><i class="fa-solid fa-route mr-1"></i>Jalur Kedua</div>
+          <span class="ai-pill ${p.enabled ? 'ok' : ''}">${p.enabled ? '<i class="fa-solid fa-check"></i> AKTIF · ' + (via === 'agent' ? 'Laptop kantor' : 'Proxy') : 'Nonaktif'}</span>
         </div>
-        <div class="text-[11px] text-slate-400">Admin website tertentu (mis. agwl) mematikan sesi bila dipakai dari IP selain IP tempat Anda login. Bila Jalur Kedua <b>AKTIF</b>, semua permintaan panel ke admin website <b>akun ini</b> (Auto Prediksi, Uji, Total, Toto Macau) dikirim lewat proxy di bawah — pakai IP tetap yang sama dengan IP login Anda. Nonaktif = jalur biasa seperti sebelumnya. Kata sandi proxy tidak pernah ditampilkan ulang.</div>
-        <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 mt-2">
-          <label class="ai-field"><span>Jenis</span><select id="aiPxScheme" class="${cls}"><option value="http" ${p.scheme === 'socks5' ? '' : 'selected'}>HTTP (CONNECT)</option><option value="socks5" ${p.scheme === 'socks5' ? 'selected' : ''}>SOCKS5</option></select></label>
-          <label class="ai-field sm:col-span-2"><span>Host</span><input id="aiPxHost" type="text" autocomplete="off" value="${esc(p.host || '')}" placeholder="mis. gate.penyedia.com" class="${cls}"></label>
-          <label class="ai-field"><span>Port</span><input id="aiPxPort" type="text" inputmode="numeric" autocomplete="off" value="${esc(String(p.port || ''))}" placeholder="8000" class="${cls}"></label>
-          <label class="ai-field sm:col-span-2"><span>User proxy</span><input id="aiPxUser" type="text" autocomplete="off" value="${esc(p.user || '')}" placeholder="(kosong bila tanpa login)" class="${cls}"></label>
-          <label class="ai-field sm:col-span-2"><span>Kata sandi proxy</span><input id="aiPxPass" type="password" autocomplete="new-password" placeholder="${p.hasPass ? 'Kosongkan = pakai yang tersimpan' : 'Kata sandi proxy'}" class="${cls}"></label>
+        <div class="text-[11px] text-slate-400">Admin website tertentu (mis. agwl) mematikan sesi (admin logout) bila dipakai dari IP selain IP tempat Anda login — panel biasa keluar dari IP server, bukan IP kantor. Bila Jalur Kedua <b>AKTIF</b>, semua permintaan panel ke admin website <b>akun ini</b> (Auto Prediksi, Uji, Total, Toto Macau) dijalankan dari IP yang benar: <b>Laptop kantor</b> (agen di laptop ber-IP terdaftar, tanpa proxy) atau <b>Proxy</b> (runner GitHub lewat proxy Anda). Nonaktif = jalur biasa.</div>
+        <label class="ai-field mt-2" style="max-width:360px"><span>Lewat</span><select id="aiPxVia" class="${cls}" onchange="aiPxViaChange(this.value)">
+          <option value="agent" ${via === 'agent' ? 'selected' : ''}>Laptop kantor (agen, tanpa proxy)</option>
+          <option value="proxy" ${via === 'proxy' ? 'selected' : ''}>Proxy (runner GitHub)</option>
+        </select></label>
+        <div id="aiPxAgentBox" ${via === 'agent' ? '' : 'hidden'}>
+          <div class="flex items-center gap-2 flex-wrap mt-2">${agentPill}${agentMeta ? `<span class="ai-meta">${agentMeta}</span>` : ''}</div>
+          ${offlineWarn}
+          <ol class="ai-steps text-[11px] text-slate-400 mt-2">
+            <li>Pasang <b>Node.js LTS</b> di laptop kantor (sekali saja) dari nodejs.org.</li>
+            <li>Klik <b>Unduh kd-agent.cmd</b>, simpan di satu folder (mis. folder Documents › KD-Agen). Bila Chrome/Windows memperingatkan, pilih <b>Simpan</b> / <b>Tetap jalankan</b>.</li>
+            <li>Klik <b>Buat kunci agen</b> lalu <b>Salin</b>. Klik dua kali kd-agent.cmd di laptop, tempel kuncinya, Enter.</li>
+            <li>Klik <b>Cek agen</b>: harus <b>ONLINE</b> dan IP laptop = IP kantor yang di-whitelist admin. Lalu <b>SIMPAN &amp; AKTIFKAN</b>.</li>
+            <li>Supaya jalan sendiri: Win+R › <b>shell:startup</b> › taruh shortcut kd-agent.cmd. Setel laptop agar <b>tidak tidur</b> (Sleep: Never).</li>
+          </ol>
+          <div class="text-[11px] text-slate-400 mt-1">Laptop hanya membuat koneksi keluar (tidak perlu buka port router). Catatan: <b>Lap Admin</b> belum lewat agen laptop — tetap mengikuti pengaturan Jalur Kedua di menu Lap Admin.</div>
+          <div id="aiAgentKeyOut">${aiAgentKeyHtml()}</div>
+          <div class="ai-site-actions mt-2">
+            <a class="ai-btn" href="/kd-agent.cmd" download="kd-agent.cmd"><i class="fa-solid fa-download"></i>Unduh kd-agent.cmd</a>
+            <button onclick="autoInputAgentKey(${a.hasKey ? 'true' : 'false'})" class="ai-btn"><i class="fa-solid fa-key"></i>${a.hasKey ? 'Buat ulang kunci' : 'Buat kunci agen'}</button>
+            <button onclick="autoInputProxyTest('agent')" class="ai-btn"><i class="fa-solid fa-stethoscope"></i>Cek agen</button>
+            <button onclick="autoInputAgentRevoke()" class="ai-btn danger" ${a.hasKey ? '' : 'disabled'}><i class="fa-solid fa-ban"></i>Cabut kunci</button>
+          </div>
+        </div>
+        <div id="aiPxProxyBox" ${via === 'proxy' ? '' : 'hidden'}>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 mt-2">
+            <label class="ai-field"><span>Jenis</span><select id="aiPxScheme" class="${cls}"><option value="http" ${p.scheme === 'socks5' ? '' : 'selected'}>HTTP (CONNECT)</option><option value="socks5" ${p.scheme === 'socks5' ? 'selected' : ''}>SOCKS5</option></select></label>
+            <label class="ai-field sm:col-span-2"><span>Host</span><input id="aiPxHost" type="text" autocomplete="off" value="${esc(p.host || '')}" placeholder="mis. gate.penyedia.com" class="${cls}"></label>
+            <label class="ai-field"><span>Port</span><input id="aiPxPort" type="text" inputmode="numeric" autocomplete="off" value="${esc(String(p.port || ''))}" placeholder="8000" class="${cls}"></label>
+            <label class="ai-field sm:col-span-2"><span>User proxy</span><input id="aiPxUser" type="text" autocomplete="off" value="${esc(p.user || '')}" placeholder="(kosong bila tanpa login)" class="${cls}"></label>
+            <label class="ai-field sm:col-span-2"><span>Kata sandi proxy</span><input id="aiPxPass" type="password" autocomplete="new-password" placeholder="${p.hasPass ? 'Kosongkan = pakai yang tersimpan' : 'Kata sandi proxy'}" class="${cls}"></label>
+          </div>
+          <div class="text-[11px] text-slate-400 mt-1">Kata sandi proxy tidak pernah ditampilkan ulang.</div>
+          <div class="ai-site-actions mt-2">
+            <button onclick="autoInputProxyTest('proxy')" class="ai-btn" ${p.host ? '' : 'disabled'}><i class="fa-solid fa-vial"></i>Uji proxy (cek IP)</button>
+            <button onclick="autoInputProxyDelete()" class="ai-btn danger" ${p.host ? '' : 'disabled'}><i class="fa-solid fa-trash"></i>Hapus proxy</button>
+          </div>
         </div>
         <div class="mt-2">
           <div class="text-[11px] text-slate-400 mb-1"><i class="fa-solid fa-list-check mr-1"></i>Website yang pakai Jalur Kedua <b>(kosongkan = SEMUA)</b>. Website yang tidak dicentang tetap jalur normal (lebih cepat, Total langsung tampil).</div>
@@ -5736,25 +5776,72 @@
         </div>
         <div class="ai-site-actions mt-2">
           <button onclick="autoInputProxySave(${p.enabled ? 'true' : 'false'})" class="ai-btn primary"><i class="fa-solid fa-floppy-disk"></i>Simpan</button>
-          <button onclick="autoInputProxyTest()" class="ai-btn" ${p.host ? '' : 'disabled'}><i class="fa-solid fa-vial"></i>Uji proxy (cek IP)</button>
-          <button onclick="autoInputProxySave(${p.enabled ? 'false' : 'true'})" class="ai-btn ${p.enabled ? 'danger' : 'primary'}">${p.enabled ? 'NONAKTIFKAN' : 'SIMPAN & AKTIFKAN'}</button>
-          <button onclick="autoInputProxyDelete()" class="ai-btn danger" ${p.host ? '' : 'disabled'}><i class="fa-solid fa-trash"></i>Hapus</button>
+          <button onclick="autoInputProxySave(${p.enabled ? 'false' : 'true'})" class="ai-btn ${p.enabled ? 'danger' : 'primary'}">${p.enabled ? 'NONAKTIFKAN' : 'SIMPAN &amp; AKTIFKAN'}</button>
         </div>
       </div>`;
+    }
+    function aiPxViaChange(v) {
+      const agent = v === 'agent';
+      const ab = document.getElementById('aiPxAgentBox'), pb = document.getElementById('aiPxProxyBox');
+      if (ab) ab.hidden = !agent;
+      if (pb) pb.hidden = agent;
+    }
+    function aiAgentKeyHtml() {
+      if (!aiAgentNewKey) return '';
+      return `<div class="ai-box mt-2" style="border-color:var(--ui-accent)">
+        <div class="text-[11px] text-slate-300 mb-1"><i class="fa-solid fa-key mr-1"></i>Kunci agen baru — <b>hanya ditampilkan sekali</b>. Tempel di jendela kd-agent saat diminta. Jangan dibagikan.</div>
+        <div class="flex gap-2 flex-wrap"><input id="aiAgentKeyBox" type="text" readonly value="${escapeHtml(aiAgentNewKey)}" class="glass-inner border border-white/10 rounded-lg p-2 text-xs font-mono text-white" style="flex:1 1 260px;min-width:0" onclick="this.select()">
+        <button onclick="aiAgentKeyCopy()" class="ai-btn primary"><i class="fa-regular fa-copy"></i>Salin</button></div>
+      </div>`;
+    }
+    function aiAgentKeyCopy() {
+      const box = document.getElementById('aiAgentKeyBox');
+      if (!box) return;
+      const done = () => toast('Kunci agen disalin');
+      navigator.clipboard.writeText(box.value).then(done).catch(() => { box.focus(); box.select(); try { document.execCommand('copy'); done(); } catch (e) { toast('Salin manual dari kotak kunci'); } });
+    }
+    function autoInputAgentKey(hasKey) {
+      const go = () => google.script.run
+        .withSuccessHandler(res => {
+          if (apiFailed(res)) { toast(apiMessage(res)); return; }
+          aiAgentNewKey = String(res.key || '');
+          const out = document.getElementById('aiAgentKeyOut');
+          if (out) out.innerHTML = aiAgentKeyHtml();
+          toast(apiMessage(res));
+        })
+        .withFailureHandler(err => toast((err && err.message) || 'Gagal membuat kunci'))
+        .autoInputAgentKeyCreate(currentSessionToken);
+      if (!hasKey) { go(); return; }
+      confirmCenter({ type: 'warning', title: 'Buat ulang kunci agen?', message: 'Kunci lama langsung tidak berlaku. Agen di laptop harus diberi kunci baru (hapus kd-agent.json di folder agen, lalu jalankan ulang kd-agent.cmd).', confirmText: 'BUAT ULANG', showCancel: true }).then(ok => { if (ok) go(); });
+    }
+    function autoInputAgentRevoke() {
+      confirmCenter({ type: 'danger', title: 'Cabut kunci agen?', message: 'Agen di laptop langsung ditolak panel. Job Jalur Kedua lewat Laptop kantor tidak akan dijalankan sampai kunci baru dibuat.', confirmText: 'CABUT', showCancel: true }).then(ok => {
+        if (!ok) return;
+        google.script.run
+          .withSuccessHandler(res => { if (apiFailed(res)) { toast(apiMessage(res)); return; } aiAgentNewKey = ''; toast(apiMessage(res)); loadAutoInputPage(true); })
+          .withFailureHandler(err => toast((err && err.message) || 'Gagal'))
+          .autoInputAgentKeyRevoke(currentSessionToken);
+      });
     }
     function autoInputProxySave(enabled) {
       const v = id => (document.getElementById(id) || {}).value || '';
       const sites = Array.from(document.querySelectorAll('.aiPxSite:checked')).map(el => el.value);
+      const via = v('aiPxVia') === 'agent' ? 'agent' : 'proxy';
       google.script.run
-        .withSuccessHandler(res => { if (apiFailed(res)) { toast(apiMessage(res)); return; } toast(res.enabled ? 'Jalur Kedua AKTIF' : 'Pengaturan proxy disimpan'); loadAutoInputPage(true); })
+        .withSuccessHandler(res => { if (apiFailed(res)) { toast(apiMessage(res)); return; } toast(res.message || (res.enabled ? 'Jalur Kedua AKTIF (' + (via === 'agent' ? 'Laptop kantor' : 'Proxy') + ')' : 'Pengaturan Jalur Kedua disimpan')); loadAutoInputPage(true); })
         .withFailureHandler(err => toast((err && err.message) || 'Gagal menyimpan'))
-        .autoInputSaveProxy(currentSessionToken, { enabled: !!enabled, scheme: v('aiPxScheme'), host: v('aiPxHost'), port: v('aiPxPort'), user: v('aiPxUser'), pass: v('aiPxPass'), sites: sites });
+        .autoInputSaveProxy(currentSessionToken, { enabled: !!enabled, via: via, scheme: v('aiPxScheme'), host: via === 'agent' ? '' : v('aiPxHost'), port: v('aiPxPort'), user: v('aiPxUser'), pass: v('aiPxPass'), sites: sites });
     }
-    function autoInputProxyTest() {
-      showActionPopup('LOADING', 'Menguji proxy', 'Menyambung lewat proxy dan menanyakan IP yang terlihat dari luar...', 'fa-vial');
+    function autoInputProxyTest(kind) {
+      const agent = kind === 'agent';
+      showActionPopup('LOADING', agent ? 'Memeriksa agen laptop' : 'Menguji proxy', agent ? 'Membaca detak terakhir agen di laptop kantor...' : 'Menyambung lewat proxy dan menanyakan IP yang terlihat dari luar...', agent ? 'fa-stethoscope' : 'fa-vial');
       google.script.run
-        .withSuccessHandler(res => { const ok = !!(res && res.success); showActionPopup(ok ? 'DONE' : 'ERROR', ok ? 'Proxy bekerja' : 'Proxy gagal', apiMessage(res), ok ? 'fa-check' : 'fa-triangle-exclamation'); })
-        .withFailureHandler(err => showActionPopup('ERROR', 'Proxy gagal', (err && err.message) || 'Gagal', 'fa-triangle-exclamation'))
+        .withSuccessHandler(res => {
+          const ok = !!(res && res.success);
+          showActionPopup(ok ? 'DONE' : 'ERROR', agent ? (ok ? 'Agen laptop ONLINE' : 'Agen laptop belum siap') : (ok ? 'Proxy bekerja' : 'Proxy gagal'), apiMessage(res), ok ? 'fa-check' : 'fa-triangle-exclamation');
+          if (agent) loadAutoInputPage(true);
+        })
+        .withFailureHandler(err => showActionPopup('ERROR', agent ? 'Cek agen gagal' : 'Proxy gagal', (err && err.message) || 'Gagal', 'fa-triangle-exclamation'))
         .autoInputTestProxy(currentSessionToken);
     }
     function autoInputProxyDelete() {

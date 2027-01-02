@@ -99,6 +99,8 @@ const ARG_MAP = {
 	autoInputSaveProxy: ["token", "data"],
 	autoInputDeleteProxy: ["token"],
 	autoInputTestProxy: ["token"],
+	autoInputAgentKeyCreate: ["token"],
+	autoInputAgentKeyRevoke: ["token"],
 	autoInputClearJob: ["token", "jobId"],
 	autoInputHideJobs: ["token", "ids"],
 	autoInputDismissToto: ["token", "ids"],
@@ -486,7 +488,7 @@ writeFileSync(
 		"  Referrer-Policy: strict-origin-when-cross-origin",
 		"  Strict-Transport-Security: max-age=31536000",
 		"  Permissions-Policy: camera=(), geolocation=(), payment=(), usb=(), microphone=(self)",
-		"/vendor/*", "  Cache-Control: public, max-age=2592000, immutable", "/*.svg", "  Cache-Control: public, max-age=86400", "/logo.png", "  Cache-Control: public, max-age=86400", "/favicon.png", "  Cache-Control: public, max-age=86400", "/app-*.png", "  Cache-Control: public, max-age=86400", "/sw.js", "  Cache-Control: no-cache", "/version.json", "  Cache-Control: no-store", "/daylivechat-autobot.js", "  Cache-Control: no-cache", "/backup-tools.js", "  Cache-Control: no-cache", ""].join("\n"),
+		"/vendor/*", "  Cache-Control: public, max-age=2592000, immutable", "/*.svg", "  Cache-Control: public, max-age=86400", "/logo.png", "  Cache-Control: public, max-age=86400", "/favicon.png", "  Cache-Control: public, max-age=86400", "/app-*.png", "  Cache-Control: public, max-age=86400", "/sw.js", "  Cache-Control: no-cache", "/version.json", "  Cache-Control: no-store", "/daylivechat-autobot.js", "  Cache-Control: no-cache", "/backup-tools.js", "  Cache-Control: no-cache", "/kd-agent.mjs", "  Cache-Control: no-cache", "/kd-agent.cmd", "  Cache-Control: no-cache", "  Content-Disposition: attachment; filename=kd-agent.cmd", "/kd-agent-version.json", "  Cache-Control: no-store", ""].join("\n"),
 	"utf8",
 );
 // Bot Live Chat untuk BOOKMARKLET (tanpa Tampermonkey, tanpa file di laptop): kode yang sama dengan userscript,
@@ -500,6 +502,70 @@ writeFileSync(
 }
 // Alat kunci & uji backup (Admin > Backup): kode yang sama persis dengan server/runner, dimuat hanya saat dipakai.
 buildSync({ entryPoints: [resolve(root, "src/browser/backup-tools.ts")], outfile: resolve(outDir, "backup-tools.js"), bundle: true, minify: true, format: "iife", globalName: "KDBackup", target: "es2022" });
+// AGEN LAPTOP (Jalur Kedua Auto Prediksi lewat laptop kantor, runner/laptop-agent.ts): dibundel MANDIRI untuk Node (tanpa npm install;
+// @libsql di-stub karena agen tak menyentuh database) dan disajikan dari server panel sendiri. Sidik jari agen dihitung dari isi
+// bundel -> perubahan UI saja tidak memaksa agen memperbarui diri; perubahan logika Auto Prediksi langsung ikut ke laptop.
+{
+	const wr = readFileSync(resolve(root, "wrangler.jsonc"), "utf8");
+	const panelUrl = (wr.match(/"PUBLIC_URL"\s*:\s*"([^"]+)"/) || [])[1] || "";
+	if (!/^https:\/\//.test(panelUrl)) {
+		console.error("ERROR: vars.PUBLIC_URL (https://...) tidak ditemukan di wrangler.jsonc (dipakai agen laptop).");
+		process.exit(1);
+	}
+	const res = buildSync({
+		entryPoints: [resolve(root, "runner/laptop-agent.ts")],
+		bundle: true,
+		platform: "node",
+		format: "esm",
+		target: "node18",
+		write: false,
+		alias: { "@libsql/client/web": resolve(root, "runner/libsql-stub.mjs") },
+		external: ["cloudflare:sockets"],
+		define: { __KD_PANEL_URL__: JSON.stringify(panelUrl) },
+		logLevel: "error",
+	});
+	const code = res.outputFiles[0].text;
+	if (code.includes("cloudflare:sockets")) {
+		console.error("ERROR: bundel agen laptop menarik cloudflare:sockets (tidak ada di Node). Periksa impor runner/laptop-agent.ts.");
+		process.exit(1);
+	}
+	const agentBuild = createHash("sha256").update(code).digest("hex").slice(0, 12);
+	writeFileSync(resolve(outDir, "kd-agent.mjs"), `globalThis.__KD_AGENT_BUILD__ = ${JSON.stringify(agentBuild)};\n${code}`, "utf8");
+	writeFileSync(resolve(outDir, "kd-agent-version.json"), JSON.stringify({ v: agentBuild }), "utf8");
+	// Peluncur Windows: cek Node, perbarui agen dari panel (gagal unduh = pakai versi lama), jalankan, hidup lagi bila berhenti.
+	const cmd = [
+		"@echo off",
+		"setlocal",
+		"title KD Agen Laptop - JANGAN DITUTUP",
+		'cd /d "%~dp0"',
+		"where node >nul 2>nul",
+		"if errorlevel 1 (",
+		"  echo Node.js belum terpasang. Unduh versi LTS di https://nodejs.org lalu pasang, kemudian jalankan file ini lagi.",
+		"  pause",
+		"  exit /b 1",
+		")",
+		":loop",
+		`curl -fsS --max-time 90 -o kd-agent.new.mjs "${panelUrl}/kd-agent.mjs" && move /y kd-agent.new.mjs kd-agent.mjs >nul`,
+		"if not exist kd-agent.mjs (",
+		"  echo Gagal mengunduh agen dari panel. Cek internet kantor. Mencoba lagi dalam 30 detik...",
+		"  timeout /t 30 /nobreak >nul",
+		"  goto loop",
+		")",
+		"node kd-agent.mjs %*",
+		"if errorlevel 3 goto loop",
+		"if errorlevel 2 (",
+		"  echo Periksa pesan di atas, lalu tekan sembarang tombol untuk mencoba lagi.",
+		"  pause >nul",
+		"  goto loop",
+		")",
+		"echo Agen berhenti. Mulai ulang dalam 10 detik... (tutup jendela ini untuk berhenti)",
+		"timeout /t 10 /nobreak >nul",
+		"goto loop",
+		"",
+	].join("\r\n");
+	writeFileSync(resolve(outDir, "kd-agent.cmd"), cmd, "utf8");
+	console.log("OK -> public/kd-agent.mjs (" + code.length + " bytes, versi " + agentBuild + ")");
+}
 // Sidik jari versi: panel yang terbuka membandingkan miliknya dengan /version.json (file statis, tidak memakai kuota Worker) lalu memuat
 // ulang sendiri bila beda. Dihitung dari ISI halaman: deploy yang hanya mengubah server tidak memaksa refresh (logika server langsung berlaku).
 if (!out.includes('content="__KD_BUILD__"')) {

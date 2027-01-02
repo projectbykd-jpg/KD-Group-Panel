@@ -71,11 +71,14 @@ import {
 	autoInputSaveProxy,
 	autoInputDeleteProxy,
 	autoInputTestProxy,
+	autoInputAgentKeyCreate,
+	autoInputAgentKeyRevoke,
 	autoInputSetEnabled,
 	autoInputSetMarkets,
 	autoInputTest,
 } from "./api/auto-input";
 import { adminDeleteSite, adminListSites, adminSaveSite } from "./api/sites";
+import { agentDone, agentPoll, agentTotoDone, agentTotoNext } from "./api/agent";
 import { getClosedMenus, setClosedMenus, setMaintenance } from "./api/settings";
 import { adminMusicHide, adminMusicSyncNow, getMusicList, musicMaintainTick, musicPlayed, searchMusic, searchMusicLocal } from "./api/music";
 import { getCurrentUserProfile, getLivePanelData } from "./api/live";
@@ -320,6 +323,13 @@ const ROUTES: Record<string, Handler> = {
 	autoInputSaveProxy: (env, b) => autoInputSaveProxy(env, s(b.token), (b.data ?? {}) as Record<string, unknown>),
 	autoInputDeleteProxy: (env, b) => autoInputDeleteProxy(env, s(b.token)),
 	autoInputTestProxy: (env, b) => autoInputTestProxy(env, s(b.token)),
+	autoInputAgentKeyCreate: (env, b) => autoInputAgentKeyCreate(env, s(b.token)),
+	autoInputAgentKeyRevoke: (env, b) => autoInputAgentKeyRevoke(env, s(b.token)),
+	// Agen laptop kantor (Jalur Kedua tanpa proxy) -- auth via kunci agen per akun, bukan sesi (api/agent.ts). __ip ditimpa server.
+	agentPoll: (env, b) => agentPoll(env, s(b.agentKey), s(b.__ip), s(b.ver)),
+	agentDone: (env, b) => agentDone(env, s(b.agentKey), s(b.__ip), s(b.ver), (b.data ?? {}) as Record<string, unknown>),
+	agentTotoNext: (env, b) => agentTotoNext(env, s(b.agentKey), s(b.__ip), s(b.ver), b.force === true),
+	agentTotoDone: (env, b) => agentTotoDone(env, s(b.agentKey), s(b.__ip), s(b.ver), s(b.website), b.rows),
 	autoInputDeleteSession: (env, b) => autoInputDeleteSession(env, s(b.token), s(b.website)),
 	autoInputClearJob: (env, b) => autoInputClearJob(env, s(b.token), rowId(b.jobId)),
 	autoInputHideJobs: (env, b) => autoInputHideJobs(env, s(b.token), b.ids),

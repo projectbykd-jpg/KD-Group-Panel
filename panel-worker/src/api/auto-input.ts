@@ -48,7 +48,8 @@ import {
 	setStage,
 	startJob,
 } from "../lib/auto-input";
-import { adminFetcherFor, claimNextProxyJob, deleteProxy, getJobById, getLatestJobFor, getProxy, proxyUsesSite, saveProxy } from "../lib/auto-input";
+import { adminFetcherFor, agentMode, claimNextProxyJob, deleteProxy, getJobById, getLatestJobFor, getProxy, parseVia, proxyReady, proxyUsesSite, saveProxy, type UserProxy } from "../lib/auto-input";
+import { agentAgeSec, createAgentKey, getAgentInfo, revokeAgentKey, type AgentInfo } from "../lib/agent-key";
 import { cleanProxyInput, probeTunnel, proxyFetcher, tlsClientHello } from "../lib/proxy-fetch";
 import { findMarketCode, readPrediksiLastTotals, readPrediksiTotals, runAutoInput, type Fetcher } from "../lib/auto-input-run";
 
@@ -77,7 +78,8 @@ function mustOwnWebsite(profile: UserProfile, website: string): string {
 export async function autoInputGetState(env: Env, token: string) {
 	const s = await gate(env, token);
 	// 3 query Turso saja (dulu 5+ ditambah ensure 12 perintah): config (saklar + pasaran mati), sesi, riwayat job.
-	const [cfg, sessions, jobs] = await Promise.all([getConfig(env, s.username), getSessions(env, s.username), listJobs(env, s.username)]);
+	const [cfg, sessions, jobs, offlineSec] = await Promise.all([getConfig(env, s.username), getSessions(env, s.username), listJobs(env, s.username), getSys(env, "sys_agent_offline_sec")]);
+	const agent = agentStatusOf(cfg.agent, offlineSec);
 	const proxy = cfg.proxy;
 	const { enabled } = cfg;
 	const isAdmin = s.profile.role === "ADMIN";
@@ -111,7 +113,9 @@ export async function autoInputGetState(env: Env, token: string) {
 		}),
 		jobs,
 		// Jalur kedua (proxy): kata sandi TIDAK pernah dikirim balik -- hanya penanda "terisi".
-		proxy: { enabled: !!proxy?.enabled, scheme: proxy?.scheme ?? "http", host: proxy?.host ?? "", port: proxy?.port || "", user: proxy?.user ?? "", hasPass: !!proxy?.pass, sites: proxy?.sites ?? [] },
+		proxy: { enabled: !!proxy?.enabled, via: proxy?.via ?? "proxy", scheme: proxy?.scheme ?? "http", host: proxy?.host ?? "", port: proxy?.port || "", user: proxy?.user ?? "", hasPass: !!proxy?.pass, sites: proxy?.sites ?? [] },
+		// Agen laptop (Jalur Kedua lewat laptop kantor): status saja -- kunci asli TIDAK pernah dikirim balik (hanya saat dibuat).
+		agent,
 		historyDays: await getSys(env, "sys_auto_input_history_days"),
 		retryMax: await getSys(env, "sys_auto_input_retry_max"),
 		retryGapMin: await getSys(env, "sys_auto_input_retry_gap_min"),
@@ -161,16 +165,23 @@ export async function autoInputDeleteSession(env: Env, token: string, website: s
 export async function autoInputSaveProxy(env: Env, token: string, data: Record<string, unknown>) {
 	const s = await gate(env, token);
 	const old = await getProxy(env, s.username);
-	const c = cleanProxyInput({ scheme: data.scheme, host: data.host, port: data.port, user: data.user, pass: data.pass });
+	const via = parseVia(data.via ?? old?.via);
+	// Mode Laptop kantor tidak memakai proxy: kolom host kosong = data proxy lama dibiarkan apa adanya (bisa kembali ke mode proxy).
+	const keepOld = via === "agent" && !String(data.host ?? "").trim();
+	const c = keepOld
+		? { ok: true as const, cfg: { scheme: old?.scheme ?? ("http" as const), host: old?.host ?? "", port: old?.port ?? 0, user: old?.user ?? "", pass: "" } }
+		: cleanProxyInput({ scheme: data.scheme, host: data.host, port: data.port, user: data.user, pass: data.pass });
 	const sites = Array.isArray(data.sites) ? (data.sites as unknown[]).map((x) => String(x).trim().toUpperCase()).filter((x) => s.profile.websites.includes(x)) : undefined;
 	if (!c.ok) return { success: false, message: c.error };
 	const enabled = !!data.enabled;
 	const pass = c.cfg.pass !== "" ? c.cfg.pass : old?.pass ?? "";
-	if (enabled && (!c.cfg.host || !c.cfg.port)) return { success: false, message: "Isi host dan port proxy dulu sebelum menyalakan Jalur Kedua." };
-	if (enabled && c.cfg.user && !pass) return { success: false, message: "User proxy terisi tetapi kata sandi kosong (atau sebaliknya)." };
-	await saveProxy(env, s.username, { enabled, scheme: c.cfg.scheme, host: c.cfg.host, port: c.cfg.port, user: c.cfg.user, pass: c.cfg.pass, sites });
-	await logActivity(env, s.username, "AUTO PREDIKSI JALUR KEDUA", `${enabled ? "AKTIF" : "Nonaktif"} — proxy ${c.cfg.scheme}://${c.cfg.host}:${c.cfg.port}`, "BERHASIL", "");
-	return { success: true, enabled };
+	if (via === "proxy" && enabled && (!c.cfg.host || !c.cfg.port)) return { success: false, message: "Isi host dan port proxy dulu sebelum menyalakan Jalur Kedua." };
+	if (via === "proxy" && enabled && c.cfg.user && !pass) return { success: false, message: "User proxy terisi tetapi kata sandi kosong (atau sebaliknya)." };
+	await saveProxy(env, s.username, { enabled, scheme: c.cfg.scheme, host: c.cfg.host, port: c.cfg.port, user: c.cfg.user, pass: c.cfg.pass, sites, via });
+	const lewat = via === "agent" ? "lewat Laptop kantor (agen)" : `proxy ${c.cfg.scheme}://${c.cfg.host}:${c.cfg.port}`;
+	await logActivity(env, s.username, "AUTO PREDIKSI JALUR KEDUA", `${enabled ? "AKTIF" : "Nonaktif"} — ${lewat}`, "BERHASIL", "");
+	const warn = via === "agent" && enabled && !(await getAgentInfo(env, s.username).catch(() => null)) ? " Kunci agen belum dibuat: klik 'Buat kunci agen', lalu pasang agen di laptop kantor." : "";
+	return { success: true, enabled, via, message: warn || undefined };
 }
 
 export async function autoInputDeleteProxy(env: Env, token: string) {
@@ -184,6 +195,14 @@ export async function autoInputDeleteProxy(env: Env, token: string) {
 export async function autoInputTestProxy(env: Env, token: string, fetchFn?: Fetcher) {
 	const s = await gate(env, token);
 	const p = await getProxy(env, s.username);
+	if (p?.via === "agent") {
+		const a = await agentStatus(env, s.username);
+		if (!a.hasKey) return { success: false, message: "Jalur Kedua memakai Laptop kantor, tetapi kunci agen belum dibuat. Klik 'Buat kunci agen', lalu pasang agen di laptop." };
+		if (!a.seenAt) return { success: false, message: "Agen laptop belum pernah tersambung. Jalankan kd-agent.cmd di laptop kantor dan tempel kunci agen saat diminta." };
+		return a.online
+			? { success: true, ip: a.ip || undefined, message: `Agen laptop ONLINE (terakhir ${a.ageSec} dtk lalu, versi ${a.ver || "?"}). IP laptop terlihat: ${a.ip || "?"} — pastikan sama dengan IP kantor yang di-whitelist admin.` }
+			: { success: false, ip: a.ip || undefined, message: `Agen laptop OFFLINE (terakhir terlihat ${a.seenAt} dari IP ${a.ip || "?"}). Cek laptop menyala, tidak tidur, internet kantor jalan, dan jendela kd-agent masih terbuka.` };
+	}
 	if (!p?.host || !p.port) return { success: false, message: "Proxy belum disimpan." };
 	const f = fetchFn ?? proxyFetcher(p, { timeoutMs: getSysCached("sys_fetch_timeout_sec") * 1000 });
 	// Uji bertahap supaya jelas di mana macetnya: (a) HTTP biasa lewat terowongan, (b) HTTPS cek-IP, (c) HTTPS website admin milik user.
@@ -270,6 +289,8 @@ export async function dispatchAutoInputProxy(env: Env, user: string): Promise<vo
 	if (!t) return; // belum dikonfigurasi
 	const u = String(user).trim();
 	if (!u) return;
+	// Mode Laptop kantor: agen di laptop yang menanyakan job sendiri (poll) -- runner GitHub TIDAK dipicu (ia keluar dari IP GitHub).
+	if (agentMode(await getProxy(env, u).catch(() => null))) return;
 	try {
 		const lockKey = `aiproxy:disp:${u.toLowerCase()}`;
 		if (await env.SESS.get(lockKey)) return; // sudah dipicu baru-baru ini
@@ -290,6 +311,7 @@ export async function dispatchTotoMacauProxy(env: Env, user?: string): Promise<v
 	const t = ghToken(env);
 	if (!t) return; // belum dikonfigurasi
 	const u = String(user ?? "").trim();
+	if (u && agentMode(await getProxy(env, u).catch(() => null))) return; // mode Laptop kantor: dibaca agen, bukan runner GitHub
 	try {
 		const lockKey = `totoproxy:disp:${u.toLowerCase() || "_all"}`;
 		if (await env.SESS.get(lockKey)) return; // sudah dipicu baru-baru ini
@@ -310,11 +332,19 @@ export async function dispatchTotoMacauProxy(env: Env, user?: string): Promise<v
  * konfigurasi proxy user. CATATAN KEAMANAN: PHPSESSID & sandi proxy MEMANG dikirim ke runner (lewat endpoint ber-CRON_KEY) —
  * itulah izin yang diberikan pemilik saat memilih Jalur Kedua; runner tidak pernah menuliskannya ke log.
  */
-export async function autoInputProxyNext(env: Env, user: string) {
+export async function autoInputProxyNext(env: Env, user: string, opts: { agent?: boolean } = {}) {
 	const u = String(user).trim();
 	if (!u) return { ok: false, message: "Query 'user' wajib diisi." };
 	const px = await getProxy(env, u);
-	if (!px?.enabled || !px.host || !px.port) return { ok: true, done: true, job: null, message: "Jalur Kedua tidak aktif untuk user ini." };
+	// Runner GitHub TIDAK melayani akun mode Laptop kantor (ia keluar dari IP GitHub -> sesi admin ditendang), dan agen laptop
+	// tidak melayani akun mode proxy. Keduanya berhenti dengan pesan jelas, bukan menjalankan job dari IP yang salah.
+	if (opts.agent) {
+		if (!agentMode(px)) return { ok: true, done: true, job: null, message: "Jalur Kedua lewat Laptop kantor belum aktif untuk akun ini (Auto Prediksi > Jalur Kedua)." };
+	} else {
+		if (agentMode(px)) return { ok: true, done: true, job: null, message: "Jalur Kedua akun ini memakai Laptop kantor (agen), bukan runner GitHub." };
+		if (!px?.enabled || !px.host || !px.port) return { ok: true, done: true, job: null, message: "Jalur Kedua tidak aktif untuk user ini." };
+	}
+	if (!px) return { ok: true, done: true, job: null, message: "Jalur Kedua tidak aktif untuk user ini." };
 	const [maxRetries, gapMin] = await Promise.all([getSys(env, "sys_auto_input_retry_max"), getSys(env, "sys_auto_input_retry_gap_min")]);
 	const claimed = await claimNextProxyJob(env, u, maxRetries, gapMin, px.sites);
 	if (!claimed) return { ok: true, done: true, job: null };
@@ -329,7 +359,8 @@ export async function autoInputProxyNext(env: Env, user: string) {
 		maxRetries,
 		gapMin,
 		allowNextDay: await allowNextDay(env),
-		proxy: { scheme: px.scheme, host: px.host, port: px.port, user: px.user, pass: px.pass },
+		// Agen laptop menembak admin LANGSUNG (IP kantor) -> tidak ada proxy (dan sandi proxy lama tidak ikut dikirim).
+		proxy: opts.agent ? null : { scheme: px.scheme, host: px.host, port: px.port, user: px.user, pass: px.pass },
 		job: {
 			id: claimed.job.id,
 			retry: claimed.retry,
@@ -434,12 +465,13 @@ export async function autoInputTest(env: Env, token: string, website: string, ma
 	if (!sess?.phpsessid) return { success: false, message: `PHPSESSID ${w} belum disimpan.` };
 	const mk = String(market ?? "").trim().toUpperCase();
 	if (!mk) return { success: false, message: "Isi nama pasaran untuk diuji (mis. OREGON06)." };
-	// Jalur Kedua AKTIF: Worker tidak bisa menjangkau admin. Buat JOB UJI (dry-run) & picu runner GitHub — hasilnya dipoll browser.
-	if (!fetchFn && (await proxyForSite(env, s.username, w))) {
+	// Jalur Kedua AKTIF: Worker tidak bisa menjangkau admin. Buat JOB UJI (dry-run) & picu runner GitHub / biarkan agen laptop mengambilnya — hasilnya dipoll browser.
+	const jk = fetchFn ? null : await jalurKedua(env, s.username, w);
+	if (jk) {
 		const started = await startJob(env, s.username, w, { ok: true, market: mk, prizes: ["0000", "0000", "0000"], date: dateKeyNow(), key: `UJI:${Date.now()}` });
 		if ("existing" in started) return { success: false, message: "Uji sebelumnya masih berjalan — tunggu sebentar lalu coba lagi." };
 		await dispatchAutoInputProxy(env, s.username);
-		return { success: true, pending: true, jobId: started.id, message: `Uji ${w} ${mk} dikirim ke GitHub (lewat proxy). Menunggu hasil… (dry-run: cek login + baca form, TIDAK mengubah apa pun di admin)` };
+		return { success: true, pending: true, jobId: started.id, message: `Uji ${w} ${mk} dikirim ke ${jk.name}. Menunggu hasil… (dry-run: cek login + baca form, TIDAK mengubah apa pun di admin)` };
 	}
 	const r = await runAutoInput({
 		session: sess,
@@ -466,7 +498,7 @@ export async function autoInputProxyTestStatus(env: Env, token: string, jobId: n
 	const s = await gate(env, token);
 	const job = await getJobById(env, s.username, Number(jobId));
 	if (!job) return { success: false, pending: false, message: "Uji tidak ditemukan." };
-	if (job.status === "QUEUED" || job.status === "RUNNING") return { success: false, pending: true, message: "Menunggu runner GitHub…" };
+	if (job.status === "QUEUED" || job.status === "RUNNING") return { success: false, pending: true, message: "Menunggu runner GitHub / agen laptop…" };
 	const okUji = /UJI Jalur Kedua BERHASIL/.test(job.detail);
 	return { success: okUji, pending: false, message: job.detail };
 }
@@ -498,7 +530,7 @@ export interface ManualCheck {
 }
 
 /** Pesan bila Total diminta saat saklar Auto Prediksi OFF: tidak ada permintaan apa pun ke admin website. */
-const AUTO_PROXY_TOTALS_MSG = "Jalur Kedua AKTIF: pembacaan Total lewat panel tidak tersedia (admin hanya bisa dijangkau dari GitHub lewat proxy). Total pasaran yang di-auto tetap terbaca otomatis dari Riwayat Job saat KIRIM SEMUA.";
+const AUTO_PROXY_TOTALS_MSG = "Jalur Kedua AKTIF: pembacaan Total lewat panel tidak tersedia (admin hanya bisa dijangkau lewat Jalur Kedua: runner GitHub/proxy atau agen laptop kantor). Total pasaran yang di-auto tetap terbaca otomatis dari Riwayat Job saat KIRIM SEMUA.";
 const AUTO_OFF_TOTALS_MSG = "Auto Prediksi sedang OFF, jadi Total Omset/Referal/Menang tidak dibaca. Nyalakan 'Aktifkan' di menu Auto Prediksi bila ingin dibaca lagi.";
 
 /**
@@ -554,11 +586,59 @@ export async function autoInputAfterSend(
 
 /** true bila user menyalakan Jalur Kedua & mengisinya lengkap (semua admin-call-nya harus lewat runner GitHub, bukan Worker). */
 async function proxyAny(env: Env, username: string): Promise<boolean> {
-	const px = await getProxy(env, username).catch(() => null);
-	return !!(px?.enabled && px.host && px.port);
+	return proxyReady(await getProxy(env, username).catch(() => null));
 }
 async function proxyForSite(env: Env, username: string, website: string): Promise<boolean> {
 	return proxyUsesSite(await getProxy(env, username).catch(() => null), website);
+}
+/** Nama jalur untuk pesan ke user: runner GitHub (proxy) atau agen laptop kantor. */
+const jalurName = (px: UserProxy | null | undefined) => (agentMode(px) ? "agen laptop kantor" : "GitHub Actions");
+/** Website ini lewat Jalur Kedua? -> { name } untuk pesan; null = jalur normal Worker. */
+async function jalurKedua(env: Env, username: string, website: string): Promise<{ name: string } | null> {
+	const px = await getProxy(env, username).catch(() => null);
+	return proxyUsesSite(px, website) ? { name: jalurName(px) } : null;
+}
+
+/** Status agen laptop untuk menu (tanpa kunci). online = detak terakhir lebih baru dari sys_agent_offline_sec. */
+export async function agentStatus(env: Env, username: string) {
+	const a = await getAgentInfo(env, username).catch(() => null);
+	return agentStatusOf(a, await getSys(env, "sys_agent_offline_sec"));
+}
+function agentStatusOf(a: AgentInfo | null, offlineSec: number) {
+	const ageSec = a ? agentAgeSec(a.seenAt) : -1;
+	return {
+		hasKey: !!a,
+		createdAt: a?.createdAt ?? "",
+		seenAt: a?.seenAt ?? "",
+		ageSec,
+		ip: a?.seenIp ?? "",
+		ver: a?.ver ?? "",
+		online: ageSec >= 0 && ageSec <= offlineSec,
+		offlineSec,
+	};
+}
+
+/** Buat kunci agen laptop (ditampilkan SEKALI). Kunci lama otomatis tidak berlaku. */
+export async function autoInputAgentKeyCreate(env: Env, token: string) {
+	const s = await gate(env, token);
+	const had = !!(await getAgentInfo(env, s.username).catch(() => null));
+	const key = await createAgentKey(env, s.username);
+	await logActivity(env, s.username, "AUTO PREDIKSI AGEN LAPTOP", had ? "Kunci agen dibuat ulang (kunci lama tidak berlaku lagi)" : "Kunci agen dibuat", "BERHASIL", "");
+	return {
+		success: true,
+		key,
+		message: had
+			? "Kunci baru dibuat. Kunci lama TIDAK berlaku lagi: tempel kunci baru ini di agen laptop (hapus kd-agent.json lalu jalankan ulang kd-agent.cmd)."
+			: "Kunci dibuat. Salin sekarang — kunci ini hanya ditampilkan sekali.",
+	};
+}
+
+/** Cabut kunci agen: agen di laptop langsung ditolak panel. */
+export async function autoInputAgentKeyRevoke(env: Env, token: string) {
+	const s = await gate(env, token);
+	await revokeAgentKey(env, s.username);
+	await logActivity(env, s.username, "AUTO PREDIKSI AGEN LAPTOP", "Kunci agen dicabut", "BERHASIL", "");
+	return { success: true, message: "Kunci agen dicabut. Agen di laptop tidak bisa mengambil job lagi sampai dibuatkan kunci baru." };
 }
 
 /** Website (yang punya PHPSESSID) untuk pembacaan Total pasaran manual. Galat apa pun -> daftar kosong: tidak boleh mengganggu KIRIM SEMUA. */
@@ -589,11 +669,12 @@ export async function autoInputTotalsCheck(env: Env, token: string, data: Record
 	const date = String(data?.date ?? "").trim().slice(0, 20);
 	if (!market || !prizes.length) throw new Error("Pasaran/angka result tidak lengkap.");
 	// Jalur Kedua: Worker tak bisa menjangkau admin (agwl). Baca Total lewat runner GitHub juga -> buat job TOTALS, browser poll hasilnya.
-	if (!fetchFn && (await proxyForSite(env, s.username, w))) {
+	const jk = fetchFn ? null : await jalurKedua(env, s.username, w);
+	if (jk) {
 		const started = await startJob(env, s.username, w, { ok: true, market, prizes, date, key: `TOTALS:${normMarket(market)}:${date}:${Date.now()}` });
 		if ("existing" in started) return { success: false, website: w, message: "Pembacaan Total sebelumnya masih berjalan — tunggu sebentar." };
 		await dispatchAutoInputProxy(env, s.username);
-		return { success: true, pending: true, jobId: started.id, website: w, message: `Baca Total ${w} ${market} lewat Jalur Kedua (GitHub)…` };
+		return { success: true, pending: true, jobId: started.id, website: w, message: `Baca Total ${w} ${market} lewat Jalur Kedua (${jk.name})…` };
 	}
 	return manualTotalsCheck(env, s.username, w, market, prizes, date, fetchFn);
 }
@@ -639,9 +720,10 @@ export async function runQueuedJob(env: Env, username: string, jobId: number, fe
 	// supaya diklaim runner. fetchFn (test) menang: biarkan jalur normal saat diuji.
 	if (!fetchFn) {
 		const j0 = await getJobById(env, username, jobId);
-		if (j0 && (await proxyForSite(env, username, j0.website))) {
+		const jk = j0 ? await jalurKedua(env, username, j0.website) : null;
+		if (j0 && jk) {
 			await dispatchAutoInputProxy(env, username);
-			return { website: j0.website, status: "DILEWATI", detail: "Diproses lewat Jalur Kedua (GitHub Actions) — hasilnya muncul di Riwayat Job.", manual: false };
+			return { website: j0.website, status: "DILEWATI", detail: `Diproses lewat Jalur Kedua (${jk.name}) — hasilnya muncul di Riwayat Job.`, manual: false };
 		}
 	}
 	const job = await claimJob(env, username, jobId);
@@ -679,7 +761,7 @@ export async function autoInputRetryTick(env: Env, fetchFn?: Fetcher): Promise<b
 	const due = await dueRetryJobs(env, maxRetries, gapMin, 3);
 	for (const cand of due) {
 		if (!fetchFn && (await proxyForSite(env, cand.username, cand.website))) {
-			// retry website Jalur Kedua ditangani runner GitHub (claimNextProxyJob ambil job due-retry), bukan Worker.
+			// retry website Jalur Kedua ditangani runner GitHub / agen laptop (claimNextProxyJob ambil job due-retry), bukan Worker.
 			await dispatchAutoInputProxy(env, cand.username);
 			continue;
 		}

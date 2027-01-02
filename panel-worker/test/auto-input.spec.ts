@@ -787,7 +787,7 @@ describe("autoInputAfterSend (DB)", () => {
 			const r = await autoInputSaveProxy(env, op, { enabled: true, scheme: "http", host: "gate.example.net", port: 8000, user: "kuda", pass: "RAHASIA-pw-123" });
 			expect(r).toMatchObject({ success: true, enabled: true });
 			const st = (await autoInputGetState(env, op)) as unknown as St;
-			expect(st.proxy).toEqual({ enabled: true, scheme: "http", host: "gate.example.net", port: 8000, user: "kuda", hasPass: true, sites: [] });
+			expect(st.proxy).toEqual({ enabled: true, scheme: "http", host: "gate.example.net", port: 8000, user: "kuda", hasPass: true, sites: [], via: "proxy" });
 			expect(JSON.stringify(st)).not.toContain("RAHASIA-pw-123");
 			await autoInputSaveProxy(env, op, { enabled: false, scheme: "http", host: "gate.example.net", port: 8000, user: "kuda", pass: "" });
 			const row = turso.current!.raw.prepare(`SELECT enabled, proxy_pass FROM auto_input_proxy WHERE username='Op'`).get() as { enabled: number; proxy_pass: string };

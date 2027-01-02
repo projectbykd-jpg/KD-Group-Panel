@@ -969,7 +969,8 @@ export async function listTotoProxyUsers(env: Env): Promise<string[]> {
 	for (const r of en.results ?? []) {
 		const u = String(r.username);
 		const px = await getProxy(env, u).catch(() => null);
-		if (px?.enabled && px.host && px.port && (px.sites?.length ?? 0) > 0) out.push(u);
+		// Akun mode Laptop kantor dibaca agen di laptop, BUKAN runner GitHub (runner keluar dari IP GitHub -> sesi admin ditendang).
+		if (px?.enabled && px.via !== "agent" && px.host && px.port && (px.sites?.length ?? 0) > 0) out.push(u);
 	}
 	return out;
 }
@@ -984,13 +985,23 @@ export interface TotoProxyWebsite {
 }
 
 /** Runner meminta daftar website Jalur Kedua milik `user` yang DUE sekarang + konfigurasi proxy. Gating due SAMA dengan jalur Worker. */
-export async function totoProxyNext(env: Env, user: string, opts: { force?: boolean; nowMs?: number } = {}): Promise<{ ok: boolean; done?: boolean; message?: string; proxy?: { scheme: string; host: string; port: number; user: string; pass: string }; websites?: TotoProxyWebsite[] }> {
+export async function totoProxyNext(
+	env: Env,
+	user: string,
+	opts: { force?: boolean; nowMs?: number; agent?: boolean } = {},
+): Promise<{ ok: boolean; done?: boolean; message?: string; proxy?: { scheme: string; host: string; port: number; user: string; pass: string } | null; websites?: TotoProxyWebsite[] }> {
 	const u = String(user).trim();
 	if (!u) return { ok: false, message: "Query 'user' wajib diisi." };
 	const mode = await getSys(env, "sys_totomacau_mode");
 	if (mode <= 0) return { ok: true, done: true, websites: [], message: "Auto Check Toto Macau dimatikan (Pengaturan Sistem)." };
 	const px = await getProxy(env, u).catch(() => null);
-	if (!px?.enabled || !px.host || !px.port) return { ok: true, done: true, websites: [], message: "Jalur Kedua tidak aktif untuk user ini." };
+	// Runner GitHub (proxy) dan agen laptop saling eksklusif per akun -- lihat autoInputProxyNext.
+	if (opts.agent) {
+		if (!px?.enabled || px.via !== "agent") return { ok: true, done: true, websites: [], message: "Jalur Kedua lewat Laptop kantor belum aktif untuk akun ini." };
+	} else {
+		if (px?.enabled && px.via === "agent") return { ok: true, done: true, websites: [], message: "Jalur Kedua akun ini memakai Laptop kantor (agen), bukan runner GitHub." };
+		if (!px?.enabled || !px.host || !px.port) return { ok: true, done: true, websites: [], message: "Jalur Kedua tidak aktif untuk user ini." };
+	}
 	await ensureTables(env);
 	const nowMs = opts.nowMs ?? Date.now();
 	const byWebsite = await candidates(env, [u], "only");
@@ -1025,7 +1036,7 @@ export async function totoProxyNext(env: Env, user: string, opts: { force?: bool
 		return { website: w, baseUrl: s.baseUrl, phpsessid: s.phpsessid, ua: s.ua ?? "", since, today };
 	});
 	if (!websites.length) return { ok: true, done: true, websites: [], message: "Belum waktunya putaran berikutnya (atau semua baru saja diperiksa)." };
-	return { ok: true, done: false, proxy: { scheme: px.scheme, host: px.host, port: px.port, user: px.user, pass: px.pass }, websites };
+	return { ok: true, done: false, proxy: opts.agent ? null : { scheme: px.scheme, host: px.host, port: px.port, user: px.user, pass: px.pass }, websites };
 }
 
 /** Baris admin yang dikirim runner (data mentah, auth CRON_KEY) — tetap divalidasi/dikoreksi bentuknya sebelum dipakai. */
