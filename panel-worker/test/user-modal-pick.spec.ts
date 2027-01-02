@@ -30,3 +30,14 @@ describe("Modal user: website dipilih (bukan diketik) & Akses Menu rapi", () => 
 		expect(selectKnowledge(q)).toContain(KB_FAQ.find((f) => f.id === id)!.a);
 	});
 });
+
+describe("Desain v2", () => {
+	it("KB menjelaskan tampilan baru", () => {
+		expect(selectKnowledge("tampilan panel berubah setelah update")).toContain(KB_FAQ.find((f) => f.id === "tampilan-panel-baru")!.a);
+	});
+	it("tidak memakai glow/backdrop-filter di lapisan desain v2", () => {
+		const css = String(readFileSync("ui-src/Redesign.css", "utf8"));
+		const v2 = css.slice(css.lastIndexOf("/*", css.indexOf("DESAIN v2"))).replace(/\/\*[\s\S]*?\*\//g, "");
+		expect(v2).not.toMatch(/backdrop-filter|text-shadow|drop-shadow|box-shadow:\s*0 0 [1-9]/);
+	});
+});
