@@ -61,6 +61,10 @@ export const INT_DEFS: IntDef[] = [
 		hint: "API key Google Cloud dengan 'YouTube Data API v3' diaktifkan (gratis). Mengaktifkan kolom 'Cari Judul' di menu Musik. Disimpan di server, tidak pernah dikirim ke browser dan tidak ditampilkan ulang. Kosong = pencarian mati; Daftar Putar admin tetap jalan.", check: (v) => (v === "" ? "" : /^[A-Za-z0-9_-]{30,60}$/.test(v) ? "" : "Format API key Google: 30-60 karakter huruf/angka/_/- (biasanya diawali AIza).") },
 	{ key: "int_yt_region", group: "YouTube (menu Musik)", label: "Kode negara hasil pencarian", def: "ID",
 		hint: "Kode negara 2 huruf untuk mengutamakan lagu yang tersedia di negara itu (ID = Indonesia). Kosong = kembali ke ID.", check: (v) => (/^[A-Z]{2}$/.test(v) ? "" : "Isi 2 huruf kapital, mis. ID, MY, SG.") },
+	{ key: "int_giphy_key", group: "GIF (KD Chat)", label: "GIPHY API key", secret: true, def: "",
+		hint: "API key dari developers.giphy.com (buat app 'API', gratis). Mengaktifkan tab GIF & stiker GIPHY di KD Chat. Disimpan di server, tidak pernah dikirim ke browser dan tidak ditampilkan ulang. Kosong = tab GIF mati; stiker buatan sendiri tetap jalan. Key beta GIPHY dibatasi ±100 pencarian/jam (hasil di-cache supaya hemat).", check: (v) => (v === "" ? "" : /^[A-Za-z0-9]{20,64}$/.test(v) ? "" : "Format API key GIPHY: 20-64 huruf/angka.") },
+	{ key: "int_giphy_rating", group: "GIF (KD Chat)", label: "Batas rating GIF", def: "pg-13",
+		hint: "Batas isi GIF yang boleh muncul: g (semua umur), pg, pg-13 (bawaan), r (dewasa). Kosong = kembali ke pg-13.", check: (v) => (/^(g|pg|pg-13|r)$/.test(v) ? "" : "Isi salah satu: g, pg, pg-13, r.") },
 	{ key: "int_admin_domain", group: "Keamanan Auto Input", label: "Domain admin yang diizinkan", def: "suksesbogil.com",
 		hint: "Auto Input hanya boleh mengakses domain ini dan sub-domainnya (pagar anti penyalahgunaan). Ubah dengan hati-hati.", check: DOMAIN },
 ];
@@ -127,6 +131,7 @@ export const adminDomain = () => intVal("int_admin_domain").toLowerCase();
 export const alertTgCfg = () => ({ token: intVal("int_alert_tg_token"), chatId: intVal("int_alert_tg_chat") });
 /** Token bot channel: diisi sendiri, atau (bila kosong) memakai token bot Notifikasi Galat. */
 export const tgChannelToken = () => intVal("int_tgch_token") || intVal("int_alert_tg_token");
+export const giphyCfg = () => ({ apiKey: intVal("int_giphy_key"), rating: intVal("int_giphy_rating") });
 export const youtubeCfg = () => ({ apiKey: intVal("int_yt_api_key"), region: intVal("int_yt_region") });
 export const linktreeCfg = () => ({ loginUrl: intVal("int_linktree_login_url"), postUrl: intVal("int_linktree_post_url"), apiKey: intVal("int_linktree_api_key") });
 

@@ -82,7 +82,8 @@ export class MediaVault {
 	/** Penuh: file paling lama dihapus sampai yang baru muat. */
 	private room(size: number, cap: number): void {
 		for (let i = 0; i < 500 && Number(this.one<{ n: number }>(`SELECT COALESCE(SUM(size), 0) AS n FROM media`)!.n) + size > cap; i++) {
-			const old = this.one<{ id: string }>(`SELECT id FROM media ORDER BY at LIMIT 1`);
+			// koleksi 'Stiker saya' (conv = 0) tidak ikut tergusur: stiker kecil & dipilih user sendiri.
+			const old = this.one<{ id: string }>(`SELECT id FROM media WHERE conv != 0 ORDER BY at LIMIT 1`);
 			if (!old) break;
 			this.drop(`id = ?`, old.id);
 		}
@@ -142,7 +143,7 @@ export class MediaVault {
 				const b = (await req.json()) as { id?: string; conv?: number; before?: number };
 				if (b.id) this.drop(`id = ?`, b.id);
 				if (b.conv) this.drop(`conv = ?`, b.conv);
-				if (b.before) this.drop(`at < ?`, b.before);
+				if (b.before) this.drop(`at < ? AND conv != 0`, b.before); // stiker koleksi (conv 0) tidak kedaluwarsa
 				return Response.json({ ok: true });
 			}
 		}

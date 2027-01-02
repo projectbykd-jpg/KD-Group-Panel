@@ -8,6 +8,8 @@ import { CHAT_AUDIT, logActivity } from "../lib/activity";
 import { onlineUsers, pushUsers, pushUsersMany } from "../lib/hub";
 import { isDoc, MEDIA_CHUNK, MEDIA_TYPES, safeName } from "../lib/media-vault";
 import { getSys } from "../lib/settings";
+import { giphySearch, validGifId, validGifUrl, type GifItem } from "../lib/chat-gif";
+import { giphyCfg, loadIntegrations } from "../lib/integrations";
 import { sharedOnce } from "../lib/shared-once";
 import { getTurso, tursoGeneration } from "../lib/turso";
 import { notifyUsers, type Bg } from "../lib/webpush";
@@ -37,6 +39,9 @@ async function ensureOnce(env: Env): Promise<void> {
 		db.prepare(`CREATE TABLE IF NOT EXISTS chat_pin (conv_id INTEGER PRIMARY KEY, msg_id INTEGER NOT NULL)`),
 		db.prepare(`CREATE TABLE IF NOT EXISTS chat_edit (msg_id INTEGER PRIMARY KEY, at INTEGER NOT NULL)`),
 		db.prepare(`CREATE TABLE IF NOT EXISTS chat_pref (conv_id INTEGER NOT NULL, uid INTEGER NOT NULL, mute INTEGER NOT NULL DEFAULT 0, top INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (conv_id, uid))`),
+		// Koleksi "Stiker saya": file-nya di MediaVault (conv = 0, tidak kedaluwarsa), barisnya di sini (pemilik = uid).
+		db.prepare(`CREATE TABLE IF NOT EXISTS chat_sticker (id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL, media_id TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, w INTEGER NOT NULL, h INTEGER NOT NULL, at INTEGER NOT NULL)`),
+		db.prepare(`CREATE INDEX IF NOT EXISTS chat_sticker_uid ON chat_sticker (uid, id)`),
 	] as never);
 }
 const ensure = sharedOnce((env) => ensureOnce(env), 8000, tursoGeneration);
@@ -53,7 +58,8 @@ const num = (v: unknown) => Math.max(0, Math.floor(Number(v)) || 0);
 const fail = (message: string) => ({ success: false as const, message });
 type Conv = { id: number; kind: string; name: string; last_id: number; last_at: number; last_by: number; last_text: string; created_by: number };
 type Member = { conv_id: number; uid: number; owner: number; last_read: number };
-type Media = { id: string; mime: string; size: number; w: number; h: number; dur: number; thumb: boolean; wave?: string; name?: string };
+/** gif = GIF GIPHY (id = '' karena file tidak disimpan di panel; src/prev = alamat CDN GIPHY tervalidasi). sticker = stiker (file di vault). */
+type Media = { id: string; mime: string; size: number; w: number; h: number; dur: number; thumb: boolean; wave?: string; name?: string; gif?: 1; sticker?: 1; src?: string; prev?: string };
 type MsgRow = { id: number; conv_id: number; by_id: number; by_name: string; at: number; kind: string; text: string; media: string; deleted: number; cid: string; reply_to: number; r_name?: string; r_text?: string; r_media?: string; r_del?: number; fwd?: string | null; re?: string | null; ed?: number | null };
 
 // ---- URL foto/video: <img>/<video> tidak bisa mengirim token sesi, jadi URL-nya ditandatangani dan kedaluwarsa (24-48 jam). ----
@@ -131,9 +137,9 @@ async function audit(env: Env, s: { uid: number; username: string }, conv: { id:
 	await logActivity(env, s.username, CHAT_AUDIT, !conv ? "Membuka daftar Semua percakapan" : conv.kind === "group" ? `Membaca grup "${conv.name}"` : `Membaca chat pribadi ${names.join(" ↔ ")}`, "INFO");
 }
 
-const mediaLabel = (mime = "", name = "") => (mime.startsWith("video/") ? "🎬 Video" : mime.startsWith("audio/") ? "🎤 Pesan suara" : mime.startsWith("image/") ? "📷 Foto" : "📄 " + (name || "Dokumen"));
-const labelOf = (json: unknown): string => { try { const m = JSON.parse(String(json)) as Media; return mediaLabel(String(m.mime), String(m.name ?? "")); } catch { return ""; } };
-const msgLabel = (p: { text: string; media?: Media | null }) => p.text || (p.media ? mediaLabel(p.media.mime, p.media.name) : "");
+const mediaLabel = (mime = "", name = "", m?: { gif?: unknown; sticker?: unknown }) => (m?.gif ? "🎞️ GIF" : m?.sticker ? "🧩 Stiker" : mime.startsWith("video/") ? "🎬 Video" : mime.startsWith("audio/") ? "🎤 Pesan suara" : mime.startsWith("image/") ? "📷 Foto" : "📄 " + (name || "Dokumen"));
+const labelOf = (json: unknown): string => { try { const m = JSON.parse(String(json)) as Media; return mediaLabel(String(m.mime), String(m.name ?? ""), m); } catch { return ""; } };
+const msgLabel = (p: { text: string; media?: Media | null }) => p.text || (p.media ? mediaLabel(p.media.mime, p.media.name, p.media) : "");
 const escRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Akun yang disebut "@Nama" di teks (nama persis, huruf besar/kecil bebas; nama terpanjang dicocokkan dulu). */
 export function mentioned(text: string, people: { id: number; name: string }[]): number[] {
@@ -153,7 +159,7 @@ async function toMsg(env: Env, r: MsgRow) {
 	const m = !del && r.media ? (JSON.parse(String(r.media)) as Media) : null;
 	return {
 		id: Number(r.id), conv: Number(r.conv_id), by: Number(r.by_id), name: String(r.by_name), at: Number(r.at), sys: r.kind === "sys", del, cid: String(r.cid), text: del ? "" : String(r.text),
-		media: m ? { ...m, url: (await mediaUrl(env, m.id)) + (m.name ? "&n=" + encodeURIComponent(m.name) : "") } : null,
+		media: m ? (m.gif ? { ...m, url: validGifUrl(m.src), prev: validGifUrl(m.prev) || validGifUrl(m.src) } : { ...m, url: (await mediaUrl(env, m.id)) + (m.name ? "&n=" + encodeURIComponent(m.name) : "") }) : null,
 		ed: del ? 0 : Number(r.ed) || 0,
 		fwd: del ? "" : String(r.fwd ?? ""),
 		re: del ? [] : reacts(r.re),
@@ -223,10 +229,10 @@ export async function chatList(env: Env, token: string, all: unknown) {
 	const pinOf = new Map((pins.results ?? []).map((p) => [Number(p.conv_id), toPin(p)])), prefOf = new Map((prefs.results ?? []).map((p) => [Number(p.conv_id), p]));
 	const by = new Map<number, Member[]>();
 	for (const m of mem) by.set(m.conv_id, [...(by.get(m.conv_id) ?? []), m]);
-	const lim = await Promise.all((["sys_chat_max_len", "sys_chat_image_mb", "sys_chat_video_mb", "sys_chat_group_max", "sys_chat_voice_sec", "sys_chat_file_mb", "sys_chat_edit_hours"] as const).map((k) => getSys(env, k)));
+	const lim = await Promise.all((["sys_chat_max_len", "sys_chat_image_mb", "sys_chat_video_mb", "sys_chat_group_max", "sys_chat_voice_sec", "sys_chat_file_mb", "sys_chat_edit_hours", "sys_chat_sticker_max", "sys_chat_sticker_kb"] as const).map((k) => getSys(env, k)));
 	return {
 		success: true, enabled: true, me: uid, admin, users, online,
-		limits: { len: lim[0], imageMb: lim[1], videoMb: lim[2], group: lim[3], voice: lim[4], fileMb: lim[5], editHours: lim[6] },
+		limits: { len: lim[0], imageMb: lim[1], videoMb: lim[2], group: lim[3], voice: lim[4], fileMb: lim[5], editHours: lim[6], stickerMax: lim[7], stickerKb: lim[8], gif: await gifReady(env) },
 		convs: rows.map((c) => ({
 			id: Number(c.id), group: c.kind === "group", name: String(c.name), mine: !!Number(c.mine), unread: Number(c.unread) || 0, ment: Number(c.ment) || 0,
 			pin: pinOf.get(Number(c.id)) ?? null, mute: !!Number(prefOf.get(Number(c.id))?.mute), top: !!Number(prefOf.get(Number(c.id))?.top),
@@ -259,7 +265,7 @@ export async function chatSearch(env: Env, token: string, conv: unknown, q: unkn
 	if (!me) await audit(env, s, c, uids);
 	const media = kind === "media", text = String(q ?? "").trim().slice(0, 100);
 	if (!media && text.length < 2) return fail("Ketik minimal 2 huruf.");
-	const where = media ? `(m.media LIKE '%"mime":"image/%' OR m.media LIKE '%"mime":"video/%')` : `m.kind = 'msg' AND m.text LIKE ? ESCAPE '\\'`;
+	const where = media ? `(m.media LIKE '%"mime":"image/%' OR m.media LIKE '%"mime":"video/%') AND m.media NOT LIKE '%"gif":1%' AND m.media NOT LIKE '%"sticker":1%'` : `m.kind = 'msg' AND m.text LIKE ? ESCAPE '\\'`;
 	const st = getTurso(env).prepare(`${MSG_SQL} WHERE m.conv_id = ? AND m.deleted = 0 AND ${where} ORDER BY m.id DESC LIMIT 60`);
 	const rows = (await (media ? st.bind(c.id) : st.bind(c.id, `%${text.replace(/[\\%_]/g, "\\$&")}%`)).all<MsgRow>()).results ?? [];
 	return { success: true, items: await Promise.all(rows.map((r) => toMsg(env, r))) };
@@ -300,7 +306,7 @@ async function announce(env: Env, s: { uid: number; username: string }, c: { id:
 	}
 }
 
-type SendItem = { text?: unknown; cid?: unknown; reply?: unknown; media?: { id?: unknown; w?: unknown; h?: unknown; dur?: unknown; wave?: unknown; name?: unknown } };
+type SendItem = { text?: unknown; cid?: unknown; reply?: unknown; media?: { id?: unknown; w?: unknown; h?: unknown; dur?: unknown; wave?: unknown; name?: unknown }; gif?: { id?: unknown; url?: unknown; prev?: unknown; w?: unknown; h?: unknown }; sticker?: unknown };
 const SEND_MAX = 20;
 
 /** Kirim satu atau beberapa pesan (berurutan) ke satu percakapan. Pesan yang diketik beruntun dikirim panel sekaligus:
@@ -331,9 +337,22 @@ async function sendItems(env: Env, token: string, conv: unknown, list: SendItem[
 		if (had.has(cid)) continue;
 		const text = String(b.text ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ").trim();
 		if (text.length > max) return fail(`Pesan terlalu panjang (${text.length} huruf, maksimal ${max}).`);
-		if (!text && !b.media) return fail("Pesan masih kosong.");
+		if (!text && !b.media && !b.gif && !b.sticker) return fail("Pesan masih kosong.");
 		let media: Media | undefined;
-		if (b.media) {
+		if (b.gif) {
+			// GIF GIPHY: hanya alamat CDN GIPHY yang lolos validasi yang disimpan (bukan alamat bebas dari browser).
+			const src = validGifUrl(b.gif.url), prev = validGifUrl(b.gif.prev) || src;
+			if (!src || !validGifId(b.gif.id)) return fail("GIF tidak valid. Pilih ulang dari tab GIF.");
+			media = { id: "", gif: 1, mime: "image/gif", size: 0, thumb: false, w: Math.min(4000, num(b.gif.w)), h: Math.min(4000, num(b.gif.h)), dur: 0, src, prev };
+		} else if (b.sticker) {
+			// Stiker dari koleksi SENDIRI: disalin ke percakapan, jadi menghapus stiker dari koleksi tidak merusak pesan lama.
+			const st = await db.prepare(`SELECT * FROM chat_sticker WHERE id = ? AND uid = ?`).bind(num(b.sticker), s.uid).first<StickerRow>();
+			if (!st) return fail("Stiker tidak ditemukan di koleksi Anda.");
+			const nid = crypto.randomUUID().replace(/-/g, "");
+			const r = (await (await vault(env, "/copy", { method: "POST", body: JSON.stringify({ id: nid, from: String(st.media_id), conv: cv.id, cap: (await getSys(env, "sys_chat_storage_mb")) * 1048576 }) })).json()) as { ok: boolean };
+			if (!r.ok) return fail("File stiker ini sudah hilang. Hapus dari koleksi lalu buat ulang.");
+			media = { id: nid, sticker: 1, mime: String(st.mime), size: Number(st.size), thumb: false, w: Number(st.w), h: Number(st.h), dur: 0 };
+		} else if (b.media) {
 			const mid = String(b.media.id ?? "");
 			if (!/^[0-9a-f]{32}$/.test(mid)) return fail("Foto/video tidak valid.");
 			const f = (await (await vault(env, `/finish?id=${mid}&conv=${cv.id}`, { method: "POST" })).json()) as { ok: boolean; mime: string; size: number; thumb: boolean };
@@ -393,14 +412,15 @@ export async function chatForward(env: Env, token: string, id: unknown, convs: u
 		const stop = why || (await blocked(env, s.uid, c, uids));
 		if (stop) { failed.push(stop); continue; }
 		let media: Media | undefined;
-		if (old) {
+		if (old?.gif) media = { ...old };
+		else if (old) {
 			const nid = crypto.randomUUID().replace(/-/g, "");
 			const r = (await (await vault(env, "/copy", { method: "POST", body: JSON.stringify({ id: nid, from: old.id, conv: c.id, cap: (await getSys(env, "sys_chat_storage_mb")) * 1048576 }) })).json()) as { ok: boolean };
 			if (!r.ok) return fail("Foto/video aslinya sudah kedaluwarsa, tidak bisa diteruskan.");
 			media = { ...old, id: nid };
 		}
 		sent.push(await post(env, s, c.id, uids, { text: body, media, cid, fwd: String(src.fwd || src.by_name) }));
-		bg(announce(env, s, c, uids, body || (media ? mediaLabel(media.mime, media.name) : "")));
+		bg(announce(env, s, c, uids, body || (media ? mediaLabel(media.mime, media.name, media) : "")));
 	}
 	return sent.length ? { success: true, sent, message: failed.length ? `Diteruskan ke ${sent.length} tujuan, ${failed.length} gagal: ${failed[0]}` : "Pesan diteruskan." } : fail(failed[0] ?? "Gagal meneruskan.");
 }
@@ -591,7 +611,7 @@ export async function chatDeleteMessage(env: Env, token: string, id: unknown) {
 	const m = await db.prepare(`SELECT id, conv_id, by_name, media, deleted, kind FROM chat_msg WHERE id = ?`).bind(num(id)).first<MsgRow>();
 	if (!m || Number(m.deleted) || m.kind === "sys") return fail("Pesan sudah tidak ada.");
 	const conv = Number(m.conv_id);
-	if (m.media) await dropMedia(env, { id: (JSON.parse(String(m.media)) as Media).id });
+	if (m.media) { const mid = (JSON.parse(String(m.media)) as Media).id; if (mid) await dropMedia(env, { id: mid }); }
 	await db.batch([
 		db.prepare(`UPDATE chat_msg SET deleted = 1, text = '', media = '' WHERE id = ?`).bind(Number(m.id)),
 		db.prepare(`UPDATE chat_conv SET last_text = 'Pesan dihapus admin' WHERE id = ? AND last_id = ?`).bind(conv, Number(m.id)),
@@ -622,4 +642,111 @@ export async function chatPrune(env: Env): Promise<void> {
 	await getTurso(env).prepare(`DELETE FROM chat_msg WHERE at < ?`).bind(Date.now() - days * 86400e3).run();
 	for (const t of ["chat_react", "chat_fwd", "chat_pin", "chat_edit"]) await getTurso(env).prepare(`DELETE FROM ${t} WHERE msg_id NOT IN (SELECT id FROM chat_msg)`).run();
 	if (env.MEDIA) await dropMedia(env, { before: Date.now() - Math.min(days, await getSys(env, "sys_chat_media_days")) * 86400e3 });
+}
+
+// ---- GIF (GIPHY) & stiker buatan sendiri ----
+type StickerRow = { id: number; uid: number; media_id: string; mime: string; size: number; w: number; h: number; at: number };
+const STICKER_TYPES = ["image/png", "image/webp", "image/gif", "image/jpeg"];
+async function gifReady(env: Env): Promise<boolean> {
+	await loadIntegrations(env);
+	return !!giphyCfg().apiKey;
+}
+
+/** Cari GIF / stiker GIPHY (q kosong = yang sedang tren). Hasil yang sama dipakai ulang semua user (cache KV). */
+export async function chatGifSearch(env: Env, token: string, q: unknown, offset: unknown, kind: unknown) {
+	await open(env, token);
+	await loadIntegrations(env);
+	const cfg = giphyCfg();
+	if (!cfg.apiKey) return fail("GIF belum aktif: admin perlu mengisi GIPHY API key di Admin > Integrasi > GIF (KD Chat).");
+	const query = String(q ?? "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 50), off = Math.min(4000, num(offset));
+	const k: "gifs" | "stickers" = kind === "stickers" ? "stickers" : "gifs";
+	const cacheMin = await getSys(env, "sys_chat_gif_cache_min");
+	const ck = `chatgif:${k}:${cfg.rating}:${off}:${query}`;
+	if (cacheMin > 0) {
+		const hit = await env.SESS.get(ck).catch(() => null);
+		if (hit) { try { return { success: true, ...(JSON.parse(hit) as { items: GifItem[]; next: number }), cached: true }; } catch { /* cache rusak -> ambil ulang */ } }
+	}
+	try {
+		const r = await giphySearch({ key: cfg.apiKey, rating: cfg.rating, q: query, offset: off, limit: 24, kind: k });
+		if (cacheMin > 0) await env.SESS.put(ck, JSON.stringify(r), { expirationTtl: Math.max(60, cacheMin * 60) }).catch(() => {});
+		return { success: true, ...r };
+	} catch (e) {
+		return fail(e instanceof Error ? e.message : String(e));
+	}
+}
+
+async function stickerOut(env: Env, r: StickerRow) {
+	return { id: Number(r.id), url: await mediaUrl(env, String(r.media_id)), mime: String(r.mime), w: Number(r.w), h: Number(r.h) };
+}
+
+/** Koleksi "Stiker saya" (terbaru dulu). */
+export async function chatStickers(env: Env, token: string) {
+	const s = await open(env, token);
+	const rows = (await getTurso(env).prepare(`SELECT * FROM chat_sticker WHERE uid = ? ORDER BY id DESC LIMIT 300`).bind(s.uid).all<StickerRow>()).results ?? [];
+	return { success: true, items: await Promise.all(rows.map((r) => stickerOut(env, r))), max: await getSys(env, "sys_chat_sticker_max") };
+}
+
+async function stickerRoom(env: Env, uid: number): Promise<string> {
+	const [n, max] = await Promise.all([getTurso(env).prepare(`SELECT COUNT(*) AS n FROM chat_sticker WHERE uid = ?`).bind(uid).first<{ n: number }>(), getSys(env, "sys_chat_sticker_max")]);
+	return Number(n?.n) >= max ? `Koleksi stiker penuh (maksimal ${max}). Hapus stiker lama dulu.` : "";
+}
+
+/** Mulai unggah stiker buatan sendiri (file kecil; dibuat/diperkecil di browser). Memakai jalur unggah /chat/up yang sama. */
+export async function chatStickerUploadStart(env: Env, token: string, mime: unknown, size: unknown) {
+	const s = await open(env, token);
+	if (!env.MEDIA) return fail("Penyimpanan foto/video belum aktif.");
+	const type = String(mime ?? ""), bytes = num(size), kb = await getSys(env, "sys_chat_sticker_kb");
+	if (!STICKER_TYPES.includes(type)) return fail("Stiker harus berupa gambar PNG, WebP, JPG, atau GIF.");
+	if (!bytes || bytes > kb * 1024) return fail(`Stiker terlalu besar (maksimal ${kb} KB). Pilih gambar/GIF yang lebih kecil.`);
+	const full = await stickerRoom(env, s.uid);
+	if (full) return fail(full);
+	const id = crypto.randomUUID().replace(/-/g, "");
+	await vault(env, "/start", { method: "POST", body: JSON.stringify({ id, conv: 0, mime: type, size: bytes, cap: (await getSys(env, "sys_chat_storage_mb")) * 1048576 }) });
+	const exp = Math.floor(Date.now() / 1000) + 3600;
+	return { success: true, id, chunk: MEDIA_CHUNK, url: `/chat/up?id=${id}&e=${exp}&s=${await hmac(env, `up:${id}:${exp}`)}` };
+}
+
+/** Unggahan stiker selesai -> masuk koleksi. */
+export async function chatStickerSave(env: Env, token: string, id: unknown, w: unknown, h: unknown) {
+	const s = await open(env, token);
+	const mid = String(id ?? "");
+	if (!/^[0-9a-f]{32}$/.test(mid)) return fail("Stiker tidak valid.");
+	const f = (await (await vault(env, `/finish?id=${mid}&conv=0`, { method: "POST" })).json()) as { ok: boolean; mime: string; size: number };
+	if (!f.ok || !STICKER_TYPES.includes(f.mime)) return fail("Unggahan stiker belum lengkap. Coba lagi.");
+	const full = await stickerRoom(env, s.uid);
+	if (full) { await dropMedia(env, { id: mid }); return fail(full); }
+	const db = getTurso(env), now = Date.now();
+	await db.prepare(`INSERT INTO chat_sticker (uid, media_id, mime, size, w, h, at) VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(s.uid, mid, f.mime, f.size, Math.min(2000, num(w)) || 512, Math.min(2000, num(h)) || 512, now).run();
+	const row = await db.prepare(`SELECT * FROM chat_sticker WHERE uid = ? AND media_id = ?`).bind(s.uid, mid).first<StickerRow>();
+	return { success: true, item: row ? await stickerOut(env, row) : null, message: "Stiker tersimpan di koleksi Anda." };
+}
+
+/** Simpan stiker yang DITERIMA di percakapan ke koleksi sendiri (hanya pesan stiker yang boleh dilihat akun ini). */
+export async function chatStickerFromMsg(env: Env, token: string, msgId: unknown) {
+	const s = await open(env, token);
+	const m = await getTurso(env).prepare(`SELECT id, conv_id, media, deleted FROM chat_msg WHERE id = ?`).bind(num(msgId)).first<{ id: number; conv_id: number; media: string; deleted: number }>();
+	if (!m || Number(m.deleted) || !m.media) return fail("Pesan sudah tidak ada.");
+	await access(env, s, m.conv_id);
+	const md = JSON.parse(String(m.media)) as Media;
+	if (!md.sticker || !md.id || !STICKER_TYPES.includes(md.mime)) return fail("Hanya pesan stiker yang bisa disimpan ke koleksi.");
+	const full = await stickerRoom(env, s.uid);
+	if (full) return fail(full);
+	const nid = crypto.randomUUID().replace(/-/g, "");
+	const r = (await (await vault(env, "/copy", { method: "POST", body: JSON.stringify({ id: nid, from: md.id, conv: 0, cap: (await getSys(env, "sys_chat_storage_mb")) * 1048576 }) })).json()) as { ok: boolean };
+	if (!r.ok) return fail("File stiker ini sudah kedaluwarsa, tidak bisa disimpan.");
+	const db = getTurso(env);
+	await db.prepare(`INSERT INTO chat_sticker (uid, media_id, mime, size, w, h, at) VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(s.uid, nid, md.mime, md.size, md.w || 512, md.h || 512, Date.now()).run();
+	const row = await db.prepare(`SELECT * FROM chat_sticker WHERE uid = ? AND media_id = ?`).bind(s.uid, nid).first<StickerRow>();
+	return { success: true, item: row ? await stickerOut(env, row) : null, message: "Stiker disimpan ke koleksi Anda." };
+}
+
+/** Hapus stiker dari koleksi sendiri (pesan yang sudah terkirim tidak berubah: isinya salinan). */
+export async function chatStickerDelete(env: Env, token: string, id: unknown) {
+	const s = await open(env, token);
+	const db = getTurso(env);
+	const st = await db.prepare(`SELECT * FROM chat_sticker WHERE id = ? AND uid = ?`).bind(num(id), s.uid).first<StickerRow>();
+	if (!st) return fail("Stiker tidak ditemukan.");
+	await db.prepare(`DELETE FROM chat_sticker WHERE id = ? AND uid = ?`).bind(num(id), s.uid).run();
+	if (env.MEDIA) await dropMedia(env, { id: String(st.media_id) }).catch(() => {});
+	return { success: true, message: "Stiker dihapus dari koleksi." };
 }

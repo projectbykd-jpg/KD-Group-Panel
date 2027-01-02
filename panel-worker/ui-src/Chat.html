@@ -15,8 +15,9 @@
   var JUMBO = /^(?:(?:\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*|\p{Regional_Indicator}{2})\s*){1,3}$/u;
   var typing = {}, typedAt = 0, marks = {}, toMark = 0, fwd = 0, gallery = [], floatT = null, findT = null, rec = null;
   var kind = function (d) { return !d ? '' : d.mime.indexOf('video/') === 0 ? 'video' : d.mime.indexOf('audio/') === 0 ? 'audio' : d.mime.indexOf('image/') === 0 ? 'image' : 'doc'; };
-  var label = function (d) { return kind(d) === 'doc' ? '📄 ' + (d.name || 'Dokumen') : { video: '🎬 Video', audio: '🎤 Pesan suara', image: '📷 Foto' }[kind(d)] || ''; };
+  var label = function (d) { return d && d.gif ? '🎞️ GIF' : d && d.sticker ? '🧩 Stiker' : kind(d) === 'doc' ? '📄 ' + (d.name || 'Dokumen') : { video: '🎬 Video', audio: '🎤 Pesan suara', image: '📷 Foto' }[kind(d)] || ''; };
   var visual = function (d) { var k = kind(d); return k === 'image' || k === 'video'; };
+  var fun = function (d) { return !!(d && (d.gif || d.sticker)); }; // GIF GIPHY & stiker: gambar tanpa bingkai, tidak masuk galeri/penampil foto
   var token = function () { return currentSessionToken; };
   var esc = function (t) { return escapeHtml(String(t == null ? '' : t)); };
   var rid = function () { var a = new Uint8Array(12); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); };
@@ -157,6 +158,7 @@
   }
   function mediaHtml(m) {
     var d = m.media; if (!d) return '';
+    if (fun(d)) { var fr = d.w && d.h ? Math.min(2.2, Math.max(.45, d.w / d.h)) : 1; return '<div class="kc-fun' + (d.sticker ? ' is-stk' : '') + '" style="--r:' + fr.toFixed(3) + '"><img src="' + esc(d.gif ? d.prev || d.url : d.url) + '" alt="' + (d.gif ? 'GIF' : 'Stiker') + '" loading="lazy"' + (d.gif ? ' referrerpolicy="no-referrer"' : ' data-media') + '>' + (d.gif ? '<span class="kc-gtag">GIF</span>' : '') + '</div>'; }
     if (kind(d) === 'audio') return voiceHtml(m); if (kind(d) === 'doc') return docHtml(m); var vid = kind(d) === 'video', r = d.w && d.h ? Math.min(2.2, Math.max(.6, d.w / d.h)) : vid ? 1.6 : 1.3, st = ' style="--r:' + r.toFixed(3) + '"';
     if (m.wait) return '<div class="kc-media"' + st + '>' + (d.prev ? '<img src="' + d.prev + '" alt="">' : '') + (m.err ? '' : '<div class="kc-up" data-up="' + m.cid + '"><b>' + (m.pct || 0) + '%</b><span><i style="width:' + (m.pct || 0) + '%"></i></span></div>') + '</div>';
     var src = esc(d.url), th = d.thumb ? src + '&t=1' : '';
@@ -191,7 +193,7 @@
     var tools = m.wait || m.del ? '' : '<span class="kc-tools">' + (c.mine ? '<button type="button" data-reply="' + m.id + '" title="Balas" aria-label="Balas"><i class="fa-solid fa-reply"></i></button>' : '') + '<button type="button" data-more="' + m.id + '" title="Reaksi, salin, teruskan, dan lainnya" aria-label="Menu pesan"><i class="fa-solid fa-chevron-down"></i></button></span>';
     return '<div class="kc-msg' + (mine ? ' me' : '') + (!mine && txt && mentionsMe(m.text) ? ' is-at' : '') + (editing && editing.id === m.id ? ' is-edit' : '') + (first ? ' is-first' : '') + (last ? ' is-last' : '') + (bare ? ' is-bare' : '') + (jumbo ? ' is-jumbo' : '') + '">'
       + (who ? '<span class="kc-slot">' + (last ? avatar(m.name, false, false, m.by) : '') + '</span>' : '')
-      + '<div class="kc-col"><div class="kc-b' + (pic ? ' has-pic' : '') + '" data-msg="' + m.id + '">'
+      + '<div class="kc-col"><div class="kc-b' + (pic ? ' has-pic' : '') + (fun(d) ? ' is-fun' : '') + '" data-msg="' + m.id + '">'
       + (first && who ? '<b class="kc-by" style="--h:' + hue(m.name) + '">' + esc(m.name) + '</b>' : '')
       + (m.fwd ? '<span class="kc-fwd"><i class="fa-solid fa-share"></i> Diteruskan dari <b>' + esc(m.fwd) + '</b></span>' : '')
       + (m.reply ? '<button type="button" class="kc-q" style="--h:' + hue(m.reply.name || '') + '" data-jump="' + m.reply.id + '"><b>' + esc(m.reply.name || 'Pesan') + '</b><span>' + esc(plain(m.reply.text)) + '</span></button>' : '')
@@ -369,12 +371,13 @@
     var bad = function (e) { if (g !== gen) return; p.err = String(e || 'Gagal terkirim.'); if (cur === p.conv) paintRoom(); fin(); };
     var send = function (media) {
       if (g !== gen || p.gone) { fin(); return; }
-      call('chatSend', [p.conv, { text: p.text, cid: p.cid, reply: p.reply ? p.reply.id : 0, media: media }], function (r) { incoming(r.m); fin(); }, bad);
+      call('chatSend', [p.conv, { text: p.text, cid: p.cid, reply: p.reply ? p.reply.id : 0, media: media, gif: p.x && p.x.gif, sticker: p.x && p.x.sticker }], function (r) { incoming(r.m); fin(); }, bad);
     };
+    if (p.x) { send(null); return; }
     if (!p.f) {
       // Teks yang diketik beruntun (antre di belakang pesan yang sedang terkirim) -> satu permintaan, urutan tetap.
       var group = [p];
-      while (group.length < 20 && queue.length && !queue[0].f && queue[0].conv === p.conv && !queue[0].gone) group.push(queue.shift());
+      while (group.length < 20 && queue.length && !queue[0].f && !queue[0].x && queue[0].conv === p.conv && !queue[0].gone) group.push(queue.shift());
       if (group.length === 1) { send(null); return; }
       var badAll = function (e) { if (g !== gen) return; group.forEach(function (q) { q.err = String(e || 'Gagal terkirim.'); }); if (cur === p.conv) paintRoom(); fin(); };
       call('chatSendMany', [p.conv, group.map(function (q) { return { text: q.text, cid: q.cid, reply: q.reply ? q.reply.id : 0 }; })], function (r) {
@@ -499,9 +502,10 @@
     var c = conv(cur), m = rooms[cur] && rooms[cur].items.find(function (i) { return i.id === id; }); if (!c || !m || m.del || m.sys) return;
     var my = (m.re.find(function (r) { return r[0] === me; }) || [])[1], k = kind(m.media), seenBy = c.group && m.by === me ? c.members.filter(function (u) { return u.id !== me && u.read >= m.id; }).map(function (u) { return name(u.id); }) : null;
     openMenu(x, y, (c.mine ? '<div class="kc-reacts">' + REACT.map(function (e) { return '<button type="button" data-react="' + id + '|' + e + '"' + (my === e ? ' class="is-me"' : '') + ' aria-label="Reaksi ' + e + '">' + e + '</button>'; }).join('') + '</div>' : '')
-      + (c.mine ? item('data-reply="' + id + '"', 'fa-reply', 'Balas') : '') + (canEdit(m) ? item('data-edit="' + id + '"', 'fa-pen', m.text ? 'Edit' : 'Tambah keterangan') : '') + (m.text ? item('data-copy="' + id + '"', 'fa-copy', 'Salin teks') : '') + (k === 'image' ? item('data-copyimg="' + id + '"', 'fa-image', 'Salin foto') : '')
+      + (c.mine ? item('data-reply="' + id + '"', 'fa-reply', 'Balas') : '') + (canEdit(m) ? item('data-edit="' + id + '"', 'fa-pen', m.text ? 'Edit' : 'Tambah keterangan') : '') + (m.text ? item('data-copy="' + id + '"', 'fa-copy', 'Salin teks') : '') + (k === 'image' && !fun(m.media) ? item('data-copyimg="' + id + '"', 'fa-image', 'Salin foto') : '')
+      + (m.media && m.media.sticker ? item('data-stkfrom="' + id + '"', 'fa-bookmark', 'Simpan ke Stiker saya') : k === 'image' && !fun(m.media) ? item('data-stkmake="' + id + '"', 'fa-wand-magic-sparkles', 'Jadikan stiker') : '')
       + item('data-fwd="' + id + '"', 'fa-share', 'Teruskan') + (canPin(c) ? c.pin && c.pin.id === id ? item('data-pin="0"', 'fa-thumbtack', 'Lepas sematan') : item('data-pin="' + id + '"', 'fa-thumbtack', 'Sematkan') : '')
-      + (k ? item('data-save="' + id + '"', 'fa-download', 'Unduh') : '') + (seenBy ? '<p><i class="fa-solid fa-check-double"></i><span>' + (seenBy.length ? 'Dibaca ' + esc(seenBy.slice(0, 12).join(', ')) + (seenBy.length > 12 ? ', +' + (seenBy.length - 12) : '') : 'Belum dibaca siapa pun') + '</span></p>' : '')
+      + (k && !(m.media && m.media.gif) ? item('data-save="' + id + '"', 'fa-download', 'Unduh') : '') + (seenBy ? '<p><i class="fa-solid fa-check-double"></i><span>' + (seenBy.length ? 'Dibaca ' + esc(seenBy.slice(0, 12).join(', ')) + (seenBy.length > 12 ? ', +' + (seenBy.length - 12) : '') : 'Belum dibaca siapa pun') + '</span></p>' : '')
       + (admin ? item('data-del="' + id + '"', 'fa-trash-can', 'Hapus untuk semua', true) : ''));
   }
   function convMenu(c, x, y) {
@@ -617,7 +621,7 @@
 
   /* ---------- lihat foto / putar video ---------- */
   var viewing = 0;
-  function album() { return (view === 'info' ? gallery.slice().reverse() : (rooms[cur] ? rooms[cur].items : [])).filter(function (m) { return !m.del && m.media && visual(m.media); }); }
+  function album() { return (view === 'info' ? gallery.slice().reverse() : (rooms[cur] ? rooms[cur].items : [])).filter(function (m) { return !m.del && m.media && visual(m.media) && !fun(m.media); }); }
   function openView(id) {
     var l = album(), i = l.findIndex(function (x) { return x.id === id; }), m = l[i]; if (!m) return; stopVoice();
     viewing = id; var src = esc(m.media.url), v = kind(m.media) === 'video';
@@ -669,6 +673,14 @@
     else if (g('untray')) { var f = tray.splice(Number(g('untray')), 1)[0]; if (f && f.prev) URL.revokeObjectURL(f.prev); paintTray(); }
     else if (g('emo')) { var rcn = recents().filter(function (x) { return x !== g('emo'); }); rcn.unshift(g('emo')); try { localStorage.setItem('kd_chat_emo', rcn.slice(0, 16).join(' ')); } catch (x) {} insert(g('emo')); }
     else if (g('copyimg')) copyImg(msg(g('copyimg')));
+    else if (g('ptab')) openPanel(g('ptab'));
+    else if (g('gcat') != null) { gifs.q = g('gcat'); $('kcGifQ') && ($('kcGifQ').value = ''); gifLoad(true); }
+    else if (g('gkind')) { gifs.kind = g('gkind'); gifLoad(true); }
+    else if (g('gif')) sendFun({ gif: gifs.items[Number(g('gif'))] });
+    else if (g('stk')) { var st = (stks || []).find(function (x) { return x.id === Number(g('stk')); }); if (st) sendFun({ sticker: st }); }
+    else if (g('stkdel')) { var sd = Number(g('stkdel')); sure('Hapus stiker ini dari koleksi Anda? Stiker yang sudah terkirim tetap ada.', 'Hapus', function () { call('chatStickerDelete', [sd], function () { stks = (stks || []).filter(function (x) { return x.id !== sd; }); paintPanel(); }); }); }
+    else if (g('stkfrom')) call('chatStickerFromMsg', [Number(g('stkfrom'))], function (x) { if (stks && x.item) stks.unshift(x.item); toast(x.message); });
+    else if (g('stkmake')) { var sm2 = msg(g('stkmake')); fetch(sm2.media.url, { credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw new Error(); return r.blob(); }).then(function (bl) { stkOpen(bl); }, function () { toast('Gagal: foto ini sudah tidak tersedia.'); }); }
     else switch (g('act')) {
       case 'new': openPick('dm'); break; case 'group': openPick('group'); break; case 'back': closeRoom(); break;
       case 'close': setView(cur ? 'room' : 'list'); if (cur) { paintRoom(); seen(); } break;
@@ -676,7 +688,11 @@
       case 'older': atEnd = false; if (r.items.length) loadRoom(cur, r.items[0].id); break; case 'reload': loadRoom(cur); break;
       case 'down': atEnd = true; $('kcMsgs').scrollTop = $('kcMsgs').scrollHeight; seen(); break;
       case 'noreply': delete replies[cur]; paintReply(); break; case 'noedit': stopEdit(); break; case 'attach': $('kcFile').click(); break;
-      case 'emoji': var em = $('kcEmoji'); if (em.hidden) em.innerHTML = (recents().length ? [['Sering dipakai', recents().join(' ')]] : []).concat(EMOJI).map(function (x) { return '<b>' + x[0] + '</b>' + x[1].split(' ').map(function (y) { return '<button type="button" data-emo="' + y + '">' + y + '</button>'; }).join(''); }).join(''); em.hidden = !em.hidden; em.scrollTop = 0; if (atEnd) $('kcMsgs').scrollTop = $('kcMsgs').scrollHeight; break;
+      case 'emoji': togglePanel(); break;
+      case 'stknew': $('kcStkFile').click(); break; case 'stkcancel': stkEdit = null; paintPanel(); break; case 'stksave': stkSave(b); break;
+      case 'stkcut': stkCutToggle(); break; case 'stkline': if (stkEdit) { stkEdit.line = !stkEdit.line; stkDraw(); paintStkOpts(); } break;
+      case 'stkfit': if (stkEdit) { stkEdit.fit = stkEdit.fit === 'cover' ? 'contain' : 'cover'; stkDraw(); paintStkOpts(); } break;
+      case 'gifmore': gifLoad(false); break;
       case 'find': if ($('kcFind').hidden) openFind(); else closeFind(); break; case 'nofind': closeFind(); break; case 'norec': stopRec(false); break;
       case 'more': if ($('kcMenu').hidden) { var hr = b.getBoundingClientRect(); convMenu(conv(cur), hr.right - 210, hr.bottom + 4); } else closeMenu(); break;
       case 'leave': sure('Keluar dari grup ini?', 'Keluar', function () { update('leave', 0, closeRoom); }); break;
@@ -685,6 +701,181 @@
         if (pickFor) update('add', ids, function () { setView('room'); }); else call('chatCreateGroup', [$('kcGName').value, ids], function (x) { var nx = function () { if (conv(x.id)) openRoom(x.id); else setTimeout(nx, 200); }; sync(); nx(); }, function (m) { toast('Gagal: ' + m); paintPick(); }); break;
     }
   });
+  /* ---------- panel Emoji / GIF / Stiker ---------- */
+  // GIF dari GIPHY lewat server (API key hanya di server). Stiker: koleksi pribadi tiap akun, dibuat dari foto/GIF sendiri.
+  var ptab = 'emoji', gifs = { q: '', kind: 'gifs', items: [], next: 0, busy: false, err: '', seq: 0 }, gifT = null, stks = null, stksAt = 0, stkEdit = null;
+  var GCATS = [['🔥 Trending', ''], ['😂 Lucu', 'funny'], ['😎 Keren', 'cool'], ['🤣 Ngakak', 'lol'], ['😊 Senang', 'happy'], ['😢 Sedih', 'sad'], ['😡 Marah', 'angry'], ['😱 Kaget', 'shocked'], ['👍 Oke', 'ok'], ['🙏 Terima kasih', 'thank you'], ['🎉 Selamat', 'congratulations'], ['👏 Tepuk tangan', 'applause'], ['❤️ Cinta', 'love'], ['💪 Semangat', 'lets go'], ['👋 Halo', 'hello'], ['😴 Ngantuk', 'sleepy'], ['🤔 Mikir', 'thinking'], ['💸 Cuan', 'money']];
+  function togglePanel() { var em = $('kcEmoji'); if (!em.hidden) { em.hidden = true; return; } em.hidden = false; openPanel(ptab); if (atEnd) $('kcMsgs').scrollTop = $('kcMsgs').scrollHeight; }
+  function openPanel(t) {
+    ptab = t; if (t !== 'stiker') stkEdit = null;
+    if (t === 'gif' && !gifs.items.length && !gifs.busy && lim.gif) gifLoad(true);
+    if (t === 'stiker' && (!stks || Date.now() - stksAt > 30 * 60000)) { stksAt = Date.now(); call('chatStickers', [], function (r) { stks = r.items; paintPanel(); }, function (m) { stks = stks || []; paintPanel(); toast('Gagal memuat stiker: ' + m); }); }
+    paintPanel();
+  }
+  function paintPanel() {
+    var em = $('kcEmoji'); if (em.hidden) return;
+    var tabs = '<div class="kc-ptabs" role="tablist">' + [['emoji', 'fa-regular fa-face-smile', 'Emoji'], ['gif', 'fa-solid fa-film', 'GIF'], ['stiker', 'fa-solid fa-note-sticky', 'Stiker']].map(function (x) { return '<button type="button" role="tab" data-ptab="' + x[0] + '" aria-selected="' + (ptab === x[0]) + '"' + (ptab === x[0] ? ' class="is-on"' : '') + '><i class="' + x[1] + '"></i> ' + x[2] + '</button>'; }).join('') + '</div>';
+    var body = '';
+    if (ptab === 'emoji') body = '<div class="kc-pbody is-emo">' + (recents().length ? [['Sering dipakai', recents().join(' ')]] : []).concat(EMOJI).map(function (x) { return '<b>' + x[0] + '</b>' + x[1].split(' ').map(function (y) { return '<button type="button" data-emo="' + y + '">' + y + '</button>'; }).join(''); }).join('') + '</div>';
+    else if (ptab === 'gif') body = gifHtml();
+    else body = stkEdit ? stkEditHtml() : stkListHtml();
+    var keep = $('kcGifQ') && document.activeElement === $('kcGifQ');
+    em.innerHTML = tabs + body;
+    if (keep && $('kcGifQ')) { var q = $('kcGifQ'); q.focus(); q.selectionStart = q.selectionEnd = q.value.length; }
+    if (stkEdit) { stkDraw(); paintStkOpts(); }
+  }
+  function gifHtml() {
+    if (!lim.gif) return '<div class="kc-pbody"><p class="kc-pnote"><i class="fa-solid fa-circle-info"></i> GIF belum aktif. Admin perlu mengisi <b>GIPHY API key</b> di Admin &rsaquo; Integrasi &rsaquo; GIF (KD Chat). Stiker buatan sendiri tetap bisa dipakai di tab Stiker.</p></div>';
+    var grid = gifs.items.map(function (g, i) { return '<button type="button" data-gif="' + i + '" title="' + esc(g.title || 'GIF') + '" style="--r:' + Math.min(2, Math.max(.5, g.w / g.h)).toFixed(3) + '"><img src="' + esc(g.prev) + '" alt="' + esc(g.title || 'GIF') + '" loading="lazy" referrerpolicy="no-referrer"></button>'; }).join('');
+    return '<div class="kc-pbody is-gif"><div class="kc-gbar"><input id="kcGifQ" type="search" maxlength="50" placeholder="Cari GIF… (mis. lucu, keren, ngakak)" value="' + esc(gifs.q && !GCATS.some(function (c) { return c[1] === gifs.q; }) ? gifs.q : '') + '" aria-label="Cari GIF">'
+      + '<span class="kc-gkind"><button type="button" data-gkind="gifs"' + (gifs.kind === 'gifs' ? ' class="is-on"' : '') + '>GIF</button><button type="button" data-gkind="stickers"' + (gifs.kind === 'stickers' ? ' class="is-on"' : '') + '>Stiker</button></span></div>'
+      + '<div class="kc-gcats">' + GCATS.map(function (c) { return '<button type="button" data-gcat="' + esc(c[1]) + '"' + (gifs.q === c[1] ? ' class="is-on"' : '') + '>' + c[0] + '</button>'; }).join('') + '</div>'
+      + (gifs.err ? '<p class="kc-pnote is-err">' + esc(gifs.err) + '</p>' : '')
+      + '<div class="kc-ggrid' + (gifs.kind === 'stickers' ? ' is-stk' : '') + '">' + grid + '</div>'
+      + (gifs.busy ? '<p class="kc-pnote"><i class="fa-solid fa-spinner fa-spin"></i> Memuat GIF…</p>' : !gifs.items.length && !gifs.err ? '<p class="kc-pnote">Tidak ada GIF untuk kata itu. Coba kata lain (bahasa Inggris biasanya lebih banyak hasil).</p>' : '')
+      + (gifs.next && !gifs.busy ? '<button type="button" class="kc-wide" data-act="gifmore">Muat lagi</button>' : '')
+      + '<p class="kc-giphy">Powered by GIPHY</p></div>';
+  }
+  function gifLoad(reset) {
+    if (reset) { gifs.items = []; gifs.next = 0; } else if (!gifs.next) return;
+    var seq = ++gifs.seq; gifs.busy = true; gifs.err = ''; paintPanel();
+    call('chatGifSearch', [gifs.q, reset ? 0 : gifs.next, gifs.kind], function (r) { if (seq !== gifs.seq) return; gifs.busy = false; gifs.items = gifs.items.concat(r.items || []); gifs.next = r.next || 0; if (ptab === 'gif') paintPanel(); },
+      function (m) { if (seq !== gifs.seq) return; gifs.busy = false; gifs.err = m; if (ptab === 'gif') paintPanel(); });
+  }
+  function stkListHtml() {
+    var n = stks ? stks.length : 0, max = lim.stickerMax || 60;
+    return '<div class="kc-pbody is-stk"><div class="kc-sgrid"><button type="button" class="kc-snew" data-act="stknew" title="Buat stiker dari foto atau GIF"><i class="fa-solid fa-plus"></i><span>Buat stiker</span></button>'
+      + (stks || []).map(function (x) { return '<span class="kc-scell"><button type="button" data-stk="' + x.id + '" aria-label="Kirim stiker"><img src="' + esc(x.url) + '" alt="Stiker" loading="lazy"></button><button type="button" class="kc-sdel" data-stkdel="' + x.id + '" title="Hapus dari koleksi" aria-label="Hapus stiker">&times;</button></span>'; }).join('') + '</div>'
+      + '<p class="kc-pnote">' + (stks ? n + ' / ' + max + ' stiker. ' : 'Memuat… ') + 'Klik stiker untuk mengirim. Stiker kiriman orang lain: buka menu pesannya &rsaquo; <b>Simpan ke Stiker saya</b>.</p></div>';
+  }
+  /* pembuat stiker: potong persegi 512x512 + teks atas/bawah gaya meme; GIF bergerak tanpa teks disimpan apa adanya */
+  function stkOpen(file) {
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { toast('Gagal: stiker harus dari foto PNG, JPG, WebP, atau GIF.'); return; }
+    if (file.size > 15 * 1048576) { toast('Gagal: gambar terlalu besar (maks 15 MB).'); return; }
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onload = function () { stkEdit = { file: file, img: img, url: url, fit: 'cover', top: '', bot: '', gif: file.type === 'image/gif' }; var em = $('kcEmoji'); em.hidden = false; ptab = 'stiker'; if (!stks) openPanel('stiker'); else paintPanel(); };
+    img.onerror = function () { URL.revokeObjectURL(url); toast('Gagal: gambar tidak bisa dibuka.'); };
+    img.src = url;
+  }
+  function stkEditHtml() {
+    return '<div class="kc-pbody is-mk"><canvas id="kcStkCv" width="512" height="512" aria-label="Pratinjau stiker"></canvas><div class="kc-mk">'
+      + '<input data-stktxt="top" maxlength="40" placeholder="Teks atas (boleh kosong)" value="' + esc(stkEdit.top) + '" aria-label="Teks atas">'
+      + '<input data-stktxt="bot" maxlength="40" placeholder="Teks bawah (boleh kosong)" value="' + esc(stkEdit.bot) + '" aria-label="Teks bawah">'
+      + '<button type="button" class="kc-wide" data-act="stkcut" id="kcStkCut"></button><button type="button" class="kc-wide" data-act="stkline" id="kcStkLine" hidden></button>'
+      + '<button type="button" class="kc-wide" data-act="stkfit" id="kcStkFit"></button><p class="kc-pnote" id="kcStkNote"></p>'
+      + '<div class="kc-mkbtn"><button type="button" class="kc-wide" data-act="stkcancel">Batal</button><button type="button" class="bc-btn" data-act="stksave">SIMPAN STIKER</button></div></div></div>';
+  }
+  function stkAnim() { return stkEdit && stkEdit.gif && !stkEdit.cut && !stkEdit.top.trim() && !stkEdit.bot.trim() && stkEdit.file.size <= (lim.stickerKb || 700) * 1024; }
+  function paintStkOpts() {
+    var f = $('kcStkFit'), n = $('kcStkNote'); if (!f || !stkEdit) return;
+    f.innerHTML = stkEdit.fit === 'cover' ? '<i class="fa-solid fa-crop-simple"></i> Dipotong persegi (klik: tampilkan utuh)' : '<i class="fa-solid fa-expand"></i> Utuh (klik: potong persegi)'; f.hidden = stkAnim() || !!stkEdit.cut;
+    var ct = $('kcStkCut'), ln = $('kcStkLine');
+    if (ct) { ct.disabled = !!stkEdit.cutting; ct.classList.toggle('is-on', !!stkEdit.cut); ct.innerHTML = stkEdit.cutting ? '<i class="fa-solid fa-spinner fa-spin"></i> Memotong latar…' + (cutter ? '' : ' (pertama kali ±6 MB)') : stkEdit.cut ? '<i class="fa-solid fa-scissors"></i> Latar dihapus (klik: kembalikan latar)' : '<i class="fa-solid fa-scissors"></i> Hapus latar otomatis (foto orang)'; }
+    if (ln) { ln.hidden = !stkEdit.cut; ln.innerHTML = stkEdit.line ? '<i class="fa-solid fa-circle"></i> Garis putih: ada (klik: tanpa garis)' : '<i class="fa-regular fa-circle"></i> Garis putih: tidak ada (klik: pakai garis)'; }
+    if (stkEdit.cut) { n.textContent = 'Latar foto dihapus otomatis di browser Anda (foto tidak dikirim ke mana pun sebelum disimpan). Tepi kurang rapi? Pakai foto dengan latar polos & orang terlihat jelas.'; return; }
+    n.textContent = stkEdit.gif ? (stkAnim() ? 'GIF bergerak disimpan apa adanya. Menambah teks membuatnya jadi gambar diam.' : stkEdit.file.size > (lim.stickerKb || 700) * 1024 && !stkEdit.top.trim() && !stkEdit.bot.trim() ? 'GIF ini lebih dari ' + (lim.stickerKb || 700) + ' KB, jadi disimpan sebagai gambar diam (frame pertama).' : 'Dengan teks, GIF disimpan sebagai gambar diam.') : 'Latar transparan dipertahankan (PNG/WebP).';
+  }
+  function stkDraw() {
+    var cv = $('kcStkCv'); if (!cv || !stkEdit) return; var g = cv.getContext('2d'), im = stkEdit.img, W = 512;
+    g.clearRect(0, 0, W, W);
+    if (stkEdit.cut) {
+      // potongan orang: utuh di tengah, sisakan ruang untuk garis putih ala stiker WhatsApp
+      var cc = stkEdit.cut, pad = stkEdit.line ? 26 : 8, kc = Math.min((W - pad * 2) / cc.width, (W - pad * 2) / cc.height), cw = cc.width * kc, ch = cc.height * kc, cx = (W - cw) / 2, cy = (W - ch) / 2;
+      if (stkEdit.line) for (var a = 0; a < 24; a++) { var an = a / 24 * Math.PI * 2; g.drawImage(stkEdit.sil, cx + Math.cos(an) * 9, cy + Math.sin(an) * 9, cw, ch); }
+      g.drawImage(cc, cx, cy, cw, ch);
+    } else {
+      var sw = im.naturalWidth, sh = im.naturalHeight, k = stkEdit.fit === 'cover' ? Math.max(W / sw, W / sh) : Math.min(W / sw, W / sh), dw = sw * k, dh = sh * k;
+      g.drawImage(im, (W - dw) / 2, (W - dh) / 2, dw, dh);
+    }
+    [['top', 0], ['bot', 1]].forEach(function (t) {
+      var txt = (stkEdit[t[0]] || '').trim().toUpperCase(); if (!txt) return; var fs = 76;
+      do { g.font = '900 ' + fs + 'px Impact, "Arial Black", "Segoe UI", sans-serif'; fs -= 4; } while (g.measureText(txt).width > W - 28 && fs > 22);
+      g.textAlign = 'center'; g.textBaseline = t[1] ? 'bottom' : 'top'; g.lineJoin = 'round'; g.lineWidth = Math.max(6, fs / 7); g.strokeStyle = '#000'; g.fillStyle = '#fff';
+      var y = t[1] ? W - 14 : 14; g.strokeText(txt, W / 2, y); g.fillText(txt, W / 2, y);
+    });
+  }
+  /* Hapus latar otomatis: MediaPipe Selfie Segmentation dari server panel (__SELFIE_DIR__), berjalan di browser.
+     Hanya mengenali ORANG; foto tanpa orang ditolak dengan pesan jelas. Model diunduh sekali lalu di-cache browser. */
+  var cutter = null, cutterP = null;
+  function loadCutter() {
+    if (cutterP) return cutterP;
+    var base = '__SELFIE_DIR__/';
+    cutterP = new Promise(function (ok, no) {
+      var sc = document.createElement('script'); sc.src = base + 'selfie_segmentation.js'; sc.async = true;
+      sc.onload = function () { try { var m = new window.SelfieSegmentation({ locateFile: function (f) { return base + f; } }); m.setOptions({ modelSelection: 0 }); m.initialize().then(function () { cutter = m; ok(m); }, no); } catch (e) { no(e); } };
+      sc.onerror = function () { no(new Error('Model pemotong latar gagal diunduh. Periksa koneksi lalu coba lagi.')); };
+      document.head.appendChild(sc);
+    });
+    cutterP.catch(function () { cutterP = null; });
+    return cutterP;
+  }
+  function segment(m, src) { return new Promise(function (ok, no) { var t = setTimeout(function () { no(new Error('Memotong latar terlalu lama. Coba foto lain atau browser lain.')); }, 30000); m.onResults(function (r) { clearTimeout(t); ok(r.segmentationMask); }); m.send({ image: src }).catch(function (e) { clearTimeout(t); no(e); }); }); }
+  async function cutOut(img) {
+    var m = await loadCutter(), k = Math.min(1, 768 / Math.max(img.naturalWidth, img.naturalHeight));
+    var W = Math.max(1, Math.round(img.naturalWidth * k)), H = Math.max(1, Math.round(img.naturalHeight * k));
+    var src = document.createElement('canvas'); src.width = W; src.height = H; src.getContext('2d').drawImage(img, 0, 0, W, H);
+    var mask = await segment(m, src), mc = document.createElement('canvas'); mc.width = W; mc.height = H; var mg = mc.getContext('2d'); mg.drawImage(mask, 0, 0, W, H);
+    var md = mg.getImageData(0, 0, W, H).data, sg = src.getContext('2d'), id = sg.getImageData(0, 0, W, H), d = id.data, N = W * H, lab = new Int32Array(N), stack = new Int32Array(N), sizes = [0];
+    for (var q = 0; q < N; q++) {
+      var v = Math.max(md[q * 4 + 3], md[q * 4]) / 255, a = Math.min(1, Math.max(0, (v - .4) / .35)); // tepi dipertegas (sisa latar tipis dibuang), tetap halus
+      d[q * 4 + 3] = Math.round(a * a * (3 - 2 * a) * 255);
+    }
+    // Gumpalan (piksel yakin orang yang bersambung). Serpihan kecil = salah tebak model -> dibuang; tanpa gumpalan besar = bukan foto orang.
+    for (var q0 = 0; q0 < N; q0++) {
+      if (lab[q0] || d[q0 * 4 + 3] < 128) continue; var L = sizes.length, top = 0, cnt = 0; lab[q0] = L; stack[top++] = q0;
+      while (top) { var c = stack[--top], cx = c % W; cnt++;
+        if (cx > 0 && !lab[c - 1] && d[(c - 1) * 4 + 3] >= 128) { lab[c - 1] = L; stack[top++] = c - 1; }
+        if (cx < W - 1 && !lab[c + 1] && d[(c + 1) * 4 + 3] >= 128) { lab[c + 1] = L; stack[top++] = c + 1; }
+        if (c >= W && !lab[c - W] && d[(c - W) * 4 + 3] >= 128) { lab[c - W] = L; stack[top++] = c - W; }
+        if (c < N - W && !lab[c + W] && d[(c + W) * 4 + 3] >= 128) { lab[c + W] = L; stack[top++] = c + W; } }
+      sizes.push(cnt);
+    }
+    var big = 0; for (var z = 1; z < sizes.length; z++) if (sizes[z] > big) big = sizes[z]; var keepMin = big * .25, x0 = W, y0 = H, x1 = -1, y1 = -1, kept = 0;
+    if (big < N * .04) throw new Error('Tidak menemukan orang di foto ini. Hapus latar otomatis hanya untuk foto orang; untuk benda/hewan pakai "Utuh" atau potong persegi.');
+    for (var r = 0; r < N; r++) { var lb = lab[r]; if (!lb) continue; if (sizes[lb] < keepMin) { d[r * 4 + 3] = 0; continue; } kept++; var rx = r % W, ry = (r - rx) / W; if (rx < x0) x0 = rx; if (rx > x1) x1 = rx; if (ry < y0) y0 = ry; if (ry > y1) y1 = ry; }
+    if (kept / ((x1 - x0 + 1) * (y1 - y0 + 1)) < .2) throw new Error('Orang di foto ini tidak terlihat jelas. Pakai foto dengan orang lebih besar dan latar lebih polos.');
+    // tepi halus (alpha < 128) hanya dipertahankan di sekitar gumpalan yang disimpan
+    for (var t = 0; t < N; t++) { if (lab[t] || !d[t * 4 + 3]) continue; var tx = t % W, ty = (t - tx) / W; if (tx < x0 - 8 || tx > x1 + 8 || ty < y0 - 8 || ty > y1 + 8) d[t * 4 + 3] = 0; }
+    sg.putImageData(id, 0, 0);
+    var p = 6; x0 = Math.max(0, x0 - p); y0 = Math.max(0, y0 - p); x1 = Math.min(W - 1, x1 + p); y1 = Math.min(H - 1, y1 + p);
+    var out = document.createElement('canvas'); out.width = x1 - x0 + 1; out.height = y1 - y0 + 1; out.getContext('2d').drawImage(src, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+    var sil = document.createElement('canvas'); sil.width = out.width; sil.height = out.height; var sgc = sil.getContext('2d'); sgc.drawImage(out, 0, 0); sgc.globalCompositeOperation = 'source-in'; sgc.fillStyle = '#fff'; sgc.fillRect(0, 0, sil.width, sil.height);
+    return { cut: out, sil: sil };
+  }
+  function stkCutToggle() {
+    var e = stkEdit; if (!e || e.cutting) return;
+    if (e.cut) { e.keep = { cut: e.cut, sil: e.sil }; e.cut = null; stkDraw(); paintStkOpts(); return; }
+    if (e.keep) { e.cut = e.keep.cut; e.sil = e.keep.sil; e.line = e.line !== false; stkDraw(); paintStkOpts(); return; }
+    e.cutting = true; paintStkOpts();
+    cutOut(e.img).then(function (r) { if (stkEdit !== e) return; e.cutting = false; e.cut = r.cut; e.sil = r.sil; e.line = true; stkDraw(); paintStkOpts(); },
+      function (er) { if (stkEdit !== e) return; e.cutting = false; paintStkOpts(); toast('Gagal: ' + ((er && er.message) || er)); });
+  }
+  function cvBlob(cv, type, q) { return new Promise(function (ok) { cv.toBlob(ok, type, q); }); }
+  async function stkSave(btn) {
+    if (!stkEdit) return; var maxB = (lim.stickerKb || 700) * 1024, blob, w = 512, h = 512;
+    btn.disabled = true; btn.textContent = 'MENYIMPAN…';
+    try {
+      if (stkAnim()) { blob = stkEdit.file; w = stkEdit.img.naturalWidth; h = stkEdit.img.naturalHeight; }
+      else {
+        var cv = $('kcStkCv'); stkDraw(); blob = await cvBlob(cv, 'image/webp', .9);
+        if (!blob || blob.type !== 'image/webp') blob = await cvBlob(cv, 'image/png'); // Safari lama tidak bisa membuat WebP
+        for (var q = .75; blob && blob.size > maxB && q >= .35; q -= .2) blob = await cvBlob(cv, 'image/webp', q) || blob;
+      }
+      if (!blob) throw new Error('Browser gagal membuat gambar stiker.');
+      if (blob.size > maxB) throw new Error('Stiker masih lebih dari ' + (lim.stickerKb || 700) + ' KB. Pakai gambar yang lebih sederhana.');
+      var mime = blob.type || stkEdit.file.type;
+      var s0 = await new Promise(function (ok, no) { call('chatStickerUploadStart', [mime, blob.size], ok, function (m) { no(new Error(m)); }); });
+      for (var i = 0, n = Math.ceil(blob.size / s0.chunk); i < n; i++) await put(s0.url + '&i=' + i, blob.slice(i * s0.chunk, (i + 1) * s0.chunk), function () {});
+      var r = await new Promise(function (ok, no) { call('chatStickerSave', [s0.id, w, h], ok, function (m) { no(new Error(m)); }); });
+      URL.revokeObjectURL(stkEdit.url); stkEdit = null; if (r.item) (stks = stks || []).unshift(r.item); toast(r.message); paintPanel();
+    } catch (e) { toast('Gagal: ' + ((e && e.message) || e)); btn.disabled = false; btn.textContent = 'SIMPAN STIKER'; }
+  }
+  function sendFun(x) {
+    var c = conv(cur); if (!c || !c.mine || (!x.gif && !x.sticker)) return; closeAt();
+    var rep = replies[cur], d = x.gif ? { mime: 'image/gif', gif: 1, url: x.gif.url, prev: x.gif.prev, w: x.gif.w, h: x.gif.h } : { mime: x.sticker.mime, sticker: 1, url: x.sticker.url, w: x.sticker.w, h: x.sticker.h };
+    var p = { id: 0, wait: true, cid: rid(), conv: cur, by: me, name: name(me), at: Date.now(), text: '', media: d, f: null, x: x.gif ? { gif: { id: x.gif.id, url: x.gif.url, prev: x.gif.prev, w: x.gif.w, h: x.gif.h } } : { sticker: x.sticker.id }, reply: rep ? { id: rep.id, name: rep.name, text: rep.text || label(rep.media) } : null };
+    (pend[cur] = pend[cur] || []).push(p); queue.push(p); delete replies[cur]; atEnd = true; $('kcEmoji').hidden = true; paintReply(); paintRoom(); pump();
+  }
   function recents() { try { return (localStorage.getItem('kd_chat_emo') || '').split(' ').filter(Boolean); } catch (e) { return []; } }
   // Klik kanan pada bubble / percakapan. Teks yang sedang diblok dan tautan tetap memakai menu browser.
   root.addEventListener('contextmenu', function (e) {
@@ -728,6 +919,12 @@
     else if (text && t !== x) { e.preventDefault(); insert(text); }
   });
   $('kcFile').addEventListener('change', function () { addFiles(this.files); this.value = ''; });
+  $('kcStkFile').addEventListener('change', function () { var f = this.files && this.files[0]; this.value = ''; if (f) stkOpen(f); });
+  // Kolom di panel Emoji/GIF/Stiker dibuat ulang tiap ganti tab -> dengarkan dari induknya.
+  $('kcEmoji').addEventListener('input', function (e) {
+    if (e.target.id === 'kcGifQ') { clearTimeout(gifT); gifT = setTimeout(function () { gifs.q = e.target.value.trim(); gifLoad(true); }, 450); }
+    else if (e.target.hasAttribute('data-stktxt') && stkEdit) { stkEdit[e.target.getAttribute('data-stktxt')] = e.target.value.slice(0, 40); stkDraw(); }
+  });
   $('kcSearch').addEventListener('input', function () { query = this.value.trim(); paintList(); });
   $('kcPickQ').addEventListener('input', paintPick); $('kcGName').addEventListener('input', paintPick);
   $('kcMsgs').addEventListener('scroll', function () { atEnd = bottom(); if (atEnd) seen(); paintDown();
@@ -764,7 +961,7 @@
     sync: function () { sync(); if (cur) loadRoom(cur); },
     shown: function () { paintList(); warmTop(); if (cur) { paintRoom(); seen(); } },
     reset: function () {
-      if (rec) stopRec(false); stopVoice(); closeMenu(); closeFind(); Object.keys(vurl).forEach(function (k) { URL.revokeObjectURL(vurl[k]); }); vurl = {}; typing = {}; marks = {}; warming = {}; older = 0; gallery = []; galleryOf = 0; fwd = 0; editing = null; closeAt();
+      if (rec) stopRec(false); stopVoice(); closeMenu(); closeFind(); Object.keys(vurl).forEach(function (k) { URL.revokeObjectURL(vurl[k]); }); vurl = {}; typing = {}; marks = {}; warming = {}; older = 0; gallery = []; galleryOf = 0; fwd = 0; editing = null; closeAt(); stks = null; stkEdit = null; gifs = { q: '', kind: 'gifs', items: [], next: 0, busy: false, err: '', seq: gifs.seq + 1 }; ptab = 'emoji';
       gen++; me = 0; admin = enabled = loaded = listing = listAgain = working = false; users = {}; online = {}; convs = []; all = []; rooms = {}; pend = {}; drafts = {}; replies = {}; tray = []; queue = []; late = []; cur = 0; target = 0; scope = 'mine'; query = ''; busy(false);
       $('kcSearch').value = $('kcText').value = ''; $('kcPop').hidden = true; $('kdaTabChat').hidden = true; closeView(); setView('list'); paintHead(); $('kcMsgs').innerHTML = ''; $('kcList').innerHTML = ''; paintTray(); badge();
     }
