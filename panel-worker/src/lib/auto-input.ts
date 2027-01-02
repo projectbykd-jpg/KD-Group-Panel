@@ -298,6 +298,13 @@ export function lapProxyUsesSite(px: UserProxy | null | undefined, website: stri
 	return px.lapSites.includes(String(website).trim().toUpperCase());
 }
 
+/** Lap Admin website ini dikerjakan AGEN LAPTOP kantor? (Jalur Kedua = "Laptop kantor" + website dicentang di Setting Lap Admin).
+ *  Sama seperti proxy: TIDAK bergantung pada saklar Auto Prediksi. Menang atas proxy lama yang masih tersimpan. */
+export function lapAgentUsesSite(px: UserProxy | null | undefined, website: string): boolean {
+	if (px?.via !== "agent") return false;
+	return px.lapSites.includes(String(website).trim().toUpperCase());
+}
+
 /** JSON array string -> daftar kode website huruf besar (buang yang kosong/duplikat). */
 export function parseProxySites(raw: unknown): string[] {
 	let arr: unknown = [];

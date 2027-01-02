@@ -2051,16 +2051,25 @@
     function lapProxyBlock(c, sites) {
       const pl = (c && c.proxyLap) || {};
       const esc = escapeHtml;
+      const agent = pl.via === 'agent';
+      const title = agent ? 'Jalur Kedua (Laptop kantor) untuk Lap Admin' : 'Jalur Kedua (Proxy) untuk Lap Admin';
       if (!pl.configured) {
         return `<div class="lap-setting-section">
-          <div class="lap-setting-title"><i class="fa-solid fa-route"></i>Jalur Kedua (Proxy) untuk Lap Admin</div>
-          <div class="text-[11px] text-slate-400">Belum ada proxy. Untuk website IP-locked (mis. agwl), atur proxy dulu di <b>menu Auto Prediksi › Sesi Website › kartu 'Jalur Kedua'</b> (Lewat: Proxy; host/port/user/sandi). Agen Laptop kantor belum melayani Lap Admin. Setelah itu kembali ke sini untuk memilih website Lap Admin mana yang memakainya. Website yang tidak dipilih tetap <b>jalur normal</b> seperti biasa.</div>
+          <div class="lap-setting-title"><i class="fa-solid fa-route"></i>Jalur Kedua untuk Lap Admin</div>
+          <div class="text-[11px] text-slate-400">Belum ada Jalur Kedua. Untuk website IP-locked (mis. agwl), atur dulu di <b>menu Auto Prediksi › Sesi Website › kartu 'Jalur Kedua'</b>: Lewat <b>Laptop kantor (agen)</b> atau <b>Proxy</b>. Setelah itu kembali ke sini untuk memilih website Lap Admin mana yang memakainya. Website yang tidak dipilih tetap <b>jalur normal</b> seperti biasa.</div>
         </div>`;
       }
       const chips = (sites || []).map(x => `<label class="ai-chip" style="cursor:pointer"><input type="checkbox" class="lapPxSite" value="${esc(x.website)}" ${(pl.lapSites || []).includes(x.website) ? 'checked' : ''} style="margin-right:6px">${esc(x.brand || x.website)}</label>`).join('') || '<span class="text-[11px] text-slate-400">Belum ada website.</span>';
+      const a = pl.agent || {};
+      const pill = !agent ? '' : a.online
+        ? `<span class="ai-pill ok">Agen ONLINE${a.ip ? ' · IP ' + esc(a.ip) : ''}</span>`
+        : `<span class="ai-pill bad">${a.hasKey ? 'Agen OFFLINE' : 'Kunci agen belum dibuat'}</span>`;
+      const info = agent
+        ? `Lewat <b>agen laptop kantor</b> (diatur di menu Auto Prediksi). ${pill} Centang website yang <b>tarik datanya dari laptop kantor</b> (IP kantor, untuk agwl): saat TARIK DATA, job website itu diambil agen lalu hasilnya masuk ke tabel seperti biasa. Laptop harus menyala dengan jendela kd-agent terbuka. Yang <b>tidak dicentang tetap JALUR NORMAL</b>. Lap Mozart tidak lewat agen.`
+        : `Proxy: <b>${esc(pl.scheme || '')}://${esc(pl.host || '')}:${esc(String(pl.port || ''))}</b> (diatur di menu Auto Prediksi). Centang website yang <b>tarik datanya lewat proxy</b> (IP tetap, untuk agwl). Yang <b>tidak dicentang tetap JALUR NORMAL</b> (lebih cepat). Lap Mozart tidak lewat proxy.`;
       return `<div class="lap-setting-section">
-        <div class="lap-setting-title"><i class="fa-solid fa-route"></i>Jalur Kedua (Proxy) untuk Lap Admin</div>
-        <div class="text-[11px] text-slate-400 mb-2">Proxy: <b>${esc(pl.scheme || '')}://${esc(pl.host || '')}:${esc(String(pl.port || ''))}</b> (diatur di menu Auto Prediksi; agen Laptop kantor belum melayani Lap Admin — tanpa proxy aktif, jangan centang). Centang website yang <b>tarik datanya lewat proxy</b> (IP tetap, untuk agwl). Yang <b>tidak dicentang tetap JALUR NORMAL</b> (lebih cepat). Lap Mozart tidak lewat proxy.</div>
+        <div class="lap-setting-title"><i class="fa-solid fa-route"></i>${title}</div>
+        <div class="text-[11px] text-slate-400 mb-2">${info}</div>
         <div class="ai-chips">${chips}</div>
         <div class="mt-2"><button type="button" onclick="lapSaveProxySites()" class="bg-sky-500/90 hover:bg-sky-500 text-slate-950 font-bold px-4 py-2 rounded-lg text-xs"><i class="fa-solid fa-floppy-disk mr-1"></i>SIMPAN JALUR 2 LAP ADMIN</button></div>
       </div>`;
@@ -3456,13 +3465,14 @@
         } else if (!lapConfig || !lapConfig.linkAdmin || !lapConfig.cookiesAdmin) { toast('Isi Link & Cookie Admin di Setting dulu'); switchPage('lap-setting'); return; }
         const sd = lapDateVal('lapAdminStart'), ed = lapDateVal('lapAdminEnd');
         if (!sd || !ed) { toast('Pilih tanggal'); return; }
-        lapBusy('lapAdmin', true, 'Memicu GitHub Actions...');
+        lapBusy('lapAdmin', true, 'Memicu tarik data...');
         google.script.run.withSuccessHandler(res => {
           if (apiFailed(res)) { lapBusy('lapAdmin', false, ''); toast(apiMessage(res, 'Gagal memicu tarik data')); return; }
           // Tampilkan progres SEKETIKA (tidak menunggu putaran polling pertama) -- satu baris per website.
           (res.jobs || (res.jobId ? [{ jobId: res.jobId }] : [])).forEach(j => {
             if (!j.jobId || lapJobsState.jobs.some(x => x.id === j.jobId)) return;
-            lapJobsState.jobs.unshift({ id: j.jobId, kind: 'admin', status: 'pending', message: 'Menunggu GitHub Actions...', startDate: sd, endDate: ed, source: 'github', website: j.website || '', brand: j.brand || '', createdAt: lapWibNow(), updatedAt: lapWibNow() });
+            const viaAgent = j.via === 'agent';
+            lapJobsState.jobs.unshift({ id: j.jobId, kind: 'admin', status: 'pending', message: viaAgent ? 'Menunggu agen laptop kantor...' : 'Menunggu GitHub Actions...', startDate: sd, endDate: ed, source: viaAgent ? 'agent' : 'github', website: j.website || '', brand: j.brand || '', createdAt: lapWibNow(), updatedAt: lapWibNow() });
           });
           if (res.skipped && res.skipped.length) toast('Dilewati: ' + res.skipped.join(' | '));
           lapBusy('lapAdmin', true, res.reused ? 'Proses sebelumnya masih berjalan — progres di bawah.' : 'Berjalan — boleh pindah menu, progres tetap tersimpan.');
@@ -3543,8 +3553,8 @@
       return '<span class="lap-job-badge ' + m[0] + '"><i class="fa-solid ' + m[1] + '"></i>' + escapeHtml(m[2]) + '</span>';
     }
     function lapJobSteps(j) {
-      // Job GitHub Actions: Dipicu -> Antre -> Mengambil data -> Tersimpan.
-      const steps = ['Dipicu', 'Antre di GitHub Actions', 'Mengambil data', 'Tersimpan di panel'];
+      // Job GitHub Actions / agen laptop kantor: Dipicu -> Antre -> Mengambil data -> Tersimpan.
+      const steps = ['Dipicu', j.source === 'agent' ? 'Menunggu agen laptop' : 'Antre di GitHub Actions', j.source === 'agent' ? 'Laptop mengambil data' : 'Mengambil data', 'Tersimpan di panel'];
       const at = j.status === 'pending' ? 1 : j.status === 'running' ? 2 : j.status === 'done' ? 4 : (j.updatedAt && j.updatedAt !== j.createdAt ? 2 : 1);
       const failed = j.status === 'error' || j.status === 'stale';
       return '<ol class="lap-steps">' + steps.map((s, i) => {
@@ -5747,7 +5757,7 @@
             <li>Klik <b>Cek agen</b>: harus <b>ONLINE</b> dan IP laptop = IP kantor yang di-whitelist admin. Lalu <b>SIMPAN &amp; AKTIFKAN</b>.</li>
             <li>Supaya jalan sendiri: Win+R › <b>shell:startup</b> › taruh shortcut kd-agent.cmd. Setel laptop agar <b>tidak tidur</b> (Sleep: Never).</li>
           </ol>
-          <div class="text-[11px] text-slate-400 mt-1">Laptop hanya membuat koneksi keluar (tidak perlu buka port router). Catatan: <b>Lap Admin</b> belum lewat agen laptop — tetap mengikuti pengaturan Jalur Kedua di menu Lap Admin.</div>
+          <div class="text-[11px] text-slate-400 mt-1">Laptop hanya membuat koneksi keluar (tidak perlu buka port router). Lap Admin juga bisa ditarik lewat agen ini: centang websitenya di <b>Laporan Harian › Setting › Jalur Kedua untuk Lap Admin</b>.</div>
           <div id="aiAgentKeyOut">${aiAgentKeyHtml()}</div>
           <div class="ai-site-actions mt-2">
             <a class="ai-btn" href="/kd-agent.cmd" download="kd-agent.cmd"><i class="fa-solid fa-download"></i>Unduh kd-agent.cmd</a>

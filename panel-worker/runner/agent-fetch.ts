@@ -3,7 +3,11 @@
 //    jalan karena memakai Secure DNS). Agen mencari IP lewat DNS-over-HTTPS (Cloudflare 1.1.1.1, lalu Google 8.8.8.8), baru
 //    jatuh ke DNS Windows bila DoH tak terjangkau. Nama host TETAP dipakai untuk TLS (SNI + cek sertifikat), jadi keamanan HTTPS
 //    tidak berubah; yang diganti hanya cara mencari IP. KD_AGENT_DNS=system mematikan DoH.
-// 2) Bentuk Response disamakan dengan runner GitHub (curl): redirect TIDAK diikuti (adminReq yang mengurus), body sudah di-decode
+// 2) Jaringan kantor PUTUS-NYAMBUNG ke Cloudflare (kasus nyata: separuh sambungan BARU tidak dijawab, yang sudah tersambung
+//    tetap jalan). Karena itu sambungan yang berhasil DIPERTAHANKAN (keep-alive, satu kolam per IP) dan dipakai ulang untuk
+//    permintaan berikutnya -- agen hampir tidak pernah membuka sambungan baru lagi. Sambungan lama yang ternyata sudah diputus
+//    server diulang sekali lewat sambungan baru; semua IP gagal -> diulang satu putaran lagi sebelum menyerah.
+// 3) Bentuk Response disamakan dengan runner GitHub (curl): redirect TIDAK diikuti (adminReq yang mengurus), body sudah di-decode
 //    (gzip/deflate/br) dan header content-encoding/length dibuang, tiap Set-Cookie dipertahankan terpisah.
 import { lookup as sysLookup } from "node:dns";
 import http from "node:http";
@@ -20,6 +24,19 @@ const CACHE_MS = 5 * 60_000;
 export const CONNECT_TIMEOUT_MS = 8_000;
 let onDiag: (msg: string) => void = () => {};
 const warned = new Set<string>();
+const switchLogAt = new Map<string, number>(); // host -> kapan terakhir mencatat "pindah IP" (tidak spam log)
+const SWITCH_LOG_MS = 30 * 60_000;
+const pools = new Map<string, http.Agent>(); // "https|IP" -> kolam sambungan keep-alive
+function poolFor(https_: boolean, ip: string): http.Agent {
+	const k = (https_ ? "https|" : "http|") + ip;
+	let a = pools.get(k);
+	if (!a) {
+		const opt = { keepAlive: true, keepAliveMsecs: 15_000, maxSockets: 16, maxFreeSockets: 4, scheduling: "lifo" as const };
+		a = https_ ? new https.Agent(opt) : new http.Agent(opt);
+		pools.set(k, a);
+	}
+	return a;
+}
 /** Catatan diagnosa (mis. "DNS ISP membelokkan ...") dikirim ke log agen. */
 export function setNetDiag(fn: (msg: string) => void): void {
 	onDiag = fn;
@@ -28,6 +45,9 @@ export function resetDnsCache(): void {
 	cache.clear();
 	good.clear();
 	warned.clear();
+	switchLogAt.clear();
+	for (const a of pools.values()) a.destroy();
+	pools.clear();
 }
 
 function getJson(url: string, timeoutMs: number): Promise<unknown> {
@@ -125,6 +145,8 @@ function bodyOf(b: RequestInit["body"]): Buffer | null {
 }
 
 class ConnectFail extends Error {}
+/** Sambungan keep-alive lama ternyata sudah ditutup server sebelum menjawab -> aman diulang sekali lewat sambungan baru. */
+class StaleSocket extends Error {}
 
 /** fetch pengganti untuk agen: DoH + coba SEMUA IP host (koneksi ditolak/timeout -> IP berikutnya) + tanpa ikut redirect +
  *  body di-decode + Set-Cookie terpisah. Pindah IP hanya bila sambungan belum terbentuk, jadi permintaan tidak pernah terkirim dua kali. */
@@ -132,30 +154,43 @@ export async function netFetch(url: string, init: RequestInit = {}, timeoutMs = 
 	const u = new URL(url);
 	if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error("Protokol tidak didukung: " + u.protocol);
 	const host = u.hostname.replace(/^\[|\]$/g, "");
-	const { ips } = await resolveHost(host);
 	const fails: string[] = [];
-	for (const ip of ips) {
-		try {
-			const res = await requestVia(u, host, ip, init, timeoutMs);
-			if (!isIP(host)) {
-				if (fails.length && good.get(host) !== ip) onDiag(`${host}: ${fails.join(", ")} tidak bisa disambung dari jaringan ini; memakai ${ip}.`);
-				good.set(host, ip);
+	for (let round = 0; round < 2; round++) {
+		if (round) await new Promise((r) => setTimeout(r, 1500));
+		const { ips } = await resolveHost(host);
+		for (const ip of ips) {
+			try {
+				let res: Response;
+				try {
+					res = await requestVia(u, host, ip, init, timeoutMs);
+				} catch (e) {
+					if (!(e instanceof StaleSocket)) throw e;
+					res = await requestVia(u, host, ip, init, timeoutMs, true);
+				}
+				if (!isIP(host)) {
+					if (fails.length && good.get(host) !== ip && Date.now() - (switchLogAt.get(host) ?? 0) > SWITCH_LOG_MS) {
+						switchLogAt.set(host, Date.now());
+						onDiag(`${host}: ${fails.join(", ")} tidak bisa disambung dari jaringan ini; memakai ${ip} (sambungan dipertahankan).`);
+					}
+					good.set(host, ip);
+				}
+				return res;
+			} catch (e) {
+				if (!(e instanceof ConnectFail) && !(e instanceof StaleSocket)) throw e;
+				fails.push(`${ip} (${e.message})`);
+				if (good.get(host) === ip) good.delete(host);
 			}
-			return res;
-		} catch (e) {
-			if (!(e instanceof ConnectFail)) throw e;
-			fails.push(`${ip} (${e.message})`);
-			if (good.get(host) === ip) good.delete(host);
 		}
 	}
+	const uniq = [...new Set(fails)];
 	throw new Error(
-		ips.length > 1
-			? `Tidak bisa tersambung ke ${host} lewat semua alamatnya (${fails.join("; ")}). Jaringan kantor kemungkinan memblokir alamat ini.`
-			: `Tidak bisa tersambung ke ${host}: ${fails.join("; ")}`,
+		uniq.length > 1
+			? `Tidak bisa tersambung ke ${host} lewat semua alamatnya (${uniq.join("; ")}). Jaringan kantor kemungkinan memblokir/memutus alamat ini.`
+			: `Tidak bisa tersambung ke ${host}: ${uniq.join("; ")}`,
 	);
 }
 
-function requestVia(u: URL, host: string, ip: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+function requestVia(u: URL, host: string, ip: string, init: RequestInit, timeoutMs: number, fresh = false): Promise<Response> {
 	const mod = u.protocol === "https:" ? https : http;
 	const fam = isIP(ip) || 4;
 	const lookup: LookupFunction = (_h, opts, cb) => {
@@ -171,7 +206,7 @@ function requestVia(u: URL, host: string, ip: string, init: RequestInit, timeout
 	return new Promise<Response>((resolve, reject) => {
 		let connected = false;
 		const req = mod.request(
-			{ protocol: u.protocol, hostname: host, servername: isIP(host) ? undefined : host, port: u.port || undefined, path: u.pathname + u.search, method, headers, lookup, family: fam, timeout: timeoutMs, agent: false },
+			{ protocol: u.protocol, hostname: host, servername: isIP(host) ? undefined : host, port: u.port || undefined, path: u.pathname + u.search, method, headers, lookup, family: fam, timeout: timeoutMs, agent: fresh ? false : poolFor(u.protocol === "https:", ip) },
 			(res) => {
 				const chunks: Buffer[] = [];
 				res.on("data", (c: Buffer) => chunks.push(c));
@@ -202,9 +237,12 @@ function requestVia(u: URL, host: string, ip: string, init: RequestInit, timeout
 			else sock.once("connect", ok);
 		});
 		req.on("timeout", () => req.destroy(new Error(`Tidak ada jawaban dari ${host} dalam ${Math.round(timeoutMs / 1000)} dtk`)));
+		let gotResponse = false;
+		req.on("response", () => (gotResponse = true));
 		req.on("error", (e: Error & { code?: string }) => {
 			clearTimeout(connTimer);
 			if (e instanceof ConnectFail) return reject(e);
+			if (req.reusedSocket && !gotResponse && /^(ECONNRESET|EPIPE|ECONNABORTED)$/.test(String(e.code))) return reject(new StaleSocket(String(e.code)));
 			if (!connected && /^(ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNRESET|EADDRNOTAVAIL|EAI_AGAIN)$/.test(String(e.code))) return reject(new ConnectFail(String(e.code)));
 			reject(e);
 		});

@@ -314,3 +314,57 @@ describe("DNS aman agen (DoH) -- DNS ISP yang membelokkan workers.dev tidak dipa
 		await expect(resolveHost("tidak-ada.kd-uji.invalid")).rejects.toThrow(/tidak ditemukan/);
 	});
 });
+
+describe("sambungan agen dipertahankan (jaringan kantor putus-nyambung)", () => {
+	it("permintaan berurutan memakai SATU sambungan TCP (keep-alive); sambungan diputus server -> berikutnya tetap berhasil", async () => {
+		resetDnsCache();
+		let conns = 0;
+		const socks = new Set<import("node:net").Socket>();
+		const srv: Server = createServer((req, res) => {
+			req.resume();
+			req.on("end", () => res.end(JSON.stringify({ ok: true })));
+		});
+		srv.on("connection", (s) => {
+			conns++;
+			socks.add(s);
+			s.on("close", () => socks.delete(s));
+		});
+		await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+		const port = (srv.address() as { port: number }).port;
+		try {
+			for (let i = 0; i < 5; i++) {
+				const r = await netFetch(`http://127.0.0.1:${port}/api`, { method: "POST", body: JSON.stringify({ i }) });
+				expect(await r.json()).toEqual({ ok: true });
+			}
+			expect(conns).toBe(1);
+			// server / jaringan memutus sambungan yang sedang menganggur
+			for (const s of socks) s.destroy();
+			await new Promise((r) => setTimeout(r, 20));
+			const r = await netFetch(`http://127.0.0.1:${port}/api`, { method: "POST", body: "{}" });
+			expect(r.status).toBe(200);
+			expect(conns).toBe(2);
+		} finally {
+			resetDnsCache();
+			await new Promise((r) => srv.close(r));
+		}
+	});
+	it("sambungan lama ditutup server tepat saat dipakai (ECONNRESET sebelum jawaban) -> diulang sekali lewat sambungan baru", async () => {
+		resetDnsCache();
+		let n = 0;
+		const srv: Server = createServer((req, res) => {
+			n++;
+			req.resume();
+			if (n === 2) return req.socket.destroy(); // permintaan ke-2 datang di sambungan lama -> diputus
+			req.on("end", () => res.end("ok" + n));
+		});
+		await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+		const port = (srv.address() as { port: number }).port;
+		try {
+			expect(await (await netFetch(`http://127.0.0.1:${port}/a`)).text()).toBe("ok1");
+			expect(await (await netFetch(`http://127.0.0.1:${port}/a`)).text()).toBe("ok3");
+		} finally {
+			resetDnsCache();
+			await new Promise((r) => srv.close(r));
+		}
+	});
+});
