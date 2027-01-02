@@ -2,7 +2,7 @@
 // Logika inti: lib/auto-input.ts (rencana, sesi, antrean) & lib/auto-input-run.ts (eksekutor).
 import { getSys, getSysCached } from "../lib/settings";
 import { autoInputProxyRepo, ghToken, investTurboRepo, loadIntegrations } from "../lib/integrations";
-import { ackTotoAlerts, dismissTotoRows, listTotoEvents, totoDispatchAt, totoWindowInfo, pruneTotoMacau, listTotoLog, logTotoEvent, pendingTotoAlerts, TOTO_MAX_ATTEMPTS, totoMacauRun } from "../lib/toto-macau";
+import { ackTotoAlerts, dismissTotoRows, listTotoEvents, totoDispatchAt, totoWindowInfo, pruneTotoMacau, listTotoLog, logTotoEvent, pendingTotoAlerts, TOTO_MAX_ATTEMPTS, totoMacauRun, totoAgentForceKey } from "../lib/toto-macau";
 import { requireSession } from "./auth";
 import { saveMaster, loadMasterData } from "../lib/master-data";
 import { logActivity } from "../lib/activity";
@@ -901,13 +901,35 @@ export async function dispatchTotoMacau(env: Env, user?: string): Promise<void> 
 /** Tombol "Cek & Isi Sekarang": picu GitHub Actions (tanpa batas subrequest Cloudflare). Tanpa token GitHub: jalankan 1 website langsung di Worker. */
 export async function autoInputTotoRun(env: Env, token: string) {
 	const s = await gate(env, token);
+	const cfg = await getConfig(env, s.username).catch(() => null);
+	// Toto Macau hanya memeriksa website milik akun yang Auto Prediksi-nya AKTIF (aturan lama, tidak diubah) -- beri tahu terus terang.
+	const offNote = cfg && !cfg.enabled ? " Catatan: Auto Prediksi akun ini NONAKTIF, jadi website milik akun ini TIDAK ikut diperiksa Toto Macau (lewat jalur mana pun). Klik AKTIFKAN dulu." : "";
+	if (agentMode(cfg?.proxy)) {
+		// Mode Laptop kantor: website Jalur Kedua dibaca AGEN LAPTOP, bukan GitHub. Titip penanda -> poll agen berikutnya memeriksa paksa.
+		await env.SESS.put(totoAgentForceKey(s.username), "1", { expirationTtl: 600 }).catch(() => {});
+		const st = agentStatusOf(cfg?.agent ? await getAgentInfo(env, s.username).catch(() => null) : null, await getSys(env, "sys_agent_offline_sec"));
+		const pollSec = await getSys(env, "sys_agent_toto_poll_sec");
+		const agentNote = st.online
+			? ` Agen laptop ONLINE — memeriksa website Jalur Kedua dalam ±${pollSec} dtk.`
+			: ` Agen laptop OFFLINE${st.seenAt ? ` (terakhir ${st.seenAt})` : " (belum pernah tersambung)"} — website Jalur Kedua baru diperiksa setelah kd-agent di laptop kantor jalan lagi.`;
+		let gh = "";
+		try {
+			await dispatchTotoMacau(env, s.username); // website NON-Jalur-Kedua tetap lewat GitHub Actions seperti biasa
+			gh = " Website lain (bukan Jalur Kedua) dipicu lewat GitHub Actions.";
+		} catch {
+			/* tanpa token GitHub: website Jalur Kedua tetap jalan lewat agen */
+		}
+		await logTotoEvent(env, "", "info", "INFO", `Tombol CEK & ISI SEKARANG ditekan oleh ${s.username} → agen laptop kantor diminta memeriksa (${st.online ? "online" : "OFFLINE"})`);
+		await logActivity(env, s.username, "TOTO MACAU AUTO", "Cek & Isi Sekarang — lewat agen laptop kantor", "BERHASIL", "").catch(() => {});
+		return { success: true, viaAgent: true, agentOnline: st.online, message: `Jalur Kedua: Laptop kantor.${agentNote}${gh}${offNote}` };
+	}
 	try {
 		await dispatchTotoMacau(env, s.username);
 		// Website Jalur Kedua tidak bisa diproses Worker/toto-macau.yml -> picu juga runner proxy (totomacau-proxy.yml). Non-fatal.
 		await dispatchTotoMacauProxy(env, s.username).catch(() => {});
 		await logTotoEvent(env, "", "info", "INFO", `Tombol CEK & ISI SEKARANG ditekan oleh ${s.username} → GitHub Actions dipicu`);
 		await logActivity(env, s.username, "TOTO MACAU AUTO", "Cek & Isi Sekarang — dipicu lewat GitHub Actions", "BERHASIL", "").catch(() => {});
-		return { success: true, viaGithub: true, message: "Dipicu di GitHub Actions. Hasilnya masuk ±1–2 menit — daftar di kartu akan diperbarui otomatis." };
+		return { success: true, viaGithub: true, message: "Dipicu di GitHub Actions. Hasilnya masuk ±1–2 menit — daftar di kartu akan diperbarui otomatis." + offNote };
 	} catch (e) {
 		const why = e instanceof Error ? e.message : String(e);
 		await dispatchTotoMacauProxy(env, s.username).catch(() => {}); // website Jalur Kedua tetap dicoba lewat runner proxy

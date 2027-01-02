@@ -6029,9 +6029,9 @@
         .withSuccessHandler(r => {
           if (btn) { btn.disabled = false; btn.style.opacity = ''; }
           if (apiFailed(r)) { toast(apiMessage(r)); return; }
-          showActionPopup('DONE', r && r.viaGithub ? 'Cek & Isi Dipicu' : 'Cek & Isi Selesai', (r && r.message) || 'Selesai.', 'fa-check');
+          showActionPopup('DONE', r && r.viaAgent ? 'Agen Laptop Diminta' : r && r.viaGithub ? 'Cek & Isi Dipicu' : 'Cek & Isi Selesai', (r && r.message) || 'Selesai.', 'fa-check');
           autoInputTotoLoad(true);
-          if (r && r.viaGithub) { aiTotoBurstUntil = Date.now() + 180000; autoInputTotoSchedule(); }
+          if (r && (r.viaGithub || r.viaAgent)) { aiTotoBurstUntil = Date.now() + 180000; autoInputTotoSchedule(); }
         })
         .withFailureHandler(err => { if (btn) { btn.disabled = false; btn.style.opacity = ''; } toast((err && err.message) || 'Gagal memeriksa'); })
         .autoInputTotoRun(currentSessionToken);
