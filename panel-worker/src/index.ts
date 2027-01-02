@@ -20,6 +20,7 @@ import { loadSession, migrateKvSessionsOnce, pruneExpiredSessions } from "./lib/
 import { getTurso } from "./lib/turso";
 import { constEq } from "./lib/crypto";
 import { checkLogin, logout, resumeSession } from "./api/auth";
+import { adminDismissResetRequest, adminListResetRequests, adminResetPassword, changeMyPassword, requestPasswordReset } from "./api/account";
 import { deepHealth } from "./lib/health";
 import { adminNotifyTick, pruneAdminNotify } from "./lib/admin-notify";
 import { getBootstrapData, getDashboard, homeInsights } from "./api/dashboard";
@@ -214,6 +215,11 @@ const ROUTES: Record<string, Handler> = {
 	resumeSession: (env, b) => resumeSession(env, s(b.token)),
 	logout: (env, b) => logout(env, s(b.token)),
 	logoutSession: (env, b) => logout(env, s(b.token)),
+	changeMyPassword: (env, b) => changeMyPassword(env, s(b.token), s(b.oldPassword), s(b.newPassword)),
+	requestPasswordReset: (env, b) => requestPasswordReset(env, s(b.username), s(b.note), s(b.__ip)),
+	adminListResetRequests: (env, b) => adminListResetRequests(env, s(b.token)),
+	adminDismissResetRequest: (env, b) => adminDismissResetRequest(env, s(b.token), b.id),
+	adminResetPassword: (env, b) => adminResetPassword(env, s(b.token), s(b.targetUsername)),
 
 	// dashboard / activity
 	getBootstrapData: (env, b) => getBootstrapData(env, s(b.token)),

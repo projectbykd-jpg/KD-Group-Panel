@@ -1,0 +1,202 @@
+<style>
+/* AKUN PER ORANG: Buat Password Baru (wajib sesudah password sementara), Ganti Password, Lupa Password, password sementara untuk admin. */
+.acct-card { width: 100%; max-width: 400px; padding: 20px; border-radius: 16px; display: flex; flex-direction: column; gap: 12px; }
+.acct-card[hidden], .acct-card [hidden] { display: none !important; }
+.acct-card h3 { margin: 0; font-size: 17px; font-weight: 800; display: flex; align-items: center; gap: 10px; }
+.acct-card h3 i { color: var(--ui-accent, #f59e0b); }
+.acct-card p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--ui-text-2, #cbd5e1); }
+.acct-card label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--ui-text-3, #94a3b8); }
+.acct-card input[type=text], .acct-card input[type=password], .acct-card textarea { width: 100%; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--ui-line-strong, rgba(255,255,255,.14)); background: var(--ui-surface-2, rgba(15,23,42,.6)); color: var(--ui-text, #f8fafc); font-size: 14px; }
+.acct-card textarea { resize: vertical; min-height: 64px; font-family: inherit; }
+.acct-card .acct-show { flex-direction: row; align-items: center; gap: 8px; cursor: pointer; }
+.acct-rules { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ui-text-3, #94a3b8); }
+.acct-rules li::before { content: "\2022"; display: inline-block; width: 16px; text-align: center; }
+.acct-rules li.ok { color: #34d399; } .acct-rules li.ok::before { content: "\2713"; }
+.acct-rules li.bad { color: #fb7185; } .acct-rules li.bad::before { content: "\2715"; }
+.acct-msg { font-size: 13px; padding: 10px 12px; border-radius: 10px; background: rgba(251,113,133,.12); color: #fda4af; }
+.acct-msg.ok { background: rgba(52,211,153,.12); color: #6ee7b7; }
+.acct-btns { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.acct-btns .bc-btn { padding: 10px 18px; } .acct-btns .is-off { background: transparent; border: 1px solid var(--ui-line-strong, rgba(255,255,255,.14)); color: var(--ui-text, #f8fafc); }
+.acct-temp { font: 700 22px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .06em; text-align: center; padding: 14px; border-radius: 12px; border: 1px dashed var(--ui-line-strong, rgba(255,255,255,.2)); user-select: all; overflow-wrap: anywhere; }
+.login-forgot { background: none; border: 0; padding: 0; color: var(--ui-accent, #f59e0b); font: inherit; font-weight: 700; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.ph-pw { background: none; border: 0; color: var(--ui-text-2, #cbd5e1); font-size: 13px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; }
+.ph-pw:hover { color: var(--ui-text, #fff); background: rgba(255,255,255,.06); }
+.admin-icon-key { color: #c4b5fd; background: rgba(139,92,246,.13); border-color: rgba(167,139,250,.2); }
+.pwr-box { border: 1px solid rgba(251,191,36,.3); background: rgba(245,158,11,.08); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.pwr-box[hidden] { display: none; }
+.pwr-head { font-size: 12px; font-weight: 800; color: #fde68a; display: flex; align-items: center; gap: 8px; }
+.pwr-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--ui-text-2, #cbd5e1); }
+.pwr-row b { color: var(--ui-text, #fff); } .pwr-row small { color: var(--ui-text-3, #94a3b8); } .pwr-row span { flex: 1; min-width: 180px; overflow-wrap: anywhere; }
+.pwr-row .bc-btn { padding: 7px 12px; font-size: 11px; } .pwr-row .is-off { background: transparent; border: 1px solid var(--ui-line-strong, rgba(255,255,255,.14)); color: var(--ui-text, #fff); }
+</style>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var SEQS = ['0123456789012345678901234567890', '9876543210987654321098765432109', 'abcdefghijklmnopqrstuvwxyz', 'zyxwvutsrqponmlkjihgfedcba', 'qwertyuiopasdfghjklzxcvbnm'];
+  var mode = '', busy = false, gateRes = null, gateToken = '', minLen = 10;
+  function api(fn, args) { return new Promise(function (ok, no) { var r = google.script.run.withSuccessHandler(ok).withFailureHandler(function (e) { no(new Error((e && e.message) || 'Tidak dapat menghubungi server.')); }); r[fn].apply(r, args); }); }
+  function show(id, on) { $(id).hidden = !on; }
+  function msg(text, ok) { var m = $('acctMsg'); m.textContent = text || ''; m.className = 'acct-msg' + (ok ? ' ok' : ''); m.hidden = !text; }
+  function setBusy(b, label) { busy = b; $('acctYes').disabled = b; $('acctNo').disabled = b; if (label) $('acctYes').textContent = label; }
+  function open(m, o) {
+    mode = m; o = o || {};
+    $('acctTitle').querySelector('span').textContent = o.title; $('acctText').textContent = o.text || '';
+    ['acctUserRow', 'acctNoteRow', 'acctOldRow', 'acctNewRow', 'acctNew2Row', 'acctShowRow', 'acctRules', 'acctTemp', 'acctCopy'].forEach(function (id) { show(id, (o.rows || []).indexOf(id) >= 0); });
+    ['acctOld', 'acctNew', 'acctNew2', 'acctNote'].forEach(function (id) { $(id).value = ''; });
+    $('acctShow').checked = false; toggleShow();
+    $('acctNo').textContent = o.no || 'Batal'; show('acctNo', o.no !== ''); $('acctYes').textContent = o.yes || 'Simpan'; show('acctYes', o.yes !== '');
+    msg(''); setBusy(false); rules();
+    $('acctModal').classList.add('open'); document.body.classList.add('modal-open');
+    setTimeout(function () { var f = o.focus && $(o.focus); if (f) f.focus(); }, 30);
+  }
+  function close() {
+    if (busy || mode === 'gate') return;
+    mode = ''; $('acctModal').classList.remove('open');
+    if (!document.querySelector('.modal-shell.open')) document.body.classList.remove('modal-open');
+    ['acctOld', 'acctNew', 'acctNew2', 'acctTemp'].forEach(function (id) { if ($(id).value != null) $(id).value = ''; }); $('acctTemp').textContent = '';
+  }
+  function toggleShow() { var t = $('acctShow').checked ? 'text' : 'password'; ['acctOld', 'acctNew', 'acctNew2'].forEach(function (id) { $(id).type = t; }); }
+  // Petunjuk langsung saat mengetik. Server tetap yang memutuskan (aturan yang sama + daftar password umum).
+  function rules() {
+    if ($('acctRules').hidden) return;
+    var v = $('acctNew').value, v2 = $('acctNew2').value, u = String(currentUser || '').toLowerCase();
+    var items = [
+      [v.length >= minLen, 'Minimal ' + minLen + ' karakter' + (v ? ' (' + v.length + ')' : '')],
+      [!(u.length >= 3 && v.toLowerCase().indexOf(u) >= 0), 'Tidak memuat username'],
+      [new Set(v.toLowerCase()).size >= 5 && !(v.length >= 6 && SEQS.some(function (q) { return q.indexOf(v.toLowerCase()) >= 0; })), 'Tidak berulang / berurutan (mis. 12345678)'],
+      [v !== '' && v === v2, 'Kedua isian sama'],
+    ];
+    $('acctRules').innerHTML = items.map(function (it) { return '<li class="' + (v ? (it[0] ? 'ok' : 'bad') : '') + '">' + escapeHtml(it[1]) + '</li>'; }).join('') +
+      '<li>Tips: pakai kalimat pendek yang hanya kamu tahu, mis. <i>kopi pagi di teras 7</i>. Jangan pakai password yang sama dengan akun lain.</li>';
+  }
+  function submitPw() {
+    var oldPw = $('acctOld').value, n1 = $('acctNew').value, n2 = $('acctNew2').value;
+    if (mode === 'gate' && !oldPw && gateRes && gateRes.__pw) oldPw = gateRes.__pw;
+    if (!oldPw) { msg(mode === 'gate' ? 'Isi password sementara dari admin.' : 'Isi password lama.'); $('acctOld').focus(); return; }
+    if (n1.length < minLen) { msg('Password baru minimal ' + minLen + ' karakter.'); $('acctNew').focus(); return; }
+    if (n1 !== n2) { msg('Ulangi password baru belum sama.'); $('acctNew2').focus(); return; }
+    var token = mode === 'gate' ? gateToken : currentSessionToken;
+    setBusy(true, 'Menyimpan…');
+    api('changeMyPassword', [token, oldPw, n1]).then(function (r) {
+      setBusy(false, mode === 'gate' ? 'Simpan & Masuk' : 'Simpan');
+      if (!r || !r.success) { msg((r && r.message) || 'Gagal menyimpan password.'); return; }
+      if (mode === 'gate') {
+        var res = gateRes; mode = ''; gateRes = null; delete res.__pw;
+        $('acctModal').classList.remove('open'); document.body.classList.remove('modal-open');
+        var prof = (res.profile && typeof res.profile === 'object') ? res.profile : res; prof.mustChangePassword = false;
+        if ($('pass')) $('pass').value = '';
+        applyAuthenticatedSession(res, gateToken);
+        toast('Password baru tersimpan. Selamat datang, ' + (res.user || prof.user || currentUser) + '!');
+      } else { close(); toast(r.message || 'Password diganti.'); }
+    }, function (e) { setBusy(false, mode === 'gate' ? 'Simpan & Masuk' : 'Simpan'); msg(e.message); });
+  }
+  function submitForgot() {
+    var u = $('acctUser').value.trim();
+    if (!u) { msg('Isi username dulu.'); $('acctUser').focus(); return; }
+    setBusy(true, 'Mengirim…');
+    api('requestPasswordReset', [u, $('acctNote').value]).then(function (r) {
+      setBusy(false, 'Kirim ke Admin');
+      if (!r || !r.success) { msg((r && r.message) || 'Gagal mengirim.'); return; }
+      msg(r.message, true); show('acctYes', false); show('acctUserRow', false); show('acctNoteRow', false); $('acctNo').textContent = 'Tutup';
+    }, function (e) { setBusy(false, 'Kirim ke Admin'); msg(e.message); });
+  }
+  $('acctCard').addEventListener('submit', function (e) { e.preventDefault(); if (busy) return; if (mode === 'forgot') submitForgot(); else if (mode === 'gate' || mode === 'change') submitPw(); else close(); });
+  $('acctNo').addEventListener('click', function () { if (mode === 'gate') { if (busy) return; mode = ''; gateRes = null; $('acctModal').classList.remove('open'); document.body.classList.remove('modal-open'); handleLogout(); } else close(); });
+  $('acctCopy').addEventListener('click', function () {
+    var t = $('acctTemp').textContent;
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { toast('Password sementara disalin'); }, function () { kdCopyManual('Password', t); }); else kdCopyManual('Password', t);
+  });
+  $('acctShow').addEventListener('change', toggleShow);
+  $('acctNew').addEventListener('input', rules); $('acctNew2').addEventListener('input', rules);
+  $('acctModal').addEventListener('click', function (e) { if (e.target === $('acctModal')) close(); });
+  window.addEventListener('kd:user-reset', function () { if (mode !== 'gate') close(); });
+  // Jaring pengaman: ada permintaan yang ditolak karena password belum diganti -> muat ulang, panel membuka layar Buat Password Baru.
+  window.addEventListener('kd:must-change-pw', function () { if (mode !== 'gate') location.reload(); });
+
+  function renderRequests(list) {
+    var box = $('pwResetBox'); if (!box) return;
+    if (!list.length) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    box.innerHTML = '<div class="pwr-head"><i class="fa-solid fa-key"></i>' + list.length + ' permintaan Lupa Password. Pastikan dulu orangnya (telepon / langsung), baru Reset Password.</div>' +
+      list.map(function (r) {
+        var enc = encodeURIComponent(r.username);
+        return '<div class="pwr-row"><span><b>' + escapeHtml(r.username) + '</b> <small>' + escapeHtml(r.at) + ' · IP ' + escapeHtml(r.ip || '-') + '</small>' + (r.note ? '<br>' + escapeHtml(r.note) : '') + '</span>' +
+          '<button type="button" class="bc-btn" onclick="adminResetPw(' + jsArg(enc) + ')">Reset Password</button>' +
+          '<button type="button" class="bc-btn is-off" onclick="KDAccount.dismiss(' + Number(r.id) + ')">Abaikan</button></div>';
+      }).join('');
+  }
+
+  window.KDAccount = {
+    close: close,
+    gate: function (res, token) {
+      gateRes = res; gateToken = String(token || res.sessionToken || (res.profile && res.profile.sessionToken) || currentSessionToken || '');
+      var prof = (res.profile && typeof res.profile === 'object') ? res.profile : res;
+      minLen = Number(prof.pwMinLen) || 10;
+      currentSessionToken = gateToken; currentUser = String(prof.user || prof.username || '');
+      try { persistSessionToken(gateToken); } catch (e) {}
+      var typed = ($('pass') && $('pass').value) || '';
+      if (typed) gateRes.__pw = typed; // baru saja login: password sementara tidak perlu diketik ulang
+      open('gate', {
+        title: 'Buat Password Baru',
+        text: 'Halo ' + currentUser + ', kamu masuk dengan password sementara dari admin. Buat password sendiri yang hanya kamu tahu. Admin tidak bisa melihat password barumu.',
+        rows: (typed ? [] : ['acctOldRow']).concat(['acctNewRow', 'acctNew2Row', 'acctShowRow', 'acctRules']),
+        yes: 'Simpan & Masuk', no: 'Keluar', focus: typed ? 'acctNew' : 'acctOld',
+      });
+      $('acctOldLabel').textContent = 'Password sementara dari admin';
+    },
+    change: function () {
+      if (!currentSessionToken) return;
+      try { window.closePhotoModal && window.closePhotoModal(); } catch (e) {}
+      minLen = Number(currentProfile && currentProfile.pwMinLen) || minLen;
+      open('change', { title: 'Ganti Password', text: 'Sesudah diganti, perangkat lain yang memakai akunmu otomatis keluar.', rows: ['acctOldRow', 'acctNewRow', 'acctNew2Row', 'acctShowRow', 'acctRules'], yes: 'Simpan', focus: 'acctOld' });
+      $('acctOldLabel').textContent = 'Password lama';
+    },
+    forgot: function () {
+      open('forgot', {
+        title: 'Lupa Password',
+        text: 'Permintaan dikirim ke admin. Demi keamanan password tidak bisa direset sendiri: admin akan memastikan ini benar kamu, lalu memberi password sementara.',
+        rows: ['acctUserRow', 'acctNoteRow'], yes: 'Kirim ke Admin', focus: 'acctUser',
+      });
+      $('acctUser').value = ($('user') && $('user').value.trim()) || '';
+    },
+    showTemp: function (username, pw, hours, note) {
+      open('temp', {
+        title: 'Password Sementara',
+        text: (note ? note + ' ' : '') + 'Password sementara untuk ' + username + ' (berlaku ' + (hours || 24) + ' jam). Sampaikan langsung ke orangnya, jangan di grup. Saat login dia wajib membuat password sendiri. Password ini tidak bisa dilihat lagi setelah jendela ini ditutup.',
+        rows: ['acctTemp', 'acctCopy'], yes: '', no: 'Tutup',
+      });
+      $('acctTemp').textContent = pw;
+    },
+    fillCopyFrom: function (u) {
+      var row = $('editCopyFromRow'), sel = $('editCopyFrom'); if (!row || !sel) return;
+      row.hidden = !!u; row.style.display = u ? 'none' : '';
+      if (u) return;
+      var list = (typeof adminUsersData !== 'undefined' && Array.isArray(adminUsersData)) ? adminUsersData : [];
+      sel.innerHTML = '<option value="">Otomatis: akun lain yang memegang website yang sama</option><option value="-">Jangan salin (mulai kosong)</option>' +
+        list.filter(function (x) { return x.role !== 'BOT'; }).map(function (x) { return '<option value="' + escapeHtml(x.username) + '">Dari akun ' + escapeHtml(x.username) + (x.websites ? ' (' + escapeHtml(String(x.websites).replace(/,\s*/g, ', ')) + ')' : '') + '</option>'; }).join('');
+    },
+    loadRequests: function () {
+      if (!currentSessionToken || !currentProfile || currentProfile.role !== 'ADMIN') return;
+      api('adminListResetRequests', [currentSessionToken]).then(function (r) { renderRequests(r && r.success ? r.requests : []); }, function () {});
+    },
+    dismiss: function (id) {
+      kdAsk('Abaikan permintaan Lupa Password ini? Password user tidak berubah.', { ok: 'Abaikan' }).then(function (yes) {
+        if (!yes) return;
+        api('adminDismissResetRequest', [currentSessionToken, id]).then(function (r) { toast((r && r.message) || 'Selesai'); KDAccount.loadRequests(); }, function (e) { toast(e.message); });
+      });
+    },
+  };
+
+  window.adminResetPw = function (encoded) {
+    var u = decodeURIComponent(encoded);
+    kdAsk('Buat password sementara baru untuk ' + u + '? Password lamanya langsung tidak berlaku dan semua perangkatnya dikeluarkan. Pastikan dulu ini benar orangnya.', { ok: 'Reset Password', danger: true }).then(function (yes) {
+      if (!yes) return;
+      api('adminResetPassword', [currentSessionToken, u]).then(function (r) {
+        if (!r || !r.success) { toast((r && r.message) || 'Gagal reset password.'); return; }
+        KDAccount.showTemp(r.username, r.tempPassword, r.tempHours);
+        if (typeof loadUsers === 'function') loadUsers(true); else KDAccount.loadRequests();
+      }, function (e) { toast(e.message); });
+    });
+  };
+})();
+</script>

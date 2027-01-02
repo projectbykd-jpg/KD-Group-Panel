@@ -91,7 +91,7 @@ describe("penegakan hak akses menu di server", () => {
 describe("Admin -> Users", () => {
 	it("menyimpan & membaca daftar menu; form lama tanpa field menus tidak menghapusnya", async () => {
 		const admin = await login("Bos", "ADMIN");
-		await adminSaveUser(ctx.env, admin.sessionToken, { username: "Tim1", password: "pw1", role: "OPERATOR", menus: ["result", "activity"] });
+		await adminSaveUser(ctx.env, admin.sessionToken, { username: "Tim1", password: "pw1-temp-1", role: "OPERATOR", menus: ["result", "activity"] });
 		let tim = (await adminListUsers(ctx.env, admin.sessionToken)).find((u) => u.username === "Tim1")!;
 		expect(tim.menus).toEqual(["result", "activity"]);
 

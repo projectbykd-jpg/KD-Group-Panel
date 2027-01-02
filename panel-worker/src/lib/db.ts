@@ -13,11 +13,15 @@ export interface UserProfile {
 	failedLogin: number;
 	lockedUntil: string | null; // "yyyy-MM-dd HH:mm:ss" GMT+7 atau null
 	menus: MenuKey[] | null; // null = default semua menu role-nya (lihat lib/menus.ts)
+	/** true = password dari admin (sementara): user WAJIB membuat password sendiri sebelum memakai panel. */
+	mustChangePw: boolean;
+	/** Batas berlaku password sementara ("yyyy-MM-dd HH:mm:ss" WIB) atau "" = tanpa batas. */
+	pwTempUntil: string;
 }
 
 const USER_PROFILE_COLUMNS = `id, username, password_hash, websites,
 	        perm_telegram, perm_linktree, perm_panelz,
-	        role, status, display_name, failed_login, locked_until, menus`;
+	        role, status, display_name, failed_login, locked_until, menus, must_change_pw, pw_temp_until`;
 
 // Kolom users.menus ditambahkan sesudah database produksi berjalan. Daripada
 // butuh migrasi manual, kolom dibuat otomatis saat query pertama menemukan
@@ -25,10 +29,17 @@ const USER_PROFILE_COLUMNS = `id, username, password_hash, websites,
 let menusColumnReady = false;
 export async function ensureUserMenusColumn(env: Env): Promise<void> {
 	if (menusColumnReady) return;
-	try {
-		await env.DB.prepare(`ALTER TABLE users ADD COLUMN menus TEXT NOT NULL DEFAULT ''`).run();
-	} catch {
-		/* kolom sudah ada */
+	// Kolom lain yang ditambahkan belakangan ikut di sini (wajib ganti password & batas password sementara).
+	for (const ddl of [
+		`ALTER TABLE users ADD COLUMN menus TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE users ADD COLUMN must_change_pw INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE users ADD COLUMN pw_temp_until TEXT NOT NULL DEFAULT ''`,
+	]) {
+		try {
+			await env.DB.prepare(ddl).run();
+		} catch {
+			/* kolom sudah ada */
+		}
 	}
 	menusColumnReady = true;
 }
@@ -36,7 +47,7 @@ export async function withUserMenusColumn<T>(env: Env, fn: () => Promise<T>): Pr
 	try {
 		return await fn();
 	} catch (e) {
-		if (!/no such column: menus/i.test(String(e instanceof Error ? e.message : e))) throw e;
+		if (!/no such column: (menus|must_change_pw|pw_temp_until)/i.test(String(e instanceof Error ? e.message : e))) throw e;
 		menusColumnReady = false;
 		await ensureUserMenusColumn(env);
 		return fn();
@@ -70,6 +81,8 @@ function rowToProfile(row: Record<string, unknown>): UserProfile {
 		failedLogin: Number(row.failed_login ?? 0),
 		lockedUntil: (row.locked_until as string) || null,
 		menus: parseMenus(row.menus),
+		mustChangePw: !!Number(row.must_change_pw ?? 0),
+		pwTempUntil: String(row.pw_temp_until ?? ""),
 	};
 }
 

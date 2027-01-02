@@ -5,14 +5,15 @@ import { getDashboardData, getHomeInsights, normalizeDashOptions } from "../lib/
 export async function getBootstrapData(env: Env, token: string) {
 	let session;
 	try {
-		session = await requireSession(env, token, { ignoreMaintenance: true, allowBot: true });
+		session = await requireSession(env, token, { ignoreMaintenance: true, allowBot: true, allowPwChange: true });
 	} catch (e) {
 		return { success: false, message: e instanceof Error ? e.message : String(e) };
 	}
 
 	// Role BOT: tidak punya akses dashboard — cukup kembalikan profil supaya
 	// sesi tetap hidup saat refresh; frontend akan buka halaman BOT.
-	if (session.profile.role === "BOT") {
+	// BOT, atau masih wajib ganti password: tanpa data dashboard -- cukup profil (panel membuka layar yang sesuai).
+	if (session.profile.role === "BOT" || session.profile.mustChangePw) {
 		return {
 			success: true as const,
 			profile: publicProfile(session.profile, String(token ?? ""), session.maintenance),

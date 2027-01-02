@@ -33,9 +33,9 @@ describe("pencabutan sesi oleh admin", () => {
 		expect(sessionRows("Victim")).toBe(0);
 		expect(ctx.kv.store.has(old)).toBe(false);
 
-		await adminSaveUser(ctx.env, boss, { username: "Victim", password: "pw-new", role: "OPERATOR", status: "AKTIF" });
+		await adminSaveUser(ctx.env, boss, { username: "Victim", password: "pw-new-123", role: "OPERATOR", status: "AKTIF" });
 		expect(await alive(old)).toBe(false);
-		expect(await alive(await login("Victim", "pw-new"))).toBe(true);
+		expect(await alive(await login("Victim", "pw-new-123"))).toBe(true);
 	});
 
 	it("reset password oleh admin mencabut sesi lama user itu", async () => {
@@ -64,7 +64,7 @@ describe("pencabutan sesi oleh admin", () => {
 	it("admin yang mengganti password akunnya SENDIRI tidak ditendang dari sesi yang sedang dipakai", async () => {
 		const boss = await login("Boss", "pw-boss");
 		const other = await login("Boss", "pw-boss"); // sesi lain milik admin yang sama
-		await adminSaveUser(ctx.env, boss, { originalUsername: "Boss", username: "Boss", password: "pw-boss2", role: "ADMIN", status: "AKTIF" });
+		await adminSaveUser(ctx.env, boss, { originalUsername: "Boss", username: "Boss", password: "kopi-pagi-teras-7", role: "ADMIN", status: "AKTIF" });
 		expect(await alive(boss)).toBe(true);
 		expect(await alive(other)).toBe(false);
 	});
