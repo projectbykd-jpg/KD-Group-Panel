@@ -690,6 +690,7 @@
       case 'noreply': delete replies[cur]; paintReply(); break; case 'noedit': stopEdit(); break; case 'attach': $('kcFile').click(); break;
       case 'emoji': togglePanel(); break;
       case 'stknew': $('kcStkFile').click(); break; case 'stkcancel': stkEdit = null; paintPanel(); break; case 'stksave': stkSave(b); break;
+      case 'stkcut': stkCutToggle(); break; case 'stkline': if (stkEdit) { stkEdit.line = !stkEdit.line; stkDraw(); paintStkOpts(); } break;
       case 'stkfit': if (stkEdit) { stkEdit.fit = stkEdit.fit === 'cover' ? 'contain' : 'cover'; stkDraw(); paintStkOpts(); } break;
       case 'gifmore': gifLoad(false); break;
       case 'find': if ($('kcFind').hidden) openFind(); else closeFind(); break; case 'nofind': closeFind(); break; case 'norec': stopRec(false); break;
@@ -760,26 +761,94 @@
     return '<div class="kc-pbody is-mk"><canvas id="kcStkCv" width="512" height="512" aria-label="Pratinjau stiker"></canvas><div class="kc-mk">'
       + '<input data-stktxt="top" maxlength="40" placeholder="Teks atas (boleh kosong)" value="' + esc(stkEdit.top) + '" aria-label="Teks atas">'
       + '<input data-stktxt="bot" maxlength="40" placeholder="Teks bawah (boleh kosong)" value="' + esc(stkEdit.bot) + '" aria-label="Teks bawah">'
+      + '<button type="button" class="kc-wide" data-act="stkcut" id="kcStkCut"></button><button type="button" class="kc-wide" data-act="stkline" id="kcStkLine" hidden></button>'
       + '<button type="button" class="kc-wide" data-act="stkfit" id="kcStkFit"></button><p class="kc-pnote" id="kcStkNote"></p>'
       + '<div class="kc-mkbtn"><button type="button" class="kc-wide" data-act="stkcancel">Batal</button><button type="button" class="bc-btn" data-act="stksave">SIMPAN STIKER</button></div></div></div>';
   }
-  function stkAnim() { return stkEdit && stkEdit.gif && !stkEdit.top.trim() && !stkEdit.bot.trim() && stkEdit.file.size <= (lim.stickerKb || 700) * 1024; }
+  function stkAnim() { return stkEdit && stkEdit.gif && !stkEdit.cut && !stkEdit.top.trim() && !stkEdit.bot.trim() && stkEdit.file.size <= (lim.stickerKb || 700) * 1024; }
   function paintStkOpts() {
     var f = $('kcStkFit'), n = $('kcStkNote'); if (!f || !stkEdit) return;
-    f.innerHTML = stkEdit.fit === 'cover' ? '<i class="fa-solid fa-crop-simple"></i> Dipotong persegi (klik: tampilkan utuh)' : '<i class="fa-solid fa-expand"></i> Utuh (klik: potong persegi)'; f.hidden = stkAnim();
+    f.innerHTML = stkEdit.fit === 'cover' ? '<i class="fa-solid fa-crop-simple"></i> Dipotong persegi (klik: tampilkan utuh)' : '<i class="fa-solid fa-expand"></i> Utuh (klik: potong persegi)'; f.hidden = stkAnim() || !!stkEdit.cut;
+    var ct = $('kcStkCut'), ln = $('kcStkLine');
+    if (ct) { ct.disabled = !!stkEdit.cutting; ct.classList.toggle('is-on', !!stkEdit.cut); ct.innerHTML = stkEdit.cutting ? '<i class="fa-solid fa-spinner fa-spin"></i> Memotong latar…' + (cutter ? '' : ' (pertama kali ±6 MB)') : stkEdit.cut ? '<i class="fa-solid fa-scissors"></i> Latar dihapus (klik: kembalikan latar)' : '<i class="fa-solid fa-scissors"></i> Hapus latar otomatis (foto orang)'; }
+    if (ln) { ln.hidden = !stkEdit.cut; ln.innerHTML = stkEdit.line ? '<i class="fa-solid fa-circle"></i> Garis putih: ada (klik: tanpa garis)' : '<i class="fa-regular fa-circle"></i> Garis putih: tidak ada (klik: pakai garis)'; }
+    if (stkEdit.cut) { n.textContent = 'Latar foto dihapus otomatis di browser Anda (foto tidak dikirim ke mana pun sebelum disimpan). Tepi kurang rapi? Pakai foto dengan latar polos & orang terlihat jelas.'; return; }
     n.textContent = stkEdit.gif ? (stkAnim() ? 'GIF bergerak disimpan apa adanya. Menambah teks membuatnya jadi gambar diam.' : stkEdit.file.size > (lim.stickerKb || 700) * 1024 && !stkEdit.top.trim() && !stkEdit.bot.trim() ? 'GIF ini lebih dari ' + (lim.stickerKb || 700) + ' KB, jadi disimpan sebagai gambar diam (frame pertama).' : 'Dengan teks, GIF disimpan sebagai gambar diam.') : 'Latar transparan dipertahankan (PNG/WebP).';
   }
   function stkDraw() {
     var cv = $('kcStkCv'); if (!cv || !stkEdit) return; var g = cv.getContext('2d'), im = stkEdit.img, W = 512;
     g.clearRect(0, 0, W, W);
-    var sw = im.naturalWidth, sh = im.naturalHeight, k = stkEdit.fit === 'cover' ? Math.max(W / sw, W / sh) : Math.min(W / sw, W / sh), dw = sw * k, dh = sh * k;
-    g.drawImage(im, (W - dw) / 2, (W - dh) / 2, dw, dh);
+    if (stkEdit.cut) {
+      // potongan orang: utuh di tengah, sisakan ruang untuk garis putih ala stiker WhatsApp
+      var cc = stkEdit.cut, pad = stkEdit.line ? 26 : 8, kc = Math.min((W - pad * 2) / cc.width, (W - pad * 2) / cc.height), cw = cc.width * kc, ch = cc.height * kc, cx = (W - cw) / 2, cy = (W - ch) / 2;
+      if (stkEdit.line) for (var a = 0; a < 24; a++) { var an = a / 24 * Math.PI * 2; g.drawImage(stkEdit.sil, cx + Math.cos(an) * 9, cy + Math.sin(an) * 9, cw, ch); }
+      g.drawImage(cc, cx, cy, cw, ch);
+    } else {
+      var sw = im.naturalWidth, sh = im.naturalHeight, k = stkEdit.fit === 'cover' ? Math.max(W / sw, W / sh) : Math.min(W / sw, W / sh), dw = sw * k, dh = sh * k;
+      g.drawImage(im, (W - dw) / 2, (W - dh) / 2, dw, dh);
+    }
     [['top', 0], ['bot', 1]].forEach(function (t) {
       var txt = (stkEdit[t[0]] || '').trim().toUpperCase(); if (!txt) return; var fs = 76;
       do { g.font = '900 ' + fs + 'px Impact, "Arial Black", "Segoe UI", sans-serif'; fs -= 4; } while (g.measureText(txt).width > W - 28 && fs > 22);
       g.textAlign = 'center'; g.textBaseline = t[1] ? 'bottom' : 'top'; g.lineJoin = 'round'; g.lineWidth = Math.max(6, fs / 7); g.strokeStyle = '#000'; g.fillStyle = '#fff';
       var y = t[1] ? W - 14 : 14; g.strokeText(txt, W / 2, y); g.fillText(txt, W / 2, y);
     });
+  }
+  /* Hapus latar otomatis: MediaPipe Selfie Segmentation dari server panel (__SELFIE_DIR__), berjalan di browser.
+     Hanya mengenali ORANG; foto tanpa orang ditolak dengan pesan jelas. Model diunduh sekali lalu di-cache browser. */
+  var cutter = null, cutterP = null;
+  function loadCutter() {
+    if (cutterP) return cutterP;
+    var base = '__SELFIE_DIR__/';
+    cutterP = new Promise(function (ok, no) {
+      var sc = document.createElement('script'); sc.src = base + 'selfie_segmentation.js'; sc.async = true;
+      sc.onload = function () { try { var m = new window.SelfieSegmentation({ locateFile: function (f) { return base + f; } }); m.setOptions({ modelSelection: 0 }); m.initialize().then(function () { cutter = m; ok(m); }, no); } catch (e) { no(e); } };
+      sc.onerror = function () { no(new Error('Model pemotong latar gagal diunduh. Periksa koneksi lalu coba lagi.')); };
+      document.head.appendChild(sc);
+    });
+    cutterP.catch(function () { cutterP = null; });
+    return cutterP;
+  }
+  function segment(m, src) { return new Promise(function (ok, no) { var t = setTimeout(function () { no(new Error('Memotong latar terlalu lama. Coba foto lain atau browser lain.')); }, 30000); m.onResults(function (r) { clearTimeout(t); ok(r.segmentationMask); }); m.send({ image: src }).catch(function (e) { clearTimeout(t); no(e); }); }); }
+  async function cutOut(img) {
+    var m = await loadCutter(), k = Math.min(1, 768 / Math.max(img.naturalWidth, img.naturalHeight));
+    var W = Math.max(1, Math.round(img.naturalWidth * k)), H = Math.max(1, Math.round(img.naturalHeight * k));
+    var src = document.createElement('canvas'); src.width = W; src.height = H; src.getContext('2d').drawImage(img, 0, 0, W, H);
+    var mask = await segment(m, src), mc = document.createElement('canvas'); mc.width = W; mc.height = H; var mg = mc.getContext('2d'); mg.drawImage(mask, 0, 0, W, H);
+    var md = mg.getImageData(0, 0, W, H).data, sg = src.getContext('2d'), id = sg.getImageData(0, 0, W, H), d = id.data, N = W * H, lab = new Int32Array(N), stack = new Int32Array(N), sizes = [0];
+    for (var q = 0; q < N; q++) {
+      var v = Math.max(md[q * 4 + 3], md[q * 4]) / 255, a = Math.min(1, Math.max(0, (v - .4) / .35)); // tepi dipertegas (sisa latar tipis dibuang), tetap halus
+      d[q * 4 + 3] = Math.round(a * a * (3 - 2 * a) * 255);
+    }
+    // Gumpalan (piksel yakin orang yang bersambung). Serpihan kecil = salah tebak model -> dibuang; tanpa gumpalan besar = bukan foto orang.
+    for (var q0 = 0; q0 < N; q0++) {
+      if (lab[q0] || d[q0 * 4 + 3] < 128) continue; var L = sizes.length, top = 0, cnt = 0; lab[q0] = L; stack[top++] = q0;
+      while (top) { var c = stack[--top], cx = c % W; cnt++;
+        if (cx > 0 && !lab[c - 1] && d[(c - 1) * 4 + 3] >= 128) { lab[c - 1] = L; stack[top++] = c - 1; }
+        if (cx < W - 1 && !lab[c + 1] && d[(c + 1) * 4 + 3] >= 128) { lab[c + 1] = L; stack[top++] = c + 1; }
+        if (c >= W && !lab[c - W] && d[(c - W) * 4 + 3] >= 128) { lab[c - W] = L; stack[top++] = c - W; }
+        if (c < N - W && !lab[c + W] && d[(c + W) * 4 + 3] >= 128) { lab[c + W] = L; stack[top++] = c + W; } }
+      sizes.push(cnt);
+    }
+    var big = 0; for (var z = 1; z < sizes.length; z++) if (sizes[z] > big) big = sizes[z]; var keepMin = big * .25, x0 = W, y0 = H, x1 = -1, y1 = -1, kept = 0;
+    if (big < N * .04) throw new Error('Tidak menemukan orang di foto ini. Hapus latar otomatis hanya untuk foto orang; untuk benda/hewan pakai "Utuh" atau potong persegi.');
+    for (var r = 0; r < N; r++) { var lb = lab[r]; if (!lb) continue; if (sizes[lb] < keepMin) { d[r * 4 + 3] = 0; continue; } kept++; var rx = r % W, ry = (r - rx) / W; if (rx < x0) x0 = rx; if (rx > x1) x1 = rx; if (ry < y0) y0 = ry; if (ry > y1) y1 = ry; }
+    if (kept / ((x1 - x0 + 1) * (y1 - y0 + 1)) < .2) throw new Error('Orang di foto ini tidak terlihat jelas. Pakai foto dengan orang lebih besar dan latar lebih polos.');
+    // tepi halus (alpha < 128) hanya dipertahankan di sekitar gumpalan yang disimpan
+    for (var t = 0; t < N; t++) { if (lab[t] || !d[t * 4 + 3]) continue; var tx = t % W, ty = (t - tx) / W; if (tx < x0 - 8 || tx > x1 + 8 || ty < y0 - 8 || ty > y1 + 8) d[t * 4 + 3] = 0; }
+    sg.putImageData(id, 0, 0);
+    var p = 6; x0 = Math.max(0, x0 - p); y0 = Math.max(0, y0 - p); x1 = Math.min(W - 1, x1 + p); y1 = Math.min(H - 1, y1 + p);
+    var out = document.createElement('canvas'); out.width = x1 - x0 + 1; out.height = y1 - y0 + 1; out.getContext('2d').drawImage(src, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+    var sil = document.createElement('canvas'); sil.width = out.width; sil.height = out.height; var sgc = sil.getContext('2d'); sgc.drawImage(out, 0, 0); sgc.globalCompositeOperation = 'source-in'; sgc.fillStyle = '#fff'; sgc.fillRect(0, 0, sil.width, sil.height);
+    return { cut: out, sil: sil };
+  }
+  function stkCutToggle() {
+    var e = stkEdit; if (!e || e.cutting) return;
+    if (e.cut) { e.keep = { cut: e.cut, sil: e.sil }; e.cut = null; stkDraw(); paintStkOpts(); return; }
+    if (e.keep) { e.cut = e.keep.cut; e.sil = e.keep.sil; e.line = e.line !== false; stkDraw(); paintStkOpts(); return; }
+    e.cutting = true; paintStkOpts();
+    cutOut(e.img).then(function (r) { if (stkEdit !== e) return; e.cutting = false; e.cut = r.cut; e.sil = r.sil; e.line = true; stkDraw(); paintStkOpts(); },
+      function (er) { if (stkEdit !== e) return; e.cutting = false; paintStkOpts(); toast('Gagal: ' + ((er && er.message) || er)); });
   }
   function cvBlob(cv, type, q) { return new Promise(function (ok) { cv.toBlob(ok, type, q); }); }
   async function stkSave(btn) {

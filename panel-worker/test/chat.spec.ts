@@ -539,6 +539,9 @@ describe("GIF & stiker", () => {
 		has("gimana bikin stiker sendiri dari foto", "kd-chat-stiker");
 		has("koleksi stiker penuh", "kd-chat-stiker-gagal");
 		has("bisa kirim sticker ga", "kd-chat-stiker");
-		for (const id of ["kd-chat-gif", "kd-chat-gif-belum-aktif", "kd-chat-stiker", "kd-chat-stiker-gagal"]) expect(KB_FAQ.some((f) => f.id === id)).toBe(true);
+		has("cara hapus latar foto buat stiker", "kd-chat-stiker-hapus-latar");
+		has("kok muncul tidak menemukan orang di foto ini", "kd-chat-stiker-hapus-latar");
+		has("bisa generate stiker dari foto wajah?", "kd-chat-stiker-hapus-latar");
+		for (const id of ["kd-chat-gif", "kd-chat-gif-belum-aktif", "kd-chat-stiker", "kd-chat-stiker-gagal", "kd-chat-stiker-hapus-latar"]) expect(KB_FAQ.some((f) => f.id === id)).toBe(true);
 	});
 });

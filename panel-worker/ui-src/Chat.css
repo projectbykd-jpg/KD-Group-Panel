@@ -157,7 +157,7 @@ div.kc-item { cursor: default; }
 .kc-pbody.is-mk { display: flex; gap: 10px; align-items: flex-start; padding-top: 8px; }
 .kc-pbody.is-mk canvas { flex: none; width: 150px; height: 150px; border-radius: 10px; background: repeating-conic-gradient(#2a3644 0 25%, #1f2935 0 50%) 0 0 / 16px 16px; }
 .kc-mk { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; } .kc-mk input { height: 32px; padding: 0 10px !important; border-radius: 9px !important; border: 1px solid var(--ui-line-strong) !important; background: var(--ui-surface-3) !important; color: var(--ui-text) !important; font-size: 12.5px !important; }
-.kc-mk .kc-wide { width: auto; margin: 0; font-size: 12px; } .kc-mk .kc-pnote { margin: 0; } .kc-mkbtn { display: flex; gap: 6px; } .kc-mkbtn > * { flex: 1; } .kc-mkbtn .bc-btn { padding: 8px; font-size: 12px; }
+.kc-mk .kc-wide { width: auto; margin: 0; font-size: 12px; } .kc-mk .kc-wide.is-on { border-color: var(--ui-accent); color: var(--ui-text); } .kc-mk .kc-wide:disabled { opacity: .7; cursor: progress; } .kc-mk .kc-pnote { margin: 0; } .kc-mkbtn { display: flex; gap: 6px; } .kc-mkbtn > * { flex: 1; } .kc-mkbtn .bc-btn { padding: 8px; font-size: 12px; }
 @media (max-width: 420px) { .kc-pbody.is-mk { flex-direction: column; align-items: stretch; } .kc-pbody.is-mk canvas { align-self: center; } }
 /* GIF & stiker di dalam percakapan: tanpa gelembung, ukuran tetap kecil */
 .kc-fun { position: relative; width: min(230px, 62vw); aspect-ratio: var(--r, 1); max-height: 260px; border-radius: 12px; overflow: hidden; }

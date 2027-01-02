@@ -461,6 +461,9 @@ const VENDOR = {
 	fp: `vendor/flatpickr-${pkgVer("flatpickr")}`,
 	anime: `vendor/anime-${pkgVer("animejs")}`,
 	font: `vendor/jakarta-${pkgVer("@fontsource/plus-jakarta-sans")}`,
+	// Stiker KD Chat "Hapus latar": model pemotong orang (MediaPipe Selfie Segmentation, Apache-2.0) + wasm ±6 MB,
+	// diunduh browser HANYA saat tombolnya diklik. Tidak ada foto yang dikirim ke server mana pun.
+	selfie: `vendor/selfie-${pkgVer("@mediapipe/selfie_segmentation")}`,
 };
 const wantRefs = [`${VENDOR.fp}/flatpickr.min.css`, `${VENDOR.fp}/dark.css`, `${VENDOR.fp}/flatpickr.min.js`, `${VENDOR.anime}/anime.min.js`, `${VENDOR.font}/font.css`];
 const cdnRef = out.match(/<(?:link|script)\b[^>]*(?:href|src)="https?:\/\/(?:cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|unpkg\.com|fonts\.googleapis\.com|fonts\.gstatic\.com)[^"]*"/);
@@ -473,6 +476,13 @@ mkdirSync(resolve(outDir, VENDOR.fp), { recursive: true });
 copyFileSync(resolve(root, "node_modules/flatpickr/dist/flatpickr.min.css"), resolve(outDir, VENDOR.fp, "flatpickr.min.css"));
 copyFileSync(resolve(root, "node_modules/flatpickr/dist/themes/dark.css"), resolve(outDir, VENDOR.fp, "dark.css"));
 copyFileSync(resolve(root, "node_modules/flatpickr/dist/flatpickr.min.js"), resolve(outDir, VENDOR.fp, "flatpickr.min.js"));
+{
+	if (!out.includes("__SELFIE_DIR__")) { console.error("ERROR: Chat.html harus memuat model Hapus latar dari __SELFIE_DIR__ (server panel)."); process.exit(1); }
+	out = out.replace(/__SELFIE_DIR__/g, VENDOR.selfie);
+	const src = resolve(root, "node_modules/@mediapipe/selfie_segmentation");
+	mkdirSync(resolve(outDir, VENDOR.selfie), { recursive: true });
+	for (const f of readdirSync(src)) if (/^selfie_segmentation(\.js|\.binarypb|\.tflite|_solution_(simd_)?wasm_bin\.(js|wasm|data))$/.test(f)) copyFileSync(resolve(src, f), resolve(outDir, VENDOR.selfie, f));
+}
 mkdirSync(resolve(outDir, VENDOR.anime), { recursive: true });
 copyFileSync(resolve(root, "node_modules/animejs/lib/anime.min.js"), resolve(outDir, VENDOR.anime, "anime.min.js"));
 {
