@@ -975,6 +975,9 @@ export async function listTotoProxyUsers(env: Env): Promise<string[]> {
 	return out;
 }
 
+/** Kunci KV penanda "periksa Toto Macau sekarang" untuk agen laptop akun ini (dititip tombol CEK & ISI SEKARANG, dipakai sekali). */
+export const totoAgentForceKey = (user: string): string => `toto:agentforce:${String(user).trim().toLowerCase()}`;
+
 export interface TotoProxyWebsite {
 	website: string;
 	baseUrl: string;

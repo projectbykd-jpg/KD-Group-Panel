@@ -11,7 +11,7 @@ import { hasMenu } from "../lib/menus";
 import { getSys } from "../lib/settings";
 import { tsNow } from "../lib/time";
 import { agentByKey, touchAgent, type AgentInfo } from "../lib/agent-key";
-import { totoProxyDone, totoProxyNext } from "../lib/toto-macau";
+import { totoAgentForceKey, totoProxyDone, totoProxyNext } from "../lib/toto-macau";
 import { autoInputProxyDone, autoInputProxyNext } from "./auto-input";
 import { getTurso } from "../lib/turso";
 import { ghRepo, ghToken, loadIntegrations } from "../lib/integrations";
@@ -78,7 +78,12 @@ export async function agentDone(env: Env, key: string, ip: string, ver: string, 
 export async function agentTotoNext(env: Env, key: string, ip: string, ver: string, force: boolean) {
 	const a = await auth(env, key, ip, ver);
 	if (!a.ok) return { ok: false, code: a.code, message: a.message };
-	return totoProxyNext(env, a.agent.username, { agent: true, force });
+	// Tombol "Cek & isi sekarang" (mode Laptop kantor) menitip penanda di KV; dipakai SEKALI pada poll agen berikutnya (<= sys_agent_toto_poll_sec).
+	// Agen lama (tanpa kirim force) ikut terlayani tanpa perlu dipasang ulang.
+	const fk = totoAgentForceKey(a.agent.username);
+	const nudged = !force && !!(await env.SESS.get(fk).catch(() => null));
+	if (nudged) await env.SESS.delete(fk).catch(() => {});
+	return totoProxyNext(env, a.agent.username, { agent: true, force: force || nudged });
 }
 
 /** Agen mengirim baris mentah admin Toto Macau satu website; Worker yang mencocokkan ke Panel-Z & menulis database. */

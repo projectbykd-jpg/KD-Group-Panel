@@ -16,6 +16,7 @@ import {
 	autoInputProxyNext,
 	autoInputSaveProxy,
 	autoInputTestProxy,
+	autoInputTotoRun,
 	dispatchAutoInputProxy,
 	dispatchTotoMacauProxy,
 	runQueuedJob,
@@ -24,7 +25,7 @@ import { checkLogin } from "../src/api/auth";
 import { agentAgeSec, agentByKey, isAgentKeyFormat } from "../src/lib/agent-key";
 import { adminFetcherFor, getJobById, resetAutoInputTablesFlag, saveSession, setEnabled, startJob } from "../src/lib/auto-input";
 import { hashPassword } from "../src/lib/crypto";
-import { listTotoProxyUsers, totoProxyNext } from "../src/lib/toto-macau";
+import { listTotoProxyUsers, totoAgentForceKey, totoProxyNext } from "../src/lib/toto-macau";
 import { adminFetch, netFetch, resetDnsCache, resolveHost } from "../runner/agent-fetch";
 import { fakeD1, fakeEnv } from "./helpers/fake-env";
 
@@ -188,6 +189,24 @@ describe("Jalur Kedua lewat Laptop kantor", () => {
 		expect(t.proxy ?? null).toBeNull();
 		// website di luar Jalur Kedua akun ini ditolak
 		expect(await agentTotoDone(env, key, "1.1.1.1", "t", "FOLATOTO", {})).toMatchObject({ ok: false });
+	});
+
+	it("Toto Macau: CEK & ISI SEKARANG di mode laptop menitip penanda paksa untuk agen (dipakai sekali) + jujur soal saklar NONAKTIF", async () => {
+		await setup();
+		await laptopOn();
+		const r = (await autoInputTotoRun(env, op)) as any;
+		expect(r).toMatchObject({ success: true, viaAgent: true, agentOnline: false });
+		expect(r.message).toMatch(/Laptop kantor/);
+		expect(r.message).toMatch(/OFFLINE/);
+		expect(r.message).toMatch(/NONAKTIF/); // Auto Prediksi akun belum AKTIF -> diberi tahu terus terang
+		expect(await env.SESS.get(totoAgentForceKey("Op"))).toBe("1");
+		const key = await newKey();
+		await agentTotoNext(env, key, "1.1.1.1", "t", false);
+		expect(await env.SESS.get(totoAgentForceKey("Op"))).toBeNull(); // dipakai sekali
+		await setEnabled(env, "Op", true);
+		const r2 = (await autoInputTotoRun(env, op)) as any;
+		expect(r2.agentOnline).toBe(true);
+		expect(r2.message).not.toMatch(/NONAKTIF/);
 	});
 });
 
