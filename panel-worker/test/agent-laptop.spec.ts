@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const turso = vi.hoisted(() => ({ current: null as null | { d1: unknown; raw: import("node:sqlite").DatabaseSync } }));
 vi.mock("../src/lib/turso", async (orig) => ({ ...(await orig<typeof import("../src/lib/turso")>()), getTurso: () => turso.current!.d1, tursoGeneration: () => 0 }));
 
-import { createServer, type Server } from "node:http";
+import http, { createServer, type Server } from "node:http";
+import { EventEmitter } from "node:events";
 import { gzipSync } from "node:zlib";
 import { agentDone, agentPoll, agentTotoDone, agentTotoNext } from "../src/api/agent";
 import {
@@ -251,17 +252,23 @@ describe("DNS aman agen (DoH) -- DNS ISP yang membelokkan workers.dev tidak dipa
 	beforeEach(async () => {
 		resetDnsCache();
 		doh = createServer((req, res) => {
-			const name = new URL(req.url ?? "/", "http://x").searchParams.get("name") ?? "";
+			const q = new URL(req.url ?? "/", "http://x").searchParams;
+			const name = q.get("name") ?? "";
+			if (q.get("type") === "AAAA") {
+				res.writeHead(200, { "content-type": "application/dns-json" });
+				res.end(JSON.stringify({ Status: 0 }));
+				return;
+			}
 			asked.push(name);
 			res.writeHead(200, { "content-type": "application/dns-json" });
-			res.end(JSON.stringify(name === "panel.kd-uji.invalid" ? { Status: 0, Answer: [{ type: 5, data: "alias." }, { type: 1, data: "127.0.0.1" }] } : { Status: 3 }));
+			res.end(JSON.stringify(name === "panel.kd-uji.invalid" ? { Status: 0, Answer: [{ type: 5, data: "alias." }, { type: 1, data: "127.0.0.9" }, { type: 1, data: "127.0.0.1" }] } : { Status: 3 }));
 		});
 		app = createServer((req, res) => {
 			res.writeHead(200, { "content-type": "application/json" });
 			res.end(JSON.stringify({ host: req.headers.host, ok: true }));
 		});
 		await Promise.all([doh, app].map((s) => new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r()))));
-		process.env.KD_AGENT_DOH = `http://127.0.0.1:9/mati?name=,http://127.0.0.1:${(doh.address() as { port: number }).port}/resolve?type=A&name=`;
+		process.env.KD_AGENT_DOH = `http://127.0.0.1:9/mati?name=,http://127.0.0.1:${(doh.address() as { port: number }).port}/resolve`;
 	});
 	afterEach(async () => {
 		delete process.env.KD_AGENT_DOH;
@@ -272,8 +279,36 @@ describe("DNS aman agen (DoH) -- DNS ISP yang membelokkan workers.dev tidak dipa
 		const port = (app.address() as { port: number }).port;
 		const r = await netFetch(`http://panel.kd-uji.invalid:${port}/api`, { method: "POST", body: "{}", headers: { "content-type": "application/json" } });
 		expect(await r.json()).toEqual({ host: `panel.kd-uji.invalid:${port}`, ok: true });
-		expect((await resolveHost("panel.kd-uji.invalid")).via).toBe("doh");
+		expect(await resolveHost("panel.kd-uji.invalid")).toMatchObject({ via: "doh", ips: ["127.0.0.1", "127.0.0.9"] }); // IP yang berhasil dicoba pertama
 		expect(asked.filter((n) => n === "panel.kd-uji.invalid").length).toBe(1);
+	});
+	it("kasus kantor: IP pertama TIMEOUT (ETIMEDOUT, paket dibuang) -> IP berikutnya dipakai; permintaan tidak dobel", async () => {
+		const port = (app.address() as { port: number }).port;
+		const orig = http.request.bind(http);
+		const tried: string[] = [];
+		vi.spyOn(http, "request").mockImplementation(((opts: http.RequestOptions, cb?: (res: http.IncomingMessage) => void) => {
+			let ip = "";
+			(opts.lookup as unknown as (h: string, o: object, c: (e: null, a: string) => void) => void)("x", {}, (_e, a) => (ip = a));
+			tried.push(ip);
+			if (ip !== "127.0.0.9") return orig(opts, cb);
+			const fake = Object.assign(new EventEmitter(), { write() {}, end() {}, destroy() {} });
+			setTimeout(() => {
+				fake.emit("socket", Object.assign(new EventEmitter(), { connecting: true, destroyed: false }));
+				fake.emit("error", Object.assign(new Error("connect ETIMEDOUT 127.0.0.9:443"), { code: "ETIMEDOUT" }));
+			}, 5);
+			return fake as unknown as http.ClientRequest;
+		}) as typeof http.request);
+		const logs: string[] = [];
+		(await import("../runner/agent-fetch")).setNetDiag((m) => logs.push(m));
+		const r = await netFetch(`http://panel.kd-uji.invalid:${port}/api`, { method: "POST", body: "{}" });
+		expect(r.status).toBe(200);
+		expect(tried).toEqual(["127.0.0.9", "127.0.0.1"]);
+		expect(logs.join(" ")).toMatch(/127\.0\.0\.9 \(ETIMEDOUT\) tidak bisa disambung.*memakai 127\.0\.0\.1/);
+		// berikutnya langsung ke IP yang berhasil
+		tried.length = 0;
+		await netFetch(`http://panel.kd-uji.invalid:${port}/api`);
+		expect(tried).toEqual(["127.0.0.1"]);
+		(await import("../runner/agent-fetch")).setNetDiag(() => {});
 	});
 	it("DoH tidak kenal & DNS sistem juga gagal -> galat jelas (bukan menggantung)", async () => {
 		await expect(resolveHost("tidak-ada.kd-uji.invalid")).rejects.toThrow(/tidak ditemukan/);
