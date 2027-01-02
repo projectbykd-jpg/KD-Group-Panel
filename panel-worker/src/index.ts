@@ -78,7 +78,7 @@ import {
 	autoInputTest,
 } from "./api/auto-input";
 import { adminDeleteSite, adminListSites, adminSaveSite } from "./api/sites";
-import { agentDone, agentLapDone, agentLapNext, agentLapScraper, agentPoll, agentTotoDone, agentTotoNext } from "./api/agent";
+import { agentDone, agentLapDone, agentLapNext, agentLapScraper, agentPoll, agentTotoDone, agentTotoNext, agentWhoami } from "./api/agent";
 import { getClosedMenus, setClosedMenus, setMaintenance } from "./api/settings";
 import { adminMusicHide, adminMusicSyncNow, getMusicList, musicMaintainTick, musicPlayed, searchMusic, searchMusicLocal } from "./api/music";
 import { getCurrentUserProfile, getLivePanelData } from "./api/live";
@@ -330,6 +330,7 @@ const ROUTES: Record<string, Handler> = {
 	agentDone: (env, b) => agentDone(env, s(b.agentKey), s(b.__ip), s(b.ver), (b.data ?? {}) as Record<string, unknown>),
 	agentTotoNext: (env, b) => agentTotoNext(env, s(b.agentKey), s(b.__ip), s(b.ver), b.force === true),
 	agentTotoDone: (env, b) => agentTotoDone(env, s(b.agentKey), s(b.__ip), s(b.ver), s(b.website), b.rows),
+	agentWhoami: (env, b) => agentWhoami(env, s(b.agentKey), s(b.__ip), s(b.ver)),
 	agentLapNext: (env, b) => agentLapNext(env, s(b.agentKey), s(b.__ip), s(b.ver)),
 	agentLapDone: (env, b) => agentLapDone(env, s(b.agentKey), s(b.__ip), s(b.ver), s(b.jobId), b.ok === true, b.data, b.errors),
 	agentLapScraper: (env, b) => agentLapScraper(env, s(b.agentKey), s(b.__ip), s(b.ver), s(b.have)),

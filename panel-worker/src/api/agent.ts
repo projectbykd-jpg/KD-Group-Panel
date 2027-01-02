@@ -52,6 +52,13 @@ export async function agentPoll(env: Env, key: string, ip: string, ver: string) 
 	return { ok: true, user: a.agent.username, ...(await pollCfg(env)), next, lap };
 }
 
+/** Agen memeriksa kunci (saat kunci baru ditempel di popup): akun pemilik kunci. Tidak mengambil job apa pun. */
+export async function agentWhoami(env: Env, key: string, ip: string, ver: string) {
+	const a = await auth(env, key, ip, ver);
+	if (!a.ok) return { ok: false, code: a.code, message: a.message };
+	return { ok: true, user: a.agent.username };
+}
+
 /** Agen melaporkan hasil SATU job. Field `user` dari agen diabaikan -- pemilik job = pemilik kunci. */
 export async function agentDone(env: Env, key: string, ip: string, ver: string, data: Record<string, unknown>) {
 	const a = await auth(env, key, ip, ver);

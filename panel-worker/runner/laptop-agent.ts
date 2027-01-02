@@ -22,6 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { findMarketCode, readPrediksiLastTotals, runAutoInput } from "../src/lib/auto-input-run";
 import { collectTotoAdminRows } from "../src/lib/toto-macau-admin";
 import { adminFetch, netFetch, setNetDiag } from "./agent-fetch";
+import { IS_WIN, keyPopup, launchHidden, launchVisible, mergeAgentKeys, notifyPopup, openLogWindow, stopPreviousAgent, type KeyInfo } from "./agent-desktop";
 
 declare const __KD_PANEL_URL__: string;
 const BUILD = String((globalThis as { __KD_AGENT_BUILD__?: string }).__KD_AGENT_BUILD__ || "dev");
@@ -33,6 +34,13 @@ const UPDATE_CHECK_MS = 10 * 60_000;
 const HERE = typeof import.meta?.url === "string" ? dirname(fileURLToPath(import.meta.url)) : process.cwd();
 const CFG_FILE = join(HERE, "kd-agent.json");
 const LOG_FILE = join(HERE, "kd-agent.log");
+const PID_FILE = join(HERE, "kd-agent.pid");
+const STATUS_FILE = join(HERE, "kd-agent.status.json");
+const NOTIFY_FILE = join(HERE, "kd-agent.notify.json");
+// kd-agent.cmd versi 2 (mode tersembunyi) menandai dirinya; kd-agent.cmd lama tetap didukung (jendela terlihat seperti dulu).
+const CMD_V2 = process.env.KD_AGENT_CMD === "2";
+const CMD_PATH = String(process.env.KD_AGENT_CMD_PATH || "");
+const BG = process.argv.includes("--bg");
 
 type Cfg = { panelUrl: string; keys: string[] };
 type Json = Record<string, unknown>;
@@ -54,6 +62,34 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e)).slic
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const maskKey = (k: string) => (k.length > 10 ? k.slice(0, 6) + "…" + k.slice(-4) : "…");
 
+// Status untuk jendela pengaturan (kd-agent.cmd) yang menunggu agen tersembunyi tersambung.
+function writeStatus(state: "starting" | "online" | "down" | "error", msg: string, users: string[] = []): void {
+	try {
+		writeFileSync(STATUS_FILE, JSON.stringify({ at: Date.now(), state, msg, users, ver: BUILD }));
+	} catch {
+		/* hanya bantuan */
+	}
+}
+/** Popup masalah saat agen berjalan tersembunyi -- paling sering sekali per `everyMs` per jenis (tercatat di file, jadi agen
+ *  yang dimulai ulang tidak memunculkan popup berulang-ulang). */
+function alertUser(kind: string, message: string, everyMs = 30 * 60_000): void {
+	if (!BG || !IS_WIN) return;
+	let seen: Record<string, number> = {};
+	try {
+		seen = JSON.parse(readFileSync(NOTIFY_FILE, "utf8"));
+	} catch {
+		/* belum ada */
+	}
+	if (Date.now() - (seen[kind] ?? 0) < everyMs) return;
+	seen[kind] = Date.now();
+	try {
+		writeFileSync(NOTIFY_FILE, JSON.stringify(seen));
+	} catch {
+		/* abaikan */
+	}
+	notifyPopup("KD Agen Laptop", message, LOG_FILE);
+}
+
 // ---------------------------------------------------------------------------
 // Konfigurasi: kd-agent.json di folder agen. Pertama kali dijalankan -> minta kunci agen (tempel dari panel).
 // ---------------------------------------------------------------------------
@@ -69,13 +105,20 @@ function readCfg(): Cfg {
 function saveCfg(c: Cfg): void {
 	writeFileSync(CFG_FILE, JSON.stringify(c, null, 2), { encoding: "utf8", mode: 0o600 });
 }
-async function askKey(question: string): Promise<string> {
+/** Minta kunci di konsol. allowEmpty: Enter kosong (atau waktu habis) = "" = pakai kunci lama. */
+async function askKey(question: string, allowEmpty = false, timeoutSec = 0): Promise<string> {
 	if (!process.stdin.isTTY) return "";
 	const rl = createInterface({ input: process.stdin, output: process.stdout });
 	try {
 		for (let i = 0; i < 5; i++) {
-			const k = (await rl.question(question)).trim();
-			if (KEY_RE.test(k)) return k;
+			let k = "";
+			try {
+				k = (await rl.question(question, timeoutSec > 0 ? { signal: AbortSignal.timeout(timeoutSec * 1000) } : {})).trim();
+			} catch {
+				console.log("");
+				return ""; // waktu habis -> kunci lama
+			}
+			if (KEY_RE.test(k) || (allowEmpty && !k)) return k;
 			console.log("  Format kunci salah. Kunci agen diawali 'kda_' (salin utuh dari menu Auto Prediksi > Jalur Kedua).");
 		}
 		return "";
@@ -143,11 +186,18 @@ async function autoCycle(cfg: Cfg, a: Acct): Promise<void> {
 		const r = await api(cfg, a.key, "agentPoll");
 		if (!r.ok) {
 			reportErr(a, String(r.message ?? "Panel menolak agen."));
+			if (r.code === "bad_key" || r.code === "account") {
+				writeStatus("error", String(r.message ?? ""));
+				alertUser("key:" + a.key.slice(-6), `${a.label} (${maskKey(a.key)}): ${String(r.message ?? "ditolak panel")}\n\nJalankan kd-agent.cmd lalu tempel kunci baru di popup.`, 6 * 3600_000);
+			}
 			a.nextAuto = Date.now() + (r.code === "bad_key" || r.code === "account" ? 5 * 60_000 : 30_000);
 			return;
 		}
 		if (a.downSince) {
-			if (a.downReported) log(`✓ ${a.label}: tersambung lagi ke panel (putus ±${Math.round((Date.now() - a.downSince) / 1000)} dtk).`);
+			if (a.downReported) {
+				log(`✓ ${a.label}: tersambung lagi ke panel (putus ±${Math.round((Date.now() - a.downSince) / 1000)} dtk).`);
+				writeStatus("online", `Tersambung lagi sebagai ${a.label}`, [a.user]);
+			}
 			a.downSince = 0;
 			a.downReported = false;
 		}
@@ -156,6 +206,7 @@ async function autoCycle(cfg: Cfg, a: Acct): Promise<void> {
 			a.user = String(r.user ?? "");
 			a.label = `akun ${a.user}`;
 			log(`✓ Tersambung ke panel sebagai ${a.label}.`);
+			writeStatus("online", `Tersambung sebagai ${a.label}`, [a.user]);
 		}
 		if (Number(r.lap) > 0) await lapCycle(cfg, a).catch((e) => log(`⚠ ${a.label} · Lap Admin: ${errMsg(e)}`));
 		a.lastErr = "";
@@ -338,13 +389,124 @@ async function downloadNewerBuild(cfg: Cfg): Promise<boolean> {
 	}
 }
 
-async function main(): Promise<void> {
+function banner(): void {
 	console.log("==========================================================");
 	console.log(" KD AGEN LAPTOP — Auto Prediksi & Lap Admin lewat IP kantor");
-	console.log(" Biarkan jendela ini TERBUKA. Tutup = Jalur Kedua (Laptop kantor) berhenti.");
+	console.log(CMD_V2 ? " Setelah tersambung, agen berjalan TERSEMBUNYI (tanpa jendela)." : " Biarkan jendela ini TERBUKA. Tutup = Jalur Kedua (Laptop kantor) berhenti.");
 	console.log("==========================================================");
+}
+
+async function whoami(cfg: Cfg, key: string): Promise<KeyInfo & { msg?: string }> {
+	try {
+		const r = await api(cfg, key, "agentWhoami", {}, 30_000);
+		if (r.ok) return { key, user: String(r.user ?? "") };
+		return { key, bad: r.code === "bad_key", msg: String(r.message ?? "") };
+	} catch (e) {
+		return { key, msg: errMsg(e) }; // jaringan: tidak bisa dipastikan -> kunci tetap disimpan
+	}
+}
+
+/** Minta kunci (popup / konsol). Kosong = kunci lama. Kunci baru dicek ke panel lalu digabung (akun sama diganti). */
+async function chooseKeys(cfg: Cfg, interactiveWait: number): Promise<"ok" | "cancel" | "none"> {
+	const old = cfg.keys;
+	const msg = old.length
+		? `Tempel kunci agen BARU bila kunci dibuat ulang di panel (Auto Prediksi > Jalur Kedua).\nKosongkan lalu Enter = pakai kunci lama (${old.map(maskKey).join(", ")}).`
+		: "Tempel kunci agen dari panel: Auto Prediksi > Jalur Kedua > Laptop kantor > Buat kunci agen > Salin.";
+	let error = "";
+	for (let attempt = 0; attempt < 4; attempt++) {
+		let k: string;
+		const pop = CMD_V2 ? keyPopup({ message: msg, waitSec: old.length ? interactiveWait : 0, error }) : null;
+		if (pop && pop.action === "cancel") return "cancel";
+		if (pop) k = pop.key;
+		else {
+			console.log("");
+			if (error) console.log("  " + error);
+			console.log(msg.replace("\n", "\n  "));
+			k = await askKey(old.length ? "Kunci baru (kosong = kunci lama): " : "Tempel kunci agen lalu tekan Enter: ", old.length > 0, old.length ? interactiveWait : 0);
+		}
+		if (!k) return old.length ? "ok" : "none";
+		if (!KEY_RE.test(k)) {
+			error = "Format kunci salah: harus diawali kda_ dan disalin utuh.";
+			continue;
+		}
+		console.log("Memeriksa kunci ke panel…");
+		const me = await whoami(cfg, k);
+		if (me.bad) {
+			error = "Kunci ditolak panel (sudah dicabut / salah salin). Salin ulang dari panel.";
+			continue;
+		}
+		const olds = await Promise.all(old.filter((x) => x !== k).map((x) => whoami(cfg, x)));
+		cfg.keys = mergeAgentKeys(k, me.user, olds);
+		saveCfg(cfg);
+		log(`Kunci ${maskKey(k)}${me.user ? " (akun " + me.user + ")" : ""} disimpan di kd-agent.json (jangan bagikan file ini). Total ${cfg.keys.length} kunci.`);
+		return "ok";
+	}
+	return old.length ? "ok" : "none";
+}
+
+/** kd-agent.cmd dijalankan (klik dua kali / startup): popup kunci -> hentikan agen lama -> jalankan agen tersembunyi ->
+ *  tunggu tersambung. Tersambung = jendela menutup sendiri; gagal = jendela tetap terbuka menampilkan sebabnya. */
+async function setupMode(cfg: Cfg): Promise<number> {
+	banner();
+	if (process.argv.includes("--stop")) {
+		console.log(stopPreviousAgent(PID_FILE) ? "✓ Agen tersembunyi dihentikan. Jalankan kd-agent.cmd untuk menyalakan lagi." : "Tidak ada agen tersembunyi yang berjalan.");
+		await sleep(4000);
+		return 0;
+	}
+	if (process.argv.includes("--log")) {
+		openLogWindow(LOG_FILE);
+		return 0;
+	}
+	const adding = process.argv.includes("--tambah-kunci");
+	const res = await chooseKeys(cfg, adding ? 0 : 30);
+	if (res === "cancel") {
+		console.log("Dibatalkan — agen yang sedang berjalan (bila ada) tidak diubah.");
+		await sleep(2500);
+		return 0;
+	}
+	if (res === "none" || !cfg.keys.length) {
+		console.log("Kunci agen belum diisi. Jalankan kd-agent.cmd lagi dan tempel kuncinya.");
+		await askKey("Tekan Enter untuk menutup…", true);
+		return 2;
+	}
+	if (stopPreviousAgent(PID_FILE)) console.log("Agen lama dihentikan.");
+	const t0 = Date.now();
+	writeStatus("starting", "");
+	const started = launchHidden(CMD_PATH, HERE);
+	console.log(started ? "Menjalankan agen di latar belakang… (menunggu tersambung ke panel)" : "Mode tersembunyi gagal — agen dijalankan di jendela biasa.");
+	if (!started) {
+		launchVisible(CMD_PATH, HERE);
+		await sleep(3000);
+		return 0;
+	}
+	for (let i = 0; i < 180; i++) {
+		await sleep(500);
+		let st: { at?: number; state?: string; msg?: string; users?: string[] } = {};
+		try {
+			st = JSON.parse(readFileSync(STATUS_FILE, "utf8"));
+		} catch {
+			/* belum ada */
+		}
+		if ((st.at ?? 0) < t0 || st.state === "starting") continue;
+		if (st.state === "online") {
+			console.log(`✓ ${st.msg}. Agen berjalan TERSEMBUNYI — jendela ini menutup sendiri.`);
+			console.log("  Ganti kunci / cek status: jalankan kd-agent.cmd lagi. Log: kd-agent.log di folder ini.");
+			await sleep(4000);
+			return 0;
+		}
+		console.log(`⚠ ${st.state === "error" ? "Agen ditolak panel" : "Panel belum terjangkau"}: ${st.msg}`);
+		break;
+	}
+	console.log("Agen tetap berjalan di latar belakang dan terus mencoba sendiri. Jendela log dibuka supaya terlihat prosesnya.");
+	openLogWindow(LOG_FILE);
+	await askKey("Tekan Enter untuk menutup jendela ini (agen tetap jalan)…", true, 120);
+	return 0;
+}
+
+async function main(): Promise<void> {
 	const major = Number(process.versions.node.split(".")[0]);
 	if (major < 18) {
+		banner();
 		log(`Node.js ${process.versions.node} terlalu lama. Pasang Node.js LTS terbaru dari https://nodejs.org lalu jalankan lagi.`);
 		process.exit(2);
 	}
@@ -356,20 +518,29 @@ async function main(): Promise<void> {
 	}
 	const envKey = String(process.env.KD_AGENT_KEY || "").trim();
 	if (KEY_RE.test(envKey) && !cfg.keys.includes(envKey)) cfg.keys.push(envKey);
-	const adding = process.argv.includes("--tambah-kunci");
-	if (!cfg.keys.length || adding) {
-		console.log("");
-		console.log("Buka panel > Auto Prediksi > Jalur Kedua > pilih 'Laptop kantor' > klik 'Buat kunci agen', lalu salin kuncinya.");
-		const k = await askKey("Tempel kunci agen di sini lalu tekan Enter: ");
-		if (!k) {
+	if (process.argv.includes("--setup") && CMD_V2 && IS_WIN) process.exit(await setupMode(cfg));
+	if (!BG) banner();
+	if (BG) {
+		try {
+			writeFileSync(PID_FILE, JSON.stringify({ cmd: process.ppid, node: process.pid, at: Date.now() }));
+		} catch {
+			/* hanya bantuan */
+		}
+	} else if (!cfg.keys.length || process.argv.includes("--tambah-kunci") || process.argv.includes("--setup")) {
+		// kd-agent.cmd lama / non-Windows: jendela terlihat, kunci diminta di konsol (kosong = kunci lama)
+		const r = await chooseKeys(cfg, cfg.keys.length ? 30 : 0);
+		if (r !== "ok" || !cfg.keys.length) {
 			log("Kunci agen belum diisi. Jalankan kd-agent.cmd lagi di jendela ini dan tempel kuncinya.");
 			process.exit(2);
 		}
-		if (!cfg.keys.includes(k)) cfg.keys.push(k);
-		saveCfg(cfg);
-		log(`Kunci ${maskKey(k)} disimpan di kd-agent.json (jangan bagikan file ini).`);
 	}
-	log(`Agen versi ${BUILD} · Node ${process.versions.node} · panel ${cfg.panelUrl} · ${cfg.keys.length} kunci`);
+	if (!cfg.keys.length) {
+		log("Kunci agen belum diisi — jalankan kd-agent.cmd untuk menempel kunci.");
+		alertUser("nokey", "Kunci agen belum diisi. Jalankan kd-agent.cmd lalu tempel kunci agen di popup.", 0);
+		process.exit(2);
+	}
+	log(`Agen versi ${BUILD} · Node ${process.versions.node} · panel ${cfg.panelUrl} · ${cfg.keys.length} kunci${BG ? " · tersembunyi" : ""}`);
+	if (IS_WIN && !CMD_V2) log("Tips: unduh ulang kd-agent.cmd dari panel (Auto Prediksi > Jalur Kedua) untuk mode tersembunyi + popup kunci.");
 	const accts: Acct[] = cfg.keys.map((k, i) => ({
 		key: k,
 		label: `kunci #${i + 1}`,
@@ -394,6 +565,8 @@ async function main(): Promise<void> {
 					if (a.netFails >= NET_FAILS_BEFORE_WARN && !a.downReported) {
 						a.downReported = true;
 						log(`⚠ ${a.label}: panel belum terjangkau ${a.netFails}x berturut-turut — agen terus mencoba sendiri. (${errMsg(e)})`);
+						writeStatus("down", errMsg(e));
+						if (a.user) alertUser("net", `Panel belum terjangkau dari laptop ini (${a.label}). Agen tetap berjalan tersembunyi dan mencoba sendiri.\n\nCek internet kantor / laptop.`);
 					}
 					a.nextAuto = Date.now() + Math.min(30_000, 5_000 * a.netFails);
 				});
@@ -417,5 +590,6 @@ async function main(): Promise<void> {
 
 main().catch((e) => {
 	log(`Agen berhenti: ${errMsg(e)}`);
+	alertUser("crash", `Agen berhenti karena galat: ${errMsg(e)}. Agen dimulai ulang otomatis.`);
 	process.exit(1);
 });

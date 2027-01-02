@@ -5753,7 +5753,8 @@
           <ol class="ai-steps text-[11px] text-slate-400 mt-2">
             <li>Pasang <b>Node.js LTS</b> di laptop kantor (sekali saja) dari nodejs.org.</li>
             <li>Klik <b>Unduh kd-agent.cmd</b> dan <b>Unduh kd-agent.mjs</b>, simpan keduanya di <b>folder yang sama</b> (mis. Documents › KD-Agen). Bila Chrome/Windows memperingatkan, pilih <b>Simpan</b> / <b>Tetap jalankan</b>. Agen memakai DNS aman, jadi tetap jalan walau internet kantor memblokir alamat panel.</li>
-            <li>Klik <b>Buat kunci agen</b> lalu <b>Salin</b>. Klik dua kali kd-agent.cmd di laptop, tempel kuncinya, Enter.</li>
+            <li>Klik <b>Buat kunci agen</b> lalu <b>Salin</b>. Klik dua kali kd-agent.cmd di laptop: muncul <b>popup kunci</b>, tempel kuncinya, Enter. Setiap kd-agent.cmd dijalankan popup ini muncul lagi: <b>kosong + Enter = pakai kunci lama</b> (otomatis setelah 30 detik).</li>
+            <li>Setelah tersambung, agen berjalan <b>tersembunyi</b> (tanpa jendela/tab di taskbar) dan jendela menutup sendiri. Bila panel tak terjangkau atau kunci ditolak, muncul <b>popup peringatan</b> + tombol buka log (<b>kd-agent.log</b> di folder agen). Masih memakai kd-agent.cmd lama? Unduh ulang sekali supaya dapat fitur ini.</li>
             <li>Klik <b>Cek agen</b>: harus <b>ONLINE</b> dan IP laptop = IP kantor yang di-whitelist admin. Lalu <b>SIMPAN &amp; AKTIFKAN</b>.</li>
             <li>Supaya jalan sendiri: Win+R › <b>shell:startup</b> › taruh shortcut kd-agent.cmd. Setel laptop agar <b>tidak tidur</b> (Sleep: Never).</li>
           </ol>
@@ -5800,7 +5801,7 @@
     function aiAgentKeyHtml() {
       if (!aiAgentNewKey) return '';
       return `<div class="ai-box mt-2" style="border-color:var(--ui-accent)">
-        <div class="text-[11px] text-slate-300 mb-1"><i class="fa-solid fa-key mr-1"></i>Kunci agen baru — <b>hanya ditampilkan sekali</b>. Tempel di jendela kd-agent saat diminta. Jangan dibagikan.</div>
+        <div class="text-[11px] text-slate-300 mb-1"><i class="fa-solid fa-key mr-1"></i>Kunci agen baru — <b>hanya ditampilkan sekali</b>. Jalankan kd-agent.cmd lalu tempel di popup kunci (kunci lama akun ini otomatis diganti). Jangan dibagikan ke siapa pun, termasuk di chat.</div>
         <div class="flex gap-2 flex-wrap"><input id="aiAgentKeyBox" type="text" readonly value="${escapeHtml(aiAgentNewKey)}" class="glass-inner border border-white/10 rounded-lg p-2 text-xs font-mono text-white" style="flex:1 1 260px;min-width:0" onclick="this.select()">
         <button onclick="aiAgentKeyCopy()" class="ai-btn primary"><i class="fa-regular fa-copy"></i>Salin</button></div>
       </div>`;
@@ -5823,7 +5824,7 @@
         .withFailureHandler(err => toast((err && err.message) || 'Gagal membuat kunci'))
         .autoInputAgentKeyCreate(currentSessionToken);
       if (!hasKey) { go(); return; }
-      confirmCenter({ type: 'warning', title: 'Buat ulang kunci agen?', message: 'Kunci lama langsung tidak berlaku. Agen di laptop harus diberi kunci baru (hapus kd-agent.json di folder agen, lalu jalankan ulang kd-agent.cmd).', confirmText: 'BUAT ULANG', showCancel: true }).then(ok => { if (ok) go(); });
+      confirmCenter({ type: 'warning', title: 'Buat ulang kunci agen?', message: 'Kunci lama langsung tidak berlaku. Agen di laptop harus diberi kunci baru: jalankan kd-agent.cmd lalu tempel kunci baru di popup.', confirmText: 'BUAT ULANG', showCancel: true }).then(ok => { if (ok) go(); });
     }
     function autoInputAgentRevoke() {
       confirmCenter({ type: 'danger', title: 'Cabut kunci agen?', message: 'Agen di laptop langsung ditolak panel. Job Jalur Kedua lewat Laptop kantor tidak akan dijalankan sampai kunci baru dibuat.', confirmText: 'CABUT', showCancel: true }).then(ok => {
