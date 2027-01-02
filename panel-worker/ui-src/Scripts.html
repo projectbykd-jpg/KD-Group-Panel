@@ -6673,9 +6673,21 @@
     // Update otomatis memuat ulang panel: lagu yang sedang jalan dilanjutkan dari detik yang sama (browser bisa meminta klik play sekali).
     let musicSec = 0;
     window.addEventListener('kd:before-update', () => { if (!musicNowUrl) return; try { sessionStorage.setItem('kd_music_resume', JSON.stringify({ u: musicNowUrl, n: musicNowName, s: musicSec, by: currentUser, at: Date.now() })); } catch (e) {} });
+    // REFRESH / tutup-buka tab: lagu yang sedang jalan disimpan terus (kd_music_live: link, judul, detik) dan dilanjutkan
+    // otomatis dari detik yang sama saat panel dibuka lagi -- musik baru berhenti bila user klik STOP (atau logout).
+    // Browser yang memblokir autoplay bersuara bisa meminta klik play sekali di video.
+    function musicLiveSave() {
+      if (!musicNowUrl || !currentUser) return;
+      try { localStorage.setItem('kd_music_live', JSON.stringify({ u: musicNowUrl, n: musicNowName, s: musicSec, by: currentUser, at: Date.now() })); } catch (e) {}
+    }
+    function musicLiveClear() { try { localStorage.removeItem('kd_music_live'); } catch (e) {} }
+    addEventListener('pagehide', musicLiveSave);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') musicLiveSave(); });
+    setInterval(musicLiveSave, 3000);
     function musicAfterUpdate() {
       let r = null; try { r = JSON.parse(sessionStorage.getItem('kd_music_resume') || 'null'); sessionStorage.removeItem('kd_music_resume'); } catch (e) {}
-      if (!r || Date.now() - r.at > 60000 || r.by !== currentUser || !menuAllowed('music') || musicNowUrl) return;
+      if (!r || Date.now() - r.at > 60000) { r = null; try { r = JSON.parse(localStorage.getItem('kd_music_live') || 'null'); } catch (e) {} }
+      if (!r || r.by !== currentUser || !menuAllowed('music') || musicNowUrl) return;
       const url = musicNormalize(r.u); if (url) musicStart(url, r.n, true, Number(r.s) || 0);
     }
     function musicStart(url, name, auto, startSec) {
@@ -6723,10 +6735,13 @@
       h.innerHTML = '<div class="music-float-bar" title="Tarik untuk memindahkan. Klik dua kali = kembali ke pojok."><i class="fa-solid fa-grip-vertical"></i><span id="musicFloatTitle" class="music-float-title"></span>'
         + '<button type="button" onclick="switchPage(\'music\')" title="Buka menu Musik"><i class="fa-solid fa-up-right-from-square"></i></button>'
         + '<button type="button" onclick="musicNextRandom(true)" title="Lagu acak berikutnya"><i class="fa-solid fa-forward-step"></i></button>'
+        + '<button type="button" id="musicPinBtn" onclick="musicToggleSide()" title="Tempel di sidebar (tidak melayang)"><i class="fa-solid fa-thumbtack"></i></button>'
         + '<button type="button" onclick="musicStop()" title="Hentikan musik"><i class="fa-solid fa-xmark"></i></button></div>'
-        + '<div id="musicFloatVid" class="music-float-vid"></div>';
+        + '<div id="musicFloatVid" class="music-float-vid"></div>'
+        + '<div class="music-float-rs" title="Tarik untuk memperbesar/memperkecil. Klik dua kali = ukuran bawaan."><i class="fa-solid fa-up-right-and-down-left-from-center"></i></div>';
       document.body.appendChild(h);
       musicDragInit(h);
+      musicResizeInit(h);
       if (!musicPlaceBound) {
         musicPlaceBound = true;
         const q = () => { if (!musicPlaceRaf) musicPlaceRaf = requestAnimationFrame(() => { musicPlaceRaf = 0; musicPlace(); }); };
@@ -6771,18 +6786,82 @@
       bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end); bar.addEventListener('lostpointercapture', end);
       bar.addEventListener('dblclick', (e) => { if (e.target.closest('button')) return; musicPos = null; try { localStorage.removeItem('kd_music_pos'); } catch (x) {} musicPlace(); });
     }
+    // UKURAN pemutar kecil: tarik pegangan di pojok kanan-bawah. Lebar diingat per browser; tinggi video = 16:9 tapi
+    // TIDAK PERNAH < 200px (aturan YouTube: pemutar minimal 200px, tidak boleh diputar tersembunyi/mini).
+    const MUSIC_W_MIN = 260, MUSIC_W_DEF = 356, MUSIC_VID_MIN = 200;
+    let musicW = (() => { const w = Number(localStorage.getItem('kd_music_w')); return isFinite(w) && w >= MUSIC_W_MIN ? w : 0; })();
+    const musicWMax = () => Math.max(MUSIC_W_MIN, Math.min(960, document.documentElement.clientWidth - 16));
+    function musicSizeDock(h) {
+      const w = musicW ? Math.min(musicW, musicWMax()) : 0;
+      const v = h.querySelector('.music-float-vid');
+      h.style.width = w ? w + 'px' : '';
+      if (v) { const vh = w ? Math.max(MUSIC_VID_MIN, Math.round(w * 9 / 16)) : 0; v.style.height = vh ? vh + 'px' : ''; v.style.flexBasis = vh ? vh + 'px' : ''; }
+    }
+    function musicResizeInit(h) {
+      const g = h.querySelector('.music-float-rs'); if (!g) return; let d = null;
+      g.addEventListener('pointerdown', (e) => {
+        if (e.button || !h.classList.contains('is-dock')) return;
+        e.preventDefault();
+        const r = h.getBoundingClientRect();
+        // kunci pojok kiri-atas di tempatnya selama ukuran diubah
+        musicPos = { x: r.left, y: r.top }; musicDockAt(h);
+        d = { id: e.pointerId, x: e.clientX, w: r.width };
+        g.setPointerCapture(e.pointerId); h.classList.add('is-drag');
+      });
+      g.addEventListener('pointermove', (e) => {
+        if (!d || e.pointerId !== d.id) return;
+        musicW = Math.round(Math.max(MUSIC_W_MIN, Math.min(musicWMax(), d.w + e.clientX - d.x)));
+        musicSizeDock(h); musicDockAt(h);
+      });
+      const end = (e) => {
+        if (!d || e.pointerId !== d.id) return;
+        d = null; h.classList.remove('is-drag');
+        try { localStorage.setItem('kd_music_w', String(musicW)); localStorage.setItem('kd_music_pos', JSON.stringify(musicPos)); } catch (x) {}
+        musicPlace();
+      };
+      g.addEventListener('pointerup', end); g.addEventListener('pointercancel', end); g.addEventListener('lostpointercapture', end);
+      g.addEventListener('dblclick', () => { musicW = 0; try { localStorage.removeItem('kd_music_w'); } catch (x) {} musicPlace(); });
+    }
+    // MODE SIDEBAR: pemutar ditempel di sidebar kiri (di atas 'Design by KD') -> tidak menutupi isi halaman dan tidak bisa
+    // digeser. Iframe TETAP di #musicFloat (tidak dipindah = lagu tidak mulai ulang), hanya diposisikan tepat di atas slot.
+    // Layar sempit (HP/tablet, sidebar tersembunyi) otomatis kembali melayang.
+    let musicSideOn = localStorage.getItem('kd_music_mode') === 'side';
+    function musicToggleSide() {
+      musicSideOn = !musicSideOn;
+      try { localStorage.setItem('kd_music_mode', musicSideOn ? 'side' : 'float'); } catch (e) {}
+      musicPlace();
+      if (musicSideOn && !musicSideReady()) toast('Mode sidebar hanya di layar lebar (laptop/PC). Di layar ini pemutar tetap melayang.');
+    }
+    function musicSideReady() {
+      const slot = document.getElementById('musicSideSlot');
+      const side = slot && slot.closest('.app-sidebar');
+      return !!(slot && side && side.offsetWidth > 0 && side.getClientRects().length);
+    }
     function musicPlace() {
       const h = document.getElementById('musicFloat'); if (!h) return;
+      const slot = document.getElementById('musicSideSlot');
+      if (slot && (!musicNowUrl || !musicSideOn)) slot.hidden = true;
       if (!musicNowUrl || !document.getElementById('musicFrame')) { h.hidden = true; document.body.classList.remove('music-docked'); return; }
       h.hidden = false;
       const stage = document.getElementById('musicStage'), page = document.getElementById('music-page');
       const onStage = currentPage === 'music' && page && page.style.display !== 'none' && stage && stage.offsetWidth > 0;
-      h.classList.toggle('is-stage', !!onStage); h.classList.toggle('is-dock', !onStage);
-      document.body.classList.toggle('music-docked', !onStage);
-      if (onStage) {
-        const r = stage.getBoundingClientRect();
+      if (slot) slot.hidden = !(musicSideOn && !onStage);
+      const onSide = !onStage && musicSideOn && musicSideReady();
+      if (slot && !onSide) slot.hidden = true;
+      const dock = !onStage && !onSide;
+      h.classList.toggle('is-stage', !!onStage); h.classList.toggle('is-side', onSide); h.classList.toggle('is-dock', dock);
+      document.body.classList.toggle('music-docked', dock);
+      const pin = document.getElementById('musicPinBtn');
+      if (pin) { pin.classList.toggle('is-on', musicSideOn); pin.title = musicSideOn ? 'Lepas dari sidebar (melayang lagi)' : 'Tempel di sidebar (tidak melayang)'; }
+      const v = h.querySelector('.music-float-vid');
+      if (onStage || onSide) {
+        const r = (onStage ? stage : slot).getBoundingClientRect();
+        if (v) v.style.height = v.style.flexBasis = '';
         h.style.right = h.style.bottom = 'auto'; h.style.left = r.left + 'px'; h.style.top = r.top + 'px'; h.style.width = r.width + 'px'; h.style.height = r.height + 'px';
-      } else { h.style.width = h.style.height = ''; musicDockAt(h); }
+      } else {
+        h.style.height = ''; musicSizeDock(h); musicDockAt(h);
+        document.body.style.setProperty('--music-dock-pad', (h.offsetHeight + 40) + 'px');
+      }
       const t = document.getElementById('musicFloatTitle'); if (t) t.textContent = musicNowName || 'Musik';
     }
     function musicCmd(func, args) {
@@ -6882,7 +6961,9 @@
       const stage = document.getElementById('musicStage'); if (stage) stage.classList.remove('is-playing');
       if (musicEndTimer) { clearTimeout(musicEndTimer); musicEndTimer = null; }
       const fh = document.getElementById('musicFloat'); if (fh) fh.hidden = true;
+      const ss = document.getElementById('musicSideSlot'); if (ss) ss.hidden = true;
       document.body.classList.remove('music-docked');
+      musicLiveClear(); // STOP = benar-benar berhenti; refresh berikutnya tidak melanjutkan lagu
       if (!musicNowUrl) return;
       musicNowUrl = ''; musicNowName = ''; musicPaint();
     }

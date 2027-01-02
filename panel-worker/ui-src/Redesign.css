@@ -1871,8 +1871,20 @@ html.kd-resume .fade-in, html.kd-resume .admin-panel.active { animation-duration
 .music-float-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .music-float-bar button { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 8px; color: #94a3b8; display: grid; place-items: center; }
 .music-float-bar button:hover { color: #e2e8f0; background: rgba(148,163,184,.14); }
+.music-float-bar button.is-on { color: #38bdf8; background: rgba(56,189,248,.12); }
+/* Pegangan ubah ukuran (pojok kanan-bawah, hanya saat melayang) */
+.music-float-rs { display: none; position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; place-items: center; font-size: 10px; color: #cbd5e1; background: rgba(11,18,32,.82); border-top-left-radius: 8px; cursor: nwse-resize; touch-action: none; z-index: 2; }
+.music-float.is-dock .music-float-rs { display: grid; }
+.music-float-rs i { transform: rotate(90deg); pointer-events: none; }
+/* Mode sidebar: slot memesan tempat di sidebar, pemutar diposisikan tepat di atasnya (tidak melayang di atas isi) */
+.music-side-slot { flex: 0 0 auto; height: 240px; margin: 8px 10px 0; }
+.music-side-slot[hidden] { display: none !important; }
+.music-float.is-side { z-index: 40; border-radius: 10px; border: 1px solid rgba(148,163,184,.22); }
+.music-float.is-side .music-float-bar { padding: 4px 4px 4px 8px; gap: 2px; }
+.music-float.is-side .music-float-bar > i { display: none; }
+.music-float.is-side .music-float-bar button { width: 24px; height: 24px; flex-basis: 24px; }
 @media (max-width: 1023px) { .music-float.is-dock { right: 10px; width: min(300px, calc(100vw - 20px)); bottom: 136px; } body.music-docked .app-main > :not(.topbar):not(#toast) { padding-bottom: 396px; } }
-@media (min-width: 1024px) { body.music-docked .app-main > :not(.topbar):not(#toast) { padding-bottom: 284px; } body:has(#kd-assistant[data-state="open"]) .music-float.is-dock { right: 424px; } }
+@media (min-width: 1024px) { body.music-docked .app-main > :not(.topbar):not(#toast) { padding-bottom: var(--music-dock-pad, 284px); } body:has(#kd-assistant[data-state="open"]) .music-float.is-dock { right: 424px; } }
 .music-auto { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #cbd5e1; cursor: pointer; }
 .music-auto input { accent-color: #22d3ee; width: 15px; height: 15px; }
 .music-stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
