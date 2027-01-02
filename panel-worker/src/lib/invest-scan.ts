@@ -11,18 +11,20 @@ import {
 	INVEST_PAGE_SIZE,
 	INVEST_PASARAN,
 	INVEST_PERIODE_LOOKBACK,
+	InvestBlocked,
 	InvestSessionExpired,
 	InvestSiteDown,
+	INVEST_BLOCKED_SERVER_HINT,
+	investCookieHeader,
 	investFetch,
 	investGetState,
 	investLoadConfig,
 	investRunningUsers,
 	investSetState,
-	investBrowserHeaders,
 	ensureInvestPasaranColumn,
 	type InvestConfig,
 } from "./invest";
-import { getProxy } from "./auto-input";
+import { adminUserAgentFor, getProxy } from "./auto-input";
 import { discoverPasaran, emptyInvestDiag, scanMarket, type InvestScanCtx, type InvestScanDiag, type RawRow } from "./invest-parse";
 
 const OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -164,6 +166,12 @@ export async function investScanUser(env: Env, user: string, deadlineMs: number,
 					message: `SESSION EXPIRED di ${nama}. Tempel PHPSESSID baru, SIMPAN, lalu klik LANJUTKAN SCAN.`,
 				});
 				return;
+			}
+			if (e instanceof InvestBlocked) {
+				// Diblokir (IP server panel): simpan posisi, lalu investPumpUser memutuskan (alihkan ke laptop / jeda dengan petunjuk).
+				await flushRaw(env, user, buffer);
+				await investSetState(env, user, { state: "running", cursor, message: e.message });
+				throw e;
 			}
 			if (e instanceof InvestSiteDown) {
 				// Situs agen down / maintenance -> tidak ada gunanya lanjut 63 pasaran.
@@ -373,6 +381,10 @@ export async function investPumpUser(env: Env, user: string, sliceMs = USER_SLIC
 	try {
 		await investScanUser(env, user, Date.now() + sliceMs, maxFetches);
 	} catch (e) {
+		if (e instanceof InvestBlocked) {
+			await investOnServerBlocked(env, user, e.message);
+			return;
+		}
 		await investSetState(env, user, {
 			state: "paused",
 			message: "Sempat error (" + (e instanceof Error ? e.message : String(e)) + "). Klik LANJUTKAN SCAN.",
@@ -384,6 +396,20 @@ export async function investPumpUser(env: Env, user: string, sliceMs = USER_SLIC
 			/* abaikan */
 		}
 	}
+}
+
+/** Situs agen memblokir server panel. Akun ber-Jalur Kedua "Laptop kantor" -> Invest DIALIHKAN otomatis ke agen (centang
+ *  'Tarik lewat Laptop kantor' dinyalakan) dan scan lanjut dari posisi yang sama; selain itu scan dijeda dengan petunjuk. */
+async function investOnServerBlocked(env: Env, user: string, why: string): Promise<void> {
+	const px = await getProxy(env, user).catch(() => null);
+	if (px?.via === "agent") {
+		await ensureInvestPasaranColumn(env);
+		await getTurso(env).prepare(`UPDATE invest_config SET via_agent = 1 WHERE username = ?`).bind(user).run();
+		await investSetState(env, user, { state: "running", message: `${why} Dialihkan OTOMATIS ke laptop kantor — scan lanjut lewat agen (centang 'Tarik lewat Laptop kantor' kini aktif).` });
+		await logActivity(env, user, "INVEST_AUTO_LAPTOP", why.slice(0, 200)).catch(() => {});
+		return;
+	}
+	await investSetState(env, user, { state: "paused", message: `${why} ${INVEST_BLOCKED_SERVER_HINT}` });
 }
 
 // Dipanggil cron (halaman user ditutup): pump SEMUA user 'running', BERURUTAN,
@@ -464,12 +490,25 @@ export async function investAgentPlan(env: Env, user: string) {
 	return {
 		run: String(st.startedAt || ""),
 		baseUrl: cfg.BASE_URL,
-		headers: investBrowserHeaders(cfg),
+		headers: await investAgentHeaders(env, user, cfg),
 		pas: stored,
 		pasSrc: stored ? "tersimpan(" + stored.length + ")" : "default",
 		defaultPas: INVEST_PASARAN,
 		cursor,
 		ctx: investScanCtx(cfg),
+	};
+}
+
+/** Header untuk agen: bentuk SAMA dengan Auto Prediksi (yang sudah jalan dari laptop) + User-Agent versi Chrome dari Admin
+ *  (adminUserAgentFor). Header "Chrome 128 + sec-ch-ua" lama milik pump server tidak dipakai agen: tidak cocok dengan
+ *  sidik TLS Node dan bisa memicu penjaga bot situs. */
+async function investAgentHeaders(env: Env, user: string, cfg: InvestConfig): Promise<Record<string, string>> {
+	return {
+		Cookie: investCookieHeader(cfg),
+		"User-Agent": await adminUserAgentFor(env, user),
+		Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+		"Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8",
+		Referer: cfg.BASE_URL,
 	};
 }
 
@@ -511,15 +550,24 @@ function cleanRows(rows: unknown[]): RawRow[] {
 }
 
 /** Agen melapor kemajuan: baris bettor lewat batas pasaran yang baru dipindai + cursor. stop = scan di-reset/dihentikan user. */
+const INVEST_BLOCKED_AGENT_HINT =
+	"Buka situs agen di Chrome laptop kantor itu: bila Chrome juga diblokir, IP kantor diblokir pemilik situs (hubungi mereka); bila Chrome normal, klik LANJUTKAN SCAN sekali lagi dan laporkan ke admin panel bila tetap diblokir.";
+
 export async function investAgentReport(env: Env, user: string, r: InvestAgentReport): Promise<{ stop: boolean }> {
 	const st = await investGetState(env, user);
 	if (st.state !== "running" || String(st.startedAt || "") !== String(r.run || "")) return { stop: true };
-	const total = Math.max(0, Math.min(5000, Number(r.total) || 0));
-	const cursor = Math.max(0, Math.min(total, Number(r.cursor) || 0));
+	const reported = Math.max(0, Math.min(5000, Number(r.total) || 0));
+	// total 0 = galat sebelum daftar pasaran terbaca -> posisi & total tetap seperti di server
+	const total = reported || Number(st.total || 0);
+	const cursor = reported ? Math.max(0, Math.min(total, Number(r.cursor) || 0)) : Number(st.cursor || 0);
 	const name = s60(r.name, 60);
 	await flushRaw(env, user, cleanRows(r.rows));
 	if (r.error?.kind === "expired") {
 		await investSetState(env, user, { state: "session_expired", cursor, message: `SESSION EXPIRED di ${name}. Tempel PHPSESSID baru, SIMPAN, lalu klik LANJUTKAN SCAN.` });
+		return { stop: true };
+	}
+	if (r.error?.kind === "blocked") {
+		await investSetState(env, user, { state: "paused", cursor, message: `${s60(r.error.message)} ${INVEST_BLOCKED_AGENT_HINT}` });
 		return { stop: true };
 	}
 	if (r.error?.kind === "down") {
@@ -566,7 +614,7 @@ export async function investAgentTestPending(env: Env, user: string): Promise<st
 export async function investAgentTestTarget(env: Env, user: string, nonce: string): Promise<{ baseUrl: string; headers: Record<string, string> } | null> {
 	if (!nonce || (await investAgentTestPending(env, user)) !== nonce) return null;
 	const cfg = await investLoadConfig(env, user);
-	return { baseUrl: cfg.BASE_URL, headers: investBrowserHeaders(cfg) };
+	return { baseUrl: cfg.BASE_URL, headers: await investAgentHeaders(env, user, cfg) };
 }
 export async function investAgentTestDone(env: Env, user: string, nonce: string, ok: boolean, message: string): Promise<boolean> {
 	const res = await getTurso(env)

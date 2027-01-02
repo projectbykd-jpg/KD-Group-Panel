@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { findMarketCode, readPrediksiLastTotals, runAutoInput } from "../src/lib/auto-input-run";
 import { collectTotoAdminRows } from "../src/lib/toto-macau-admin";
 import { adminFetch, netFetch, setNetDiag } from "./agent-fetch";
-import { InvestSessionExpired, InvestSiteDown, discoverPasaran, emptyInvestDiag, investIsLoginPage, investSiteDownReason, scanMarket, type InvestScanCtx, type RawRow } from "../src/lib/invest-parse";
+import { InvestBlocked, InvestSessionExpired, InvestSiteDown, discoverPasaran, investBlockedReason, emptyInvestDiag, investIsLoginPage, investSiteDownReason, scanMarket, type InvestScanCtx, type RawRow } from "../src/lib/invest-parse";
 import { IS_WIN, keyPopup, launchHidden, launchVisible, mergeAgentKeys, notifyPopup, openLogWindow, stopPreviousAgent, type KeyInfo } from "./agent-desktop";
 
 declare const __KD_PANEL_URL__: string;
@@ -384,6 +384,8 @@ function investFetcher(baseUrl: string, headers: Record<string, string>) {
 			try {
 				const res = await adminFetch(baseUrl + path, { method: "GET", headers, redirect: "manual" });
 				const body = await res.text();
+				const blocked = investBlockedReason(body);
+				if (blocked) throw new InvestBlocked(`Situs agen memblokir LAPTOP kantor juga (${blocked}).`);
 				if (investIsLoginPage(res.headers.get("location") || "", body)) throw new InvestSessionExpired();
 				const down = investSiteDownReason(body);
 				if (down) throw new InvestSiteDown(down);
@@ -421,7 +423,15 @@ async function investCycle(cfg: Cfg, a: Acct): Promise<void> {
 	let pasSrc = String(plan.pasSrc || "default");
 	let discDiag: string[] = [];
 	if (!pas) {
-		const d = await discoverPasaran(doFetch);
+		let d: Awaited<ReturnType<typeof discoverPasaran>>;
+		try {
+			d = await discoverPasaran(doFetch);
+		} catch (e) {
+			const kind = e instanceof InvestBlocked ? "blocked" : e instanceof InvestSessionExpired ? "expired" : "down";
+			await investReport(cfg, a, { run: plan.run, cursor: Math.max(0, Number(plan.cursor) || 0), total: 0, name: "daftar pasaran", rows: [], error: { kind, message: errMsg(e) } });
+			log(`⚠ ${tag}: ${errMsg(e)}`);
+			return;
+		}
 		discDiag = d.discDiag;
 		if (d.pas) {
 			pas = d.pas;
@@ -449,7 +459,7 @@ async function investCycle(cfg: Cfg, a: Acct): Promise<void> {
 			rows = out.rows;
 		} catch (e) {
 			if (e instanceof InvestSessionExpired || e instanceof InvestSiteDown) {
-				await investReport(cfg, a, { run: plan.run, cursor, total, name: nama, rows: [], error: { kind: e instanceof InvestSessionExpired ? "expired" : "down", message: e.message } });
+				await investReport(cfg, a, { run: plan.run, cursor, total, name: nama, rows: [], error: { kind: e instanceof InvestSessionExpired ? "expired" : e instanceof InvestBlocked ? "blocked" : "down", message: e.message } });
 				log(`⚠ ${tag}: ${e instanceof InvestSessionExpired ? "SESSION EXPIRED di " + nama + " — perbarui PHPSESSID di menu Invest" : e.message}`);
 				return;
 			}

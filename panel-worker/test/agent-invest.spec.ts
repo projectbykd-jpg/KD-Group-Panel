@@ -11,7 +11,8 @@ import { resetAutoInputTablesFlag, saveProxy } from "../src/lib/auto-input";
 import { hashPassword } from "../src/lib/crypto";
 import { investGetState, investGetWarningsList, resetInvestSchemaFlagForTest } from "../src/lib/invest";
 import { investPumpUser } from "../src/lib/invest-scan";
-import { scanMarket, type InvestScanCtx } from "../src/lib/invest-parse";
+import { investBlockedReason, scanMarket, type InvestScanCtx } from "../src/lib/invest-parse";
+import { investLoadConfig } from "../src/lib/invest";
 import { fakeD1, fakeEnv } from "./helpers/fake-env";
 
 // AutoCheck Invest lewat AGEN LAPTOP kantor: server panel tidak menyentuh admin; agen memindai dengan scanMarket yang sama lalu
@@ -20,6 +21,9 @@ import { fakeD1, fakeEnv } from "./helpers/fake-env";
 let env: Env;
 let db: import("node:sqlite").DatabaseSync;
 let adminHits = 0;
+/** Situs tiruan memblokir peminta tanpa header "x-office" (server panel). Agen di tes memakai fetch yang sama + penanda itu. */
+let blockServer = false;
+let blockAll = false;
 const IP = "203.0.113.9";
 const dateKey = (d: number) => new Date(Date.now() + 7 * 3600_000 + d * 864e5).toISOString().slice(0, 10);
 const PAS = [["p101", "ARIZONA"], ["p102", "BRUNEI"], ["p103", "CHINA"], ["p104", "DENVER"], ["p105", "ERIKA"], ["p106", "FLORIDA"]];
@@ -50,6 +54,17 @@ function adminPage(url: string): string {
 	return "<html>ok</html>";
 }
 
+// Bentuk halaman blokir Cloudflare yang dibalikin situs agen (cuplikan dari laporan user + struktur umum halaman galat CF).
+const CF_BLOCK = `<!DOCTYPE html>
+<!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en-US"> <![endif]-->
+<!--[if IE 7]>    <html class="no-js ie7 oldie" lang="en-US"> <![endif]-->
+<!--[if IE 8]>    <html class="no-js ie8 oldie" lang="en-US"> <![endif]-->
+<!--[if gt IE 8]><!--> <html class="no-js" lang="en-US"> <!--<![endif]-->
+<head><title>Attention Required! | Cloudflare</title></head>
+<body><div id="cf-wrapper"><div id="cf-error-details"><h1><span data-translate="block_headline">Sorry, you have been blocked</span></h1>
+<span class="cf-error-code">1020</span>
+<p>Cloudflare Ray ID: <strong class="font-semibold">8f1a2b3c4d5e6f70</strong></p></div></div></body></html>`;
+
 async function addUser(name: string) {
 	db.prepare(`INSERT INTO users (username, username_lc, password_hash, role, websites) VALUES (?, ?, ?, 'OPERATOR', '[]')`).run(name, name.toLowerCase(), await hashPassword("pw"));
 	return ((await checkLogin(env, name, "pw", "")) as { sessionToken: string }).sessionToken;
@@ -68,11 +83,15 @@ beforeEach(() => {
 	env = f.env;
 	db = f.db;
 	adminHits = 0;
+	blockServer = false;
+	blockAll = false;
 	vi.unstubAllGlobals();
-	vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+	vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = String(input);
 		if (url.includes("/dispatches")) return new Response(null, { status: 204 });
 		adminHits++;
+		const office = new Headers(init?.headers).get("x-office") === "1";
+		if (blockAll || (blockServer && !office)) return new Response(CF_BLOCK, { status: 403 });
 		return new Response(adminPage(url), { status: 200 });
 	});
 });
@@ -83,7 +102,11 @@ async function runAgent(key: string) {
 	expect(r.ok).toBe(true);
 	const plan = r.plan!;
 	const pas = plan.pas as [string, string][];
-	const fetchPath = async (p: string) => (await fetch(String(plan.baseUrl) + p, { headers: plan.headers as Record<string, string> })).text();
+	const fetchPath = async (p: string) => {
+		const body = await (await fetch(String(plan.baseUrl) + p, { headers: { ...(plan.headers as Record<string, string>), "x-office": "1" } })).text();
+		if (investBlockedReason(body)) throw new Error("BLOCKED");
+		return body;
+	};
 	const diag = { periods: 0, withTotals: 0, pages: 0, dateSkip: 0, overLimit: 0 };
 	for (let c = Number(plan.cursor); c < pas.length; c++) {
 		const out = await scanMarket(fetchPath, () => true, pas[c][0], pas[c][1], plan.ctx as InvestScanCtx, diag, undefined, async () => {});
@@ -172,5 +195,67 @@ describe("AutoCheck Invest lewat agen laptop kantor", () => {
 		adminHits = 0;
 		await investPumpUser(env, "Srv", 60_000, 10_000);
 		expect(adminHits).toBeGreaterThan(0);
+	});
+});
+
+describe("Situs agen memblokir server panel (halaman Cloudflare)", () => {
+	it("halaman blokir dikenali (kode + Ray); halaman admin biasa tidak", () => {
+		expect(investBlockedReason(CF_BLOCK)).toBe("Cloudflare 1020 Ray 8f1a2b3c4d5e6f70");
+		expect(investBlockedReason('<!DOCTYPE html> <!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en-US"> <![endif]--> <html class="no-js ie8 oldie">')).toBe("Cloudflare");
+		expect(investBlockedReason(adminPage("https://ag.example.com/admin_invoice13.php?psr=p101&periode=50"))).toBeNull();
+		expect(investBlockedReason("<form action='login.php'><input name='entered_login'></form>")).toBeNull();
+	});
+
+	it("akun ber-Jalur Kedua Laptop kantor: scan server diblokir -> DIALIHKAN otomatis ke agen, scan selesai lewat laptop", async () => {
+		const tok = await setupUser("Agt", false); // belum dicentang
+		await saveProxy(env, "Agt", { enabled: true, via: "agent", scheme: "http", host: "", port: 0, user: "", pass: "" });
+		const key = await createAgentKey(env, "Agt");
+		blockServer = true;
+		await investStartScan(env, tok);
+		await investPumpUser(env, "Agt", 60_000, 10_000);
+		const st = await investGetState(env, "Agt");
+		expect(st.state).toBe("running");
+		expect(st.message).toContain("MEMBLOKIR server panel (Cloudflare 1020");
+		expect(st.message).toContain("Dialihkan OTOMATIS ke laptop kantor");
+		expect((await investLoadConfig(env, "Agt")).VIA_AGENT).toBe(true);
+		adminHits = 0;
+		await investPumpUser(env, "Agt", 60_000, 10_000);
+		expect(adminHits).toBe(0); // server berhenti menyentuh admin
+		const plan = ((await agentInvestNext(env, key, IP, "t")) as { plan: { headers: Record<string, string> } }).plan;
+		expect(plan.headers["User-Agent"]).toMatch(/Chrome\/\d+/);
+		expect(plan.headers["sec-ch-ua"]).toBeUndefined(); // bentuk header sama dengan Auto Prediksi
+		await runAgent(key);
+		const done = await investGetState(env, "Agt");
+		expect(done.state).toBe("done");
+		expect(done.message).toContain("user lewat batas");
+	});
+
+	it("tanpa laptop kantor: scan dijeda dengan petunjuk jelas; CEK KONEKSI tidak lagi bilang 'valid'", async () => {
+		const tok = await setupUser("Srv", false);
+		blockServer = true;
+		const test = (await investTestSession(env, tok)) as { success: boolean; message: string };
+		expect(test.success).toBe(false);
+		expect(test.message).toContain("MEMBLOKIR server panel");
+		expect(test.message).toContain("Laptop kantor");
+		await investStartScan(env, tok);
+		await investPumpUser(env, "Srv", 60_000, 10_000);
+		const st = await investGetState(env, "Srv");
+		expect(st.state).toBe("paused");
+		expect(st.message).toContain("tarik lewat laptop kantor");
+		expect((await investLoadConfig(env, "Srv")).VIA_AGENT).toBe(false);
+	});
+
+	it("laptop juga diblokir -> dijeda dengan petunjuk cek Chrome laptop (posisi scan tidak hilang)", async () => {
+		const tok = await setupUser("Agt", true);
+		await saveProxy(env, "Agt", { enabled: true, via: "agent", scheme: "http", host: "", port: 0, user: "", pass: "" });
+		const key = await createAgentKey(env, "Agt");
+		await investStartScan(env, tok);
+		const plan = ((await agentInvestNext(env, key, IP, "t")) as { plan: { run: string } }).plan;
+		await agentInvestReport(env, key, IP, "t", { run: plan.run, cursor: 3, total: 6, name: "DENVER", rows: [] });
+		expect(await agentInvestReport(env, key, IP, "t", { run: plan.run, cursor: 0, total: 0, name: "daftar pasaran", rows: [], error: { kind: "blocked", message: "Situs agen memblokir LAPTOP kantor juga (Cloudflare 1020)." } })).toMatchObject({ stop: true });
+		const st = await investGetState(env, "Agt");
+		expect(st.state).toBe("paused");
+		expect(st.cursor).toBe(3);
+		expect(st.message).toContain("Buka situs agen di Chrome laptop kantor");
 	});
 });
