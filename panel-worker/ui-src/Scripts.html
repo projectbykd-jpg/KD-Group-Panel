@@ -605,6 +605,7 @@
       const serverWebsites = normalizeWebsites(rawProfile && rawProfile.websites);
       const sessionProfile = Object.assign({}, rawProfile || res, { websites: serverWebsites });
       currentProfile = sessionProfile;
+      if ((window._homeDashUser || '') !== currentUser) { window._homeDashboardLoadedAt = 0; try { homeClearForUser(); } catch (e) {} }
       res = sessionProfile;
       persistSessionToken(currentSessionToken);
       shioMapLoad();
@@ -722,7 +723,26 @@
       FX.countUp(box);
     }
 
+    // Dashboard milik SIAPA yang sedang tergambar. Ganti akun di tab yang sama (logout -> login akun lain) dulu
+    // menyisakan sapaan, chip nama, angka & grafik akun sebelumnya bila data akun baru gagal dimuat ('Sync gagal').
+    // Sekarang isi per-akun dibersihkan saat logout dan saat akun yang login berbeda dengan yang tergambar.
+    function homeClearForUser() {
+      window._homeDashUser = '';
+      const wib = new Date(Date.now() + (7 * 60 + new Date().getTimezoneOffset()) * 60000), hh = wib.getHours();
+      const greet = hh < 4 ? 'Selamat malam' : hh < 11 ? 'Selamat pagi' : hh < 15 ? 'Selamat siang' : hh < 19 ? 'Selamat sore' : 'Selamat malam';
+      const gEl = document.getElementById('homeGreeting'); if (gEl) gEl.textContent = currentUser ? greet + ', ' + currentUser : 'Selamat datang';
+      const uEl = document.getElementById('homeDashboardUser'); if (uEl) uEl.innerHTML = '<i class="fa-solid fa-user"></i>' + escapeHtml(currentUser || 'Memuat user…');
+      const rEl = document.getElementById('homeRoleChip'); if (rEl) rEl.innerHTML = '<i class="fa-solid fa-shield-halved"></i>' + escapeHtml(String((currentProfile && currentProfile.role) || 'Role'));
+      ['homeStatSuccess', 'homeStatFailed', 'homeStatSends', 'homeStatToday', 'homeMiniSends', 'homeMiniToday'].forEach(id => { const el = document.getElementById(id); if (el) { el.textContent = '–'; el.removeAttribute('data-fx-count'); } });
+      const arc = document.getElementById('homeDonutArc'); if (arc) arc.setAttribute('stroke-dasharray', '0 100');
+      const pct = document.getElementById('homeDonutPct'); if (pct) pct.textContent = '–';
+      const list = document.getElementById('homeActivityList'); if (list) list.innerHTML = '<div class="home-activity-empty">Memuat aktivitas…</div>';
+      ['homeHourly', 'homeKpis', 'homeTopUsers', 'homeSchedule', 'homeHeat', 'homeTrend', 'homeTrendSum', 'homeActions', 'homeHealth'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = ''; });
+      const sync = document.getElementById('homeDashboardSync'); if (sync) sync.innerHTML = '<i class="fa-solid fa-rotate"></i>Sinkronisasi…';
+      homeInsightsSig = '';
+    }
     function renderHomeDashboard(data) {
+      window._homeDashUser = currentUser;
       const stats = (data && data.stats) || {};
       const setCount = (id, value) => {
         const el = document.getElementById(id);
@@ -1089,6 +1109,7 @@
       pageDataCache.activity = null;
       Object.keys(pageFetchedAt).forEach(k => { pageFetchedAt[k] = 0; });
       window._homeDashboardLoadedAt = 0;
+      try { homeClearForUser(); } catch (e) {}
       window.__kdNavigatedOnce = false; // login berikutnya harus membuka Home lagi
       window.__kdResumed = false; FX._entered = false;   // login baru = animasi masuk & mulai dari Home
       try { sessionStorage.removeItem('kd_last_page'); } catch (e) {}
