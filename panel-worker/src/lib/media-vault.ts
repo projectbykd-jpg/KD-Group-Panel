@@ -7,7 +7,15 @@ export const MEDIA_TYPES: Record<string, string> = {
 	"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
 	"video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov",
 	"audio/mp4": "m4a", "audio/webm": "weba", "audio/ogg": "ogg", // pesan suara
+	// dokumen: selalu diunduh (tidak pernah dibuka di halaman panel)
+	"application/pdf": "pdf", "application/zip": "zip", "text/plain": "txt", "text/csv": "csv",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+	"application/msword": "doc", "application/vnd.ms-excel": "xls", "application/vnd.ms-powerpoint": "ppt",
 };
+/** Bukan foto/video/suara = dokumen. */
+export const isDoc = (mime: string) => !/^(image|video|audio)\//.test(mime);
 const ORPHAN_MS = 6 * 3600e3;
 
 /** Jenis file dari byte pertamanya (bukan dari nama/klaim browser). */
@@ -20,9 +28,26 @@ export function sniff(b: Uint8Array): string {
 	if (s(0, 4) === "OggS") return "audio/ogg";
 	if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return "video/webm";
 	if (["ftyp", "moov", "mdat", "wide", "free", "skip"].includes(s(4, 4))) return "video/mp4";
+	if (s(0, 5) === "%PDF-") return "application/pdf";
+	if (s(0, 4) === "PK\x03\x04") return "application/zip"; // juga docx/xlsx/pptx
+	if (b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0) return "application/x-ole"; // doc/xls/ppt lama
 	return "";
 }
-const sameKind = (claimed: string, real: string) => claimed === real || (["video/quicktime", "audio/mp4"].includes(claimed) && real === "video/mp4") || (claimed === "audio/webm" && real === "video/webm");
+/** Teks biasa (txt/csv): tanpa byte NUL dan hampir tanpa karakter kendali. */
+export function looksText(b: Uint8Array): boolean {
+	let bad = 0;
+	for (const x of b) { if (x === 0) return false; if (x < 9 || (x > 13 && x < 32 && x !== 27)) bad++; }
+	return bad * 100 <= b.length;
+}
+const ZIPS = ["application/zip", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.openxmlformats-officedocument.presentationml.presentation"];
+const OLES = ["application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint"];
+const sameKind = (claimed: string, real: string) => claimed === real || (["video/quicktime", "audio/mp4"].includes(claimed) && real === "video/mp4") || (claimed === "audio/webm" && real === "video/webm")
+	|| (ZIPS.includes(claimed) && real === "application/zip") || (OLES.includes(claimed) && real === "application/x-ole") || (claimed === "text/csv" && real === "text/plain");
+/** Nama file unduhan yang aman untuk header (tanpa kutip, garis miring, karakter kendali). */
+export function safeName(v: string | null, fallback: string): string {
+	const n = String(v ?? "").normalize("NFC").replace(/[\u0000-\u001f\u007f"\\/:*?<>|]+/g, "_").replace(/\s+/g, " ").trim().slice(0, 100);
+	return n && !/^\.+$/.test(n) ? n : fallback;
+}
 
 /** "bytes=a-b" -> [awal, akhir]; null = tanpa Range; "bad" = di luar ukuran. */
 export function parseRange(h: string | null, size: number): [number, number] | null | "bad" {
@@ -85,9 +110,10 @@ export class MediaVault {
 				const i = Number(q.get("i"));
 				if (!Number.isInteger(i) || i < 0 || i >= m.chunks) return new Response("Potongan tidak valid.", { status: 400 });
 				if (buf.byteLength !== (i === m.chunks - 1 ? m.size - i * MEDIA_CHUNK : MEDIA_CHUNK)) return new Response("Ukuran potongan tidak sesuai.", { status: 400 });
-				if (i === 0 && !sameKind(m.mime, sniff(new Uint8Array(buf, 0, Math.min(16, buf.byteLength))))) {
+				const head = () => sniff(new Uint8Array(buf, 0, Math.min(16, buf.byteLength))) || (looksText(new Uint8Array(buf, 0, Math.min(8192, buf.byteLength))) ? "text/plain" : "");
+				if (i === 0 && !sameKind(m.mime, head())) {
 					this.drop(`id = ?`, id);
-					return new Response("Isi file tidak sesuai jenisnya. Hanya foto (JPG, PNG, WEBP, GIF) dan video (MP4, MOV, WEBM).", { status: 415 });
+					return new Response("Isi file tidak sesuai jenisnya (nama file bisa diganti, isinya tidak). Kirim foto, video, PDF, Word, Excel, PowerPoint, CSV, TXT, atau ZIP yang asli.", { status: 415 });
 				}
 				this.sql.exec(`INSERT OR REPLACE INTO chunk (k, id, data) VALUES (?, ?, ?)`, id + ":" + i, id, buf);
 				return new Response("ok");
@@ -111,7 +137,7 @@ export class MediaVault {
 				return Response.json({ ok: true });
 			}
 			case "/get":
-				return this.serve(id, q.get("t") === "1", q.get("dl") === "1", req.headers.get("range"));
+				return this.serve(id, q.get("t") === "1", q.get("dl") === "1", req.headers.get("range"), q.get("n"));
 			case "/drop": {
 				const b = (await req.json()) as { id?: string; conv?: number; before?: number };
 				if (b.id) this.drop(`id = ?`, b.id);
@@ -123,7 +149,7 @@ export class MediaVault {
 		return new Response("?", { status: 404 });
 	}
 
-	private serve(id: string, thumb: boolean, dl: boolean, rangeHeader: string | null): Response {
+	private serve(id: string, thumb: boolean, dl: boolean, rangeHeader: string | null, name: string | null = null): Response {
 		const m = this.one<Row>(`SELECT id, mime, size FROM media WHERE id = ? AND done = 1`, id);
 		if (!m) return new Response("File sudah dihapus.", { status: 404, headers: { "cache-control": "no-store" } });
 		const h: Record<string, string> = {
@@ -139,11 +165,14 @@ export class MediaVault {
 		const r = parseRange(rangeHeader, m.size);
 		if (r === "bad") return new Response("", { status: 416, headers: { "content-range": `bytes */${m.size}` } });
 		const [start, end] = r ?? [0, m.size - 1];
-		h["content-type"] = m.mime;
+		h["content-type"] = m.mime.startsWith("text/") ? m.mime + "; charset=utf-8" : m.mime;
 		h["accept-ranges"] = "bytes";
 		h["content-length"] = String(end - start + 1);
 		if (r) h["content-range"] = `bytes ${start}-${end}/${m.size}`;
-		if (dl) h["content-disposition"] = `attachment; filename="kd-chat-${id.slice(0, 8)}.${MEDIA_TYPES[m.mime] ?? "bin"}"`;
+		if (dl || isDoc(m.mime)) {
+			const fb = `kd-chat-${id.slice(0, 8)}.${MEDIA_TYPES[m.mime] ?? "bin"}`, n = safeName(name, fb);
+			h["content-disposition"] = `attachment; filename="${n.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(n)}`;
+		}
 		const { readable, writable } = new FixedLengthStream(end - start + 1);
 		void (async () => {
 			const w = writable.getWriter();

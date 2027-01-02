@@ -6,7 +6,7 @@ import { requireSession, type Session } from "./auth";
 import { photoIcon } from "./photo";
 import { CHAT_AUDIT, logActivity } from "../lib/activity";
 import { onlineUsers, pushUsers, pushUsersMany } from "../lib/hub";
-import { MEDIA_CHUNK, MEDIA_TYPES } from "../lib/media-vault";
+import { isDoc, MEDIA_CHUNK, MEDIA_TYPES, safeName } from "../lib/media-vault";
 import { getSys } from "../lib/settings";
 import { sharedOnce } from "../lib/shared-once";
 import { getTurso, tursoGeneration } from "../lib/turso";
@@ -35,6 +35,7 @@ async function ensureOnce(env: Env): Promise<void> {
 		db.prepare(`CREATE TABLE IF NOT EXISTS chat_audit (uid INTEGER NOT NULL, conv_id INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (uid, conv_id))`),
 		db.prepare(`CREATE TABLE IF NOT EXISTS chat_fwd (msg_id INTEGER PRIMARY KEY, name TEXT NOT NULL)`),
 		db.prepare(`CREATE TABLE IF NOT EXISTS chat_pin (conv_id INTEGER PRIMARY KEY, msg_id INTEGER NOT NULL)`),
+		db.prepare(`CREATE TABLE IF NOT EXISTS chat_edit (msg_id INTEGER PRIMARY KEY, at INTEGER NOT NULL)`),
 		db.prepare(`CREATE TABLE IF NOT EXISTS chat_pref (conv_id INTEGER NOT NULL, uid INTEGER NOT NULL, mute INTEGER NOT NULL DEFAULT 0, top INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (conv_id, uid))`),
 	] as never);
 }
@@ -52,8 +53,8 @@ const num = (v: unknown) => Math.max(0, Math.floor(Number(v)) || 0);
 const fail = (message: string) => ({ success: false as const, message });
 type Conv = { id: number; kind: string; name: string; last_id: number; last_at: number; last_by: number; last_text: string; created_by: number };
 type Member = { conv_id: number; uid: number; owner: number; last_read: number };
-type Media = { id: string; mime: string; size: number; w: number; h: number; dur: number; thumb: boolean; wave?: string };
-type MsgRow = { id: number; conv_id: number; by_id: number; by_name: string; at: number; kind: string; text: string; media: string; deleted: number; cid: string; reply_to: number; r_name?: string; r_text?: string; r_media?: string; r_del?: number; fwd?: string | null; re?: string | null };
+type Media = { id: string; mime: string; size: number; w: number; h: number; dur: number; thumb: boolean; wave?: string; name?: string };
+type MsgRow = { id: number; conv_id: number; by_id: number; by_name: string; at: number; kind: string; text: string; media: string; deleted: number; cid: string; reply_to: number; r_name?: string; r_text?: string; r_media?: string; r_del?: number; fwd?: string | null; re?: string | null; ed?: number | null };
 
 // ---- URL foto/video: <img>/<video> tidak bisa mengirim token sesi, jadi URL-nya ditandatangani dan kedaluwarsa (24-48 jam). ----
 let signKey: { gen: number; key: CryptoKey } | null = null;
@@ -94,7 +95,7 @@ export async function chatMediaRequest(request: Request, env: Env): Promise<Resp
 		return vault(env, `/chunk?id=${id}&i=${encodeURIComponent(q.get("i") ?? "")}`, { method: "PUT", body: request.body, headers: { "content-length": String(len) } });
 	}
 	const range = request.headers.get("range");
-	return vault(env, `/get?id=${id}&t=${q.get("t") === "1" ? 1 : 0}&dl=${q.get("dl") === "1" ? 1 : 0}`, range ? { headers: { range } } : undefined);
+	return vault(env, `/get?id=${id}&t=${q.get("t") === "1" ? 1 : 0}&dl=${q.get("dl") === "1" ? 1 : 0}&n=${encodeURIComponent((q.get("n") ?? "").slice(0, 200))}`, range ? { headers: { range } } : undefined);
 }
 
 // ---- Sesi & izin ----
@@ -130,8 +131,21 @@ async function audit(env: Env, s: { uid: number; username: string }, conv: { id:
 	await logActivity(env, s.username, CHAT_AUDIT, !conv ? "Membuka daftar Semua percakapan" : conv.kind === "group" ? `Membaca grup "${conv.name}"` : `Membaca chat pribadi ${names.join(" ↔ ")}`, "INFO");
 }
 
-const mediaLabel = (mime = "") => (mime.startsWith("video/") ? "🎬 Video" : mime.startsWith("audio/") ? "🎤 Pesan suara" : "📷 Foto");
-const mimeOf = (json: unknown): string => { try { return String((JSON.parse(String(json)) as Media).mime); } catch { return ""; } };
+const mediaLabel = (mime = "", name = "") => (mime.startsWith("video/") ? "🎬 Video" : mime.startsWith("audio/") ? "🎤 Pesan suara" : mime.startsWith("image/") ? "📷 Foto" : "📄 " + (name || "Dokumen"));
+const labelOf = (json: unknown): string => { try { const m = JSON.parse(String(json)) as Media; return mediaLabel(String(m.mime), String(m.name ?? "")); } catch { return ""; } };
+const msgLabel = (p: { text: string; media?: Media | null }) => p.text || (p.media ? mediaLabel(p.media.mime, p.media.name) : "");
+const escRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Akun yang disebut "@Nama" di teks (nama persis, huruf besar/kecil bebas; nama terpanjang dicocokkan dulu). */
+export function mentioned(text: string, people: { id: number; name: string }[]): number[] {
+	if (!text.includes("@")) return [];
+	let t = text;
+	const out: number[] = [];
+	for (const p of [...people].sort((a, b) => b.name.length - a.name.length)) {
+		const re = new RegExp(`(^|[^\\p{L}\\p{N}_])@${escRe(p.name)}(?![\\p{L}\\p{N}_])`, "giu");
+		if (re.test(t)) { out.push(p.id); t = t.replace(re, "$1"); }
+	}
+	return out;
+}
 const reacts = (v: unknown): [number, string][] => String(v ?? "").split(",").filter(Boolean).map((x) => { const i = x.indexOf(":"); return [Number(x.slice(0, i)), x.slice(i + 1)]; });
 
 async function toMsg(env: Env, r: MsgRow) {
@@ -139,14 +153,16 @@ async function toMsg(env: Env, r: MsgRow) {
 	const m = !del && r.media ? (JSON.parse(String(r.media)) as Media) : null;
 	return {
 		id: Number(r.id), conv: Number(r.conv_id), by: Number(r.by_id), name: String(r.by_name), at: Number(r.at), sys: r.kind === "sys", del, cid: String(r.cid), text: del ? "" : String(r.text),
-		media: m ? { ...m, url: await mediaUrl(env, m.id) } : null,
+		media: m ? { ...m, url: (await mediaUrl(env, m.id)) + (m.name ? "&n=" + encodeURIComponent(m.name) : "") } : null,
+		ed: del ? 0 : Number(r.ed) || 0,
 		fwd: del ? "" : String(r.fwd ?? ""),
 		re: del ? [] : reacts(r.re),
-		reply: Number(r.reply_to) ? { id: Number(r.reply_to), name: String(r.r_name ?? ""), text: r.r_name == null || Number(r.r_del) ? "Pesan dihapus" : String(r.r_text || (r.r_media ? mediaLabel(mimeOf(r.r_media)) : "")).slice(0, 120) } : null,
+		reply: Number(r.reply_to) ? { id: Number(r.reply_to), name: String(r.r_name ?? ""), text: r.r_name == null || Number(r.r_del) ? "Pesan dihapus" : String(r.r_text || (r.r_media ? labelOf(r.r_media) : "")).slice(0, 120) } : null,
 	};
 }
 const MSG_SQL = `SELECT m.*, r.by_name AS r_name, r.text AS r_text, r.media AS r_media, r.deleted AS r_del,
-	(SELECT f.name FROM chat_fwd f WHERE f.msg_id = m.id) AS fwd, (SELECT group_concat(x.uid || ':' || x.e) FROM chat_react x WHERE x.msg_id = m.id) AS re
+	(SELECT f.name FROM chat_fwd f WHERE f.msg_id = m.id) AS fwd, (SELECT group_concat(x.uid || ':' || x.e) FROM chat_react x WHERE x.msg_id = m.id) AS re,
+	(SELECT e.at FROM chat_edit e WHERE e.msg_id = m.id) AS ed
 	FROM chat_msg m LEFT JOIN chat_msg r ON r.id = m.reply_to AND r.conv_id = m.conv_id`;
 
 type NewMsg = { text: string; media?: Media; reply?: number; cid?: string; sys?: boolean; fwd?: string };
@@ -156,7 +172,7 @@ async function postMany(env: Env, by: { uid: number; username: string }, conv: n
 	const db = getTurso(env), now = Date.now();
 	const items = list.map((p) => ({ ...p, cid: p.cid ?? crypto.randomUUID() }));
 	const last = items[items.length - 1];
-	const label = last.text || (last.media ? mediaLabel(last.media.mime) : "");
+	const label = msgLabel(last);
 	const lastId = `(SELECT id FROM chat_msg WHERE by_id = ? AND cid = ?)`;
 	const stmts = [];
 	for (const p of items) {
@@ -181,7 +197,7 @@ async function post(env: Env, by: { uid: number; username: string }, conv: numbe
 }
 
 type PinRow = { conv_id: number; id: number; by_name: string; text: string; media: string };
-const toPin = (p: PinRow) => ({ id: Number(p.id), name: String(p.by_name), text: String(p.text || mediaLabel(mimeOf(p.media))).slice(0, 120) });
+const toPin = (p: PinRow) => ({ id: Number(p.id), name: String(p.by_name), text: String(p.text || labelOf(p.media)).slice(0, 120) });
 
 // ---- Daftar & isi ----
 export async function chatList(env: Env, token: string, all: unknown) {
@@ -193,9 +209,10 @@ export async function chatList(env: Env, token: string, all: unknown) {
 	if (every) await audit(env, { uid, username: s0.username }, null);
 	const q = every
 		? db.prepare(`SELECT c.*, (SELECT COUNT(*) FROM chat_member x WHERE x.conv_id = c.id AND x.uid = ?) AS mine, 0 AS unread FROM chat_conv c WHERE c.last_id > 0 ORDER BY c.last_at DESC LIMIT 300`)
-		: db.prepare(`SELECT c.*, 1 AS mine, (SELECT COUNT(*) FROM chat_msg x WHERE x.conv_id = c.id AND x.id > m.last_read AND x.by_id <> m.uid AND x.deleted = 0 AND x.kind = 'msg') AS unread
+		: db.prepare(`SELECT c.*, 1 AS mine, (SELECT COUNT(*) FROM chat_msg x WHERE x.conv_id = c.id AND x.id > m.last_read AND x.by_id <> m.uid AND x.deleted = 0 AND x.kind = 'msg') AS unread,
+				(SELECT COUNT(*) FROM chat_msg x WHERE x.conv_id = c.id AND x.id > m.last_read AND x.by_id <> m.uid AND x.deleted = 0 AND x.kind = 'msg' AND instr(lower(x.text), ?) > 0) AS ment
 				FROM chat_member m JOIN chat_conv c ON c.id = m.conv_id WHERE m.uid = ? ORDER BY c.last_at DESC, c.id DESC LIMIT 300`);
-	const [convs, users, online] = await Promise.all([q.bind(uid).all<Conv & { unread: number; mine: number }>(), people(env), onlineUsers(env)]);
+	const [convs, users, online] = await Promise.all([(every ? q.bind(uid) : q.bind("@" + s0.username.toLowerCase(), uid)).all<Conv & { unread: number; mine: number; ment?: number }>(), people(env), onlineUsers(env)]);
 	const rows = convs.results ?? [];
 	const mem = rows.length ? await membersOf(env, rows.map((c) => Number(c.id))) : [];
 	const ids = JSON.stringify(rows.map((c) => Number(c.id)));
@@ -206,12 +223,12 @@ export async function chatList(env: Env, token: string, all: unknown) {
 	const pinOf = new Map((pins.results ?? []).map((p) => [Number(p.conv_id), toPin(p)])), prefOf = new Map((prefs.results ?? []).map((p) => [Number(p.conv_id), p]));
 	const by = new Map<number, Member[]>();
 	for (const m of mem) by.set(m.conv_id, [...(by.get(m.conv_id) ?? []), m]);
-	const lim = await Promise.all((["sys_chat_max_len", "sys_chat_image_mb", "sys_chat_video_mb", "sys_chat_group_max", "sys_chat_voice_sec"] as const).map((k) => getSys(env, k)));
+	const lim = await Promise.all((["sys_chat_max_len", "sys_chat_image_mb", "sys_chat_video_mb", "sys_chat_group_max", "sys_chat_voice_sec", "sys_chat_file_mb", "sys_chat_edit_hours"] as const).map((k) => getSys(env, k)));
 	return {
 		success: true, enabled: true, me: uid, admin, users, online,
-		limits: { len: lim[0], imageMb: lim[1], videoMb: lim[2], group: lim[3], voice: lim[4] },
+		limits: { len: lim[0], imageMb: lim[1], videoMb: lim[2], group: lim[3], voice: lim[4], fileMb: lim[5], editHours: lim[6] },
 		convs: rows.map((c) => ({
-			id: Number(c.id), group: c.kind === "group", name: String(c.name), mine: !!Number(c.mine), unread: Number(c.unread) || 0,
+			id: Number(c.id), group: c.kind === "group", name: String(c.name), mine: !!Number(c.mine), unread: Number(c.unread) || 0, ment: Number(c.ment) || 0,
 			pin: pinOf.get(Number(c.id)) ?? null, mute: !!Number(prefOf.get(Number(c.id))?.mute), top: !!Number(prefOf.get(Number(c.id))?.top),
 			last: { id: Number(c.last_id), at: Number(c.last_at), by: Number(c.last_by), text: String(c.last_text) },
 			members: (by.get(Number(c.id)) ?? []).map((m) => ({ id: m.uid, owner: !!m.owner, read: m.last_read })),
@@ -242,7 +259,7 @@ export async function chatSearch(env: Env, token: string, conv: unknown, q: unkn
 	if (!me) await audit(env, s, c, uids);
 	const media = kind === "media", text = String(q ?? "").trim().slice(0, 100);
 	if (!media && text.length < 2) return fail("Ketik minimal 2 huruf.");
-	const where = media ? `m.media <> '' AND m.media NOT LIKE '%"mime":"audio/%'` : `m.kind = 'msg' AND m.text LIKE ? ESCAPE '\\'`;
+	const where = media ? `(m.media LIKE '%"mime":"image/%' OR m.media LIKE '%"mime":"video/%')` : `m.kind = 'msg' AND m.text LIKE ? ESCAPE '\\'`;
 	const st = getTurso(env).prepare(`${MSG_SQL} WHERE m.conv_id = ? AND m.deleted = 0 AND ${where} ORDER BY m.id DESC LIMIT 60`);
 	const rows = (await (media ? st.bind(c.id) : st.bind(c.id, `%${text.replace(/[\\%_]/g, "\\$&")}%`)).all<MsgRow>()).results ?? [];
 	return { success: true, items: await Promise.all(rows.map((r) => toMsg(env, r))) };
@@ -269,17 +286,21 @@ async function blocked(env: Env, uid: number, c: { kind: string }, uids: number[
 	return Number(n?.n) >= (await getSys(env, "sys_chat_per_min")) ? "Terlalu banyak pesan dalam satu menit. Tunggu sebentar lalu coba lagi." : "";
 }
 /** Notifikasi Windows/HP ke anggota lain yang tidak membisukan percakapan ini. Tidak pernah melempar. */
-async function announce(env: Env, s: { uid: number; username: string }, c: { id: number; kind: string; name: string }, uids: number[], body: string): Promise<void> {
+async function announce(env: Env, s: { uid: number; username: string }, c: { id: number; kind: string; name: string }, uids: number[], body: string, texts: string[] = []): Promise<void> {
 	try {
 		const mute = new Set(((await getTurso(env).prepare(`SELECT uid FROM chat_pref WHERE conv_id = ? AND mute = 1`).bind(c.id).all<{ uid: number }>()).results ?? []).map((r) => Number(r.uid)));
-		const icon = await photoIcon(env, s.uid);
-		await notifyUsers(env, uids.filter((u) => !mute.has(u)), s.uid, { icon, title: c.kind === "group" ? `${s.username} · ${c.name}` : s.username, body, tag: "c" + c.id, open: "c" + c.id });
+		// Yang disebut "@Nama": tetap diberi tahu walau percakapannya dibisukan.
+		const all = texts.some((t) => t.includes("@")) ? (await people(env)).filter((p) => uids.includes(p.id) && p.id !== s.uid) : [];
+		const ment = new Set(texts.flatMap((t) => mentioned(t, all)));
+		const icon = await photoIcon(env, s.uid), where = c.kind === "group" ? ` · ${c.name}` : "";
+		if (ment.size) await notifyUsers(env, [...ment], s.uid, { icon, title: `${s.username} menyebut Anda${where}`, body, tag: "c" + c.id, open: "c" + c.id });
+		await notifyUsers(env, uids.filter((u) => !mute.has(u) && !ment.has(u)), s.uid, { icon, title: c.kind === "group" ? `${s.username} · ${c.name}` : s.username, body, tag: "c" + c.id, open: "c" + c.id });
 	} catch (e) {
 		console.error("notifikasi chat gagal", e);
 	}
 }
 
-type SendItem = { text?: unknown; cid?: unknown; reply?: unknown; media?: { id?: unknown; w?: unknown; h?: unknown; dur?: unknown; wave?: unknown } };
+type SendItem = { text?: unknown; cid?: unknown; reply?: unknown; media?: { id?: unknown; w?: unknown; h?: unknown; dur?: unknown; wave?: unknown; name?: unknown } };
 const SEND_MAX = 20;
 
 /** Kirim satu atau beberapa pesan (berurutan) ke satu percakapan. Pesan yang diketik beruntun dikirim panel sekaligus:
@@ -319,6 +340,7 @@ async function sendItems(env: Env, token: string, conv: unknown, list: SendItem[
 			if (!f.ok) return fail("Unggahan foto/video belum lengkap. Kirim ulang.");
 			media = { id: mid, mime: f.mime, size: f.size, thumb: f.thumb, w: Math.min(20000, num(b.media.w)), h: Math.min(20000, num(b.media.h)), dur: Math.min(86400, num(b.media.dur)) };
 			if (f.mime.startsWith("audio/") && /^[0-9a-f]{8,64}$/.test(String(b.media.wave ?? ""))) media.wave = String(b.media.wave);
+			if (isDoc(f.mime)) { media.name = safeName(String(b.media.name ?? ""), `dokumen.${MEDIA_TYPES[f.mime] ?? "bin"}`); media.w = media.h = media.dur = 0; }
 		}
 		fresh.push({ text, media, reply: num(b.reply), cid });
 	}
@@ -334,8 +356,8 @@ async function sendItems(env: Env, token: string, conv: unknown, list: SendItem[
 	const byCid = new Map(saved.map((m) => [m.cid, m]));
 	const out = await Promise.all(cids.map(async (cid) => byCid.get(cid) ?? (had.get(cid) ? toMsg(env, had.get(cid)!) : null)));
 	if (saved.length) {
-		const lastM = saved[saved.length - 1];
-		bg(announce(env, s, cv, uids, saved.length > 1 ? `${saved.length} pesan baru · ${lastM.text || mediaLabel(lastM.media?.mime)}`.slice(0, 200) : lastM.text || mediaLabel(lastM.media?.mime)));
+		const lastM = saved[saved.length - 1], lbl = msgLabel(lastM as { text: string; media?: Media | null });
+		bg(announce(env, s, cv, uids, saved.length > 1 ? `${saved.length} pesan baru · ${lbl}`.slice(0, 200) : lbl, saved.map((m) => m.text)));
 	}
 	return { success: true, items: out.filter(Boolean) };
 }
@@ -378,9 +400,42 @@ export async function chatForward(env: Env, token: string, id: unknown, convs: u
 			media = { ...old, id: nid };
 		}
 		sent.push(await post(env, s, c.id, uids, { text: body, media, cid, fwd: String(src.fwd || src.by_name) }));
-		bg(announce(env, s, c, uids, body || mediaLabel(media?.mime)));
+		bg(announce(env, s, c, uids, body || (media ? mediaLabel(media.mime, media.name) : "")));
 	}
 	return sent.length ? { success: true, sent, message: failed.length ? `Diteruskan ke ${sent.length} tujuan, ${failed.length} gagal: ${failed[0]}` : "Pesan diteruskan." } : fail(failed[0] ?? "Gagal meneruskan.");
+}
+
+/** Ubah teks pesan sendiri (atau keterangan foto/dokumen) dalam batas jam dari Admin > Pengaturan Sistem. Tanda "diedit" tampil untuk semua. */
+export async function chatEdit(env: Env, token: string, id: unknown, text: unknown) {
+	const s = await open(env, token);
+	const db = getTurso(env);
+	const [m, hours, max] = await Promise.all([
+		db.prepare(`SELECT id, conv_id, by_id, at, kind, text, media, deleted FROM chat_msg WHERE id = ?`).bind(num(id)).first<MsgRow>(),
+		getSys(env, "sys_chat_edit_hours"), getSys(env, "sys_chat_max_len"),
+	]);
+	if (!m || Number(m.deleted) || m.kind === "sys") return fail("Pesan sudah tidak ada.");
+	if (Number(m.by_id) !== s.uid) return fail("Hanya pengirim yang bisa mengedit pesannya.");
+	const media = m.media ? (JSON.parse(String(m.media)) as Media) : null;
+	if (media?.mime.startsWith("audio/")) return fail("Pesan suara tidak bisa diedit.");
+	if (!hours) return fail("Edit pesan dimatikan admin.");
+	if (Date.now() - Number(m.at) > hours * 3600e3) return fail(`Pesan hanya bisa diedit sampai ${hours} jam setelah dikirim.`);
+	const { c, me, uids } = await access(env, s, m.conv_id);
+	if (!me) return fail("Anda bukan anggota percakapan ini.");
+	const t = String(text ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ").trim();
+	if (t.length > max) return fail(`Pesan terlalu panjang (${t.length} huruf, maksimal ${max}).`);
+	if (!t && !media) return fail("Pesan masih kosong. Untuk menghapus pesan, minta admin.");
+	const mid = Number(m.id);
+	if (t !== String(m.text)) {
+		await db.batch([
+			db.prepare(`UPDATE chat_msg SET text = ? WHERE id = ?`).bind(t, mid),
+			db.prepare(`INSERT OR REPLACE INTO chat_edit (msg_id, at) VALUES (?, ?)`).bind(mid, Date.now()),
+			db.prepare(`UPDATE chat_conv SET last_text = ? WHERE id = ? AND last_id = ?`).bind(msgLabel({ text: t, media }).slice(0, 120), c.id, mid),
+		] as never);
+	}
+	const row = await db.prepare(`${MSG_SQL} WHERE m.id = ?`).bind(mid).first<MsgRow>();
+	const out = await toMsg(env, row!);
+	await pushUsers(env, uids, { t: "edit", c: c.id, m: out });
+	return { success: true, m: out };
 }
 
 /** Satu reaksi per akun per pesan; reaksi yang sama ditekan lagi = dicabut. */
@@ -437,11 +492,11 @@ export async function chatUploadStart(env: Env, token: string, conv: unknown, mi
 	if (!me) return fail("Anda bukan anggota percakapan ini.");
 	if (!env.MEDIA) return fail("Penyimpanan foto/video belum aktif.");
 	const type = String(mime ?? ""), bytes = num(size);
-	if (!MEDIA_TYPES[type]) return fail("Jenis file tidak didukung. Kirim foto (JPG, PNG, WEBP, GIF) atau video (MP4, MOV, WEBM).");
+	if (!MEDIA_TYPES[type]) return fail("Jenis file tidak didukung. Kirim foto, video, PDF, Word, Excel, PowerPoint, CSV, TXT, atau ZIP.");
 	// Pesan suara: batas ukuran mengikuti batas lamanya (rekaman browser jauh di bawah 160 kbit/dtk).
 	if (type.startsWith("audio/") && bytes > 200_000 + (await getSys(env, "sys_chat_voice_sec")) * 20_000) return fail("Pesan suara terlalu panjang.");
-	const video = type.startsWith("video/"), mb = await getSys(env, video ? "sys_chat_video_mb" : "sys_chat_image_mb");
-	if (!bytes || bytes > mb * 1048576) return fail(`${video ? "Video" : "Foto"} terlalu besar (maksimal ${mb} MB).`);
+	const video = type.startsWith("video/"), doc = isDoc(type), mb = await getSys(env, doc ? "sys_chat_file_mb" : video ? "sys_chat_video_mb" : "sys_chat_image_mb");
+	if (!bytes || bytes > mb * 1048576) return fail(`${doc ? "Dokumen" : video ? "Video" : "Foto"} terlalu besar (maksimal ${mb} MB).`);
 	const id = crypto.randomUUID().replace(/-/g, "");
 	await vault(env, "/start", { method: "POST", body: JSON.stringify({ id, conv: c.id, mime: type, size: bytes, cap: (await getSys(env, "sys_chat_storage_mb")) * 1048576 }) });
 	const exp = Math.floor(Date.now() / 1000) + 3 * 3600;
@@ -540,7 +595,7 @@ export async function chatDeleteMessage(env: Env, token: string, id: unknown) {
 	await db.batch([
 		db.prepare(`UPDATE chat_msg SET deleted = 1, text = '', media = '' WHERE id = ?`).bind(Number(m.id)),
 		db.prepare(`UPDATE chat_conv SET last_text = 'Pesan dihapus admin' WHERE id = ? AND last_id = ?`).bind(conv, Number(m.id)),
-		...["chat_react", "chat_fwd", "chat_pin"].map((t) => db.prepare(`DELETE FROM ${t} WHERE msg_id = ?`).bind(Number(m.id))),
+		...["chat_react", "chat_fwd", "chat_pin", "chat_edit"].map((t) => db.prepare(`DELETE FROM ${t} WHERE msg_id = ?`).bind(Number(m.id))),
 	] as never);
 	await pushUsers(env, [...new Set([s.profile.id, ...(await membersOf(env, [conv])).map((x) => x.uid)])], { t: "del", c: conv, id: Number(m.id) });
 	await logActivity(env, s.username, "CHAT", `Hapus pesan chat dari ${m.by_name}`, "BERHASIL");
@@ -554,7 +609,7 @@ export async function chatDeleteConv(env: Env, token: string, convId: unknown) {
 	if (env.MEDIA) await dropMedia(env, { conv: c.id });
 	const db = getTurso(env);
 	const mine = `msg_id IN (SELECT id FROM chat_msg WHERE conv_id = ?)`;
-	await db.batch([`DELETE FROM chat_react WHERE ${mine}`, `DELETE FROM chat_fwd WHERE ${mine}`, `DELETE FROM chat_pin WHERE conv_id = ?`, `DELETE FROM chat_pref WHERE conv_id = ?`, `DELETE FROM chat_audit WHERE conv_id = ?`, `DELETE FROM chat_msg WHERE conv_id = ?`, `DELETE FROM chat_member WHERE conv_id = ?`, `DELETE FROM chat_conv WHERE id = ?`].map((q) => db.prepare(q).bind(c.id)) as never);
+	await db.batch([`DELETE FROM chat_react WHERE ${mine}`, `DELETE FROM chat_fwd WHERE ${mine}`, `DELETE FROM chat_edit WHERE ${mine}`, `DELETE FROM chat_pin WHERE conv_id = ?`, `DELETE FROM chat_pref WHERE conv_id = ?`, `DELETE FROM chat_audit WHERE conv_id = ?`, `DELETE FROM chat_msg WHERE conv_id = ?`, `DELETE FROM chat_member WHERE conv_id = ?`, `DELETE FROM chat_conv WHERE id = ?`].map((q) => db.prepare(q).bind(c.id)) as never);
 	await pushUsers(env, [...new Set([s.uid, ...uids])], { t: "gone", c: c.id });
 	await logActivity(env, s.username, "CHAT", c.kind === "group" ? `Hapus grup "${c.name}"` : "Hapus percakapan pribadi", "BERHASIL");
 	return { success: true, message: "Percakapan dihapus untuk semua orang." };
@@ -565,6 +620,6 @@ export async function chatPrune(env: Env): Promise<void> {
 	await ensure(env);
 	const days = await getSys(env, "sys_chat_keep_days");
 	await getTurso(env).prepare(`DELETE FROM chat_msg WHERE at < ?`).bind(Date.now() - days * 86400e3).run();
-	for (const t of ["chat_react", "chat_fwd", "chat_pin"]) await getTurso(env).prepare(`DELETE FROM ${t} WHERE msg_id NOT IN (SELECT id FROM chat_msg)`).run();
+	for (const t of ["chat_react", "chat_fwd", "chat_pin", "chat_edit"]) await getTurso(env).prepare(`DELETE FROM ${t} WHERE msg_id NOT IN (SELECT id FROM chat_msg)`).run();
 	if (env.MEDIA) await dropMedia(env, { before: Date.now() - Math.min(days, await getSys(env, "sys_chat_media_days")) * 86400e3 });
 }
