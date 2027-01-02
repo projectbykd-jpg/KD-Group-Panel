@@ -10,7 +10,7 @@ import { logActivity } from "../lib/activity";
 import { tsNow, tsPlusMinutes } from "../lib/time";
 import { getTurso } from "../lib/turso"; // tabel lap_* ada di Turso, bukan D1
 import { rawJson } from "../lib/respond";
-import { adminUserAgent, cookieHeader, getProxy, getSessions, lapProxyUsesSite, parsePhpSessId, saveLapProxySites, siteBrand } from "../lib/auto-input";
+import { adminUserAgentFor, cookieHeader, getProxy, getSessions, lapProxyUsesSite, parsePhpSessId, saveLapProxySites, siteBrand } from "../lib/auto-input";
 import type { UserProfile } from "../lib/db";
 import {
 	LapCreds,
@@ -1144,7 +1144,7 @@ export async function lapJobStart(env: Env, jobId: string, key: string) {
 	// User-Agent disamakan dengan "Versi Chrome" (Admin > Pengaturan Sistem): supaya request runner ke admin memakai
 	// identitas Chrome yang SAMA dengan saat user login -> admin website yang mengikat sesi ke User-Agent tidak menendang
 	// sesi (logout). Runner lama yang belum membaca `ua` mengabaikannya (kompatibel mundur).
-	const ua = adminUserAgent(await getSys(env, "sys_admin_chrome_ver"));
+	const ua = await adminUserAgentFor(env, row.username);
 	return {
 		success: true,
 		creds:

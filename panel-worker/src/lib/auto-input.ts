@@ -15,6 +15,7 @@ import { getTurso, tursoGeneration } from "./turso";
 import { ensureColumns } from "./turso-schema";
 import { sharedOnce } from "./shared-once";
 import { getSys, getSysCached } from "./settings";
+import { latestPanelChromeVer } from "./sec-guard";
 import { proxyFetcher } from "./proxy-fetch";
 import type { Fetcher } from "./auto-input-run";
 import { retentionFrom, tsNow, tsPlusMinutes } from "./time";
@@ -401,6 +402,17 @@ export function adminUserAgent(chromeVer: number): string {
 	return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v}.0 Safari/537.36`;
 }
 
+/** User-Agent permintaan ke admin untuk `username`. Bila "Ikuti versi Chrome browser otomatis" (sys_admin_chrome_auto=1)
+ *  dan versi browser login user terbaca, pakai versi itu; selain itu pakai angka tetap sys_admin_chrome_ver.
+ *  Satu pintu supaya SEMUA jalur (Auto Prediksi, Lap Admin/Mozart runner) memakai versi yang sama. */
+export async function adminUserAgentFor(env: Env, username: string): Promise<string> {
+	if ((await getSys(env, "sys_admin_chrome_auto")) === 1) {
+		const v = await latestPanelChromeVer(env, username);
+		if (v > 0) return adminUserAgent(v);
+	}
+	return adminUserAgent(await getSys(env, "sys_admin_chrome_ver"));
+}
+
 /** "PHPSESSID=abc; foo=1" / "abc" -> "abc". Kosong kalau bentuknya tidak masuk akal. */
 export function parsePhpSessId(raw: string): string {
 	const s = String(raw ?? "").trim();
@@ -518,7 +530,7 @@ export async function getSessions(env: Env, username: string): Promise<AdminSess
 		.prepare(`SELECT website, base_url, phpsessid FROM auto_input_session WHERE username = ? ORDER BY website`)
 		.bind(username)
 		.all<Record<string, unknown>>();
-	const ua = adminUserAgent(await getSys(env, "sys_admin_chrome_ver"));
+	const ua = await adminUserAgentFor(env, username);
 	return (res.results ?? []).map((r) => ({
 		website: String(r.website),
 		baseUrl: String(r.base_url || ""),
