@@ -1773,24 +1773,33 @@
         <label class="text-xs text-slate-400">Username<input id="editUsername" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1" autocomplete="off"></label>
         <label class="text-xs text-slate-400">Password<input id="editPassword" type="text" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1" autocomplete="new-password" placeholder="Kosongkan jika tidak diubah"></label>
         <label class="text-xs text-slate-400 md:col-span-2" id="editCopyFromRow">Salin pengaturan awal dari<select id="editCopyFrom" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1"></select><span class="block mt-1 text-[11px] text-slate-500">Sekali saat akun dibuat: Lap Admin/Motion &amp; sesi Auto Prediksi per website + Jalur Kedua (proxy) diambil dari akun lain yang memegang website yang sama. Sesudahnya tiap akun berdiri sendiri. Saklar Auto Prediksi tidak ikut (tetap mati).</span></label>
-        <label class="text-xs text-slate-400 md:col-span-2">Website<input id="editWebsite" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1" placeholder="Contoh: HUGO,FOLA"></label>
-        <label class="text-xs text-slate-400">Nama Pengguna<input id="editDisplayName" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1"></label>
+        <div class="md:col-span-2 up-sites-field">
+          <div class="up-sites-head"><span class="text-xs text-slate-400">Website</span><span id="editWebsiteCount" class="up-count">0 dipilih</span><span class="up-sites-tools"><button type="button" onclick="pickAllUserSites(true)">Pilih semua</button><button type="button" onclick="pickAllUserSites(false)">Kosongkan</button></span></div>
+          <input type="hidden" id="editWebsite">
+          <input id="editWebsiteSearch" class="up-sites-search" placeholder="Cari website…" autocomplete="off" oninput="renderUserSitePicker()" hidden>
+          <div id="editWebsitePick" class="up-sites" role="group" aria-label="Pilih website"></div>
+          <div id="editWebsiteHint" class="up-hint">Klik untuk memilih / membatalkan. Daftar diambil dari tab <b>Website</b>.</div>
+        </div>
+        <label class="text-xs text-slate-400 md:col-span-2">Nama Pengguna<input id="editDisplayName" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1"></label>
         <label class="text-xs text-slate-400">Role<select id="editRole" onchange="syncUserMenuAccessState()" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1"><option>OPERATOR</option><option>ADMIN</option><option>VIEWER</option><option>BOT</option></select></label>
         <label class="text-xs text-slate-400">Status Akun<select id="editStatus" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1"><option>AKTIF</option><option>NONAKTIF</option><option>TERKUNCI</option></select></label>
         <label class="text-xs text-slate-400 md:col-span-2">Catatan Admin<textarea id="editNote" rows="2" class="glass-inner rounded-2xl px-4 py-3 text-white w-full mt-1"></textarea></label>
       </div>
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <label class="glass-inner rounded-2xl p-4 flex items-center gap-3 text-xs font-bold"><input id="editTelegram" type="checkbox" class="w-4 h-4"> Telegram</label>
-        <label class="glass-inner rounded-2xl p-4 flex items-center gap-3 text-xs font-bold"><input id="editLinktree" type="checkbox" class="w-4 h-4"> LinkTree</label>
-        <label class="glass-inner rounded-2xl p-4 flex items-center gap-3 text-xs font-bold"><input id="editPanelz" type="checkbox" class="w-4 h-4"> Panel-Z</label>
+      <div class="up-perm">
+        <div class="up-sec-title"><i class="fa-solid fa-paper-plane"></i>Izin Kirim</div>
+        <div class="up-perm-grid">
+          <label class="up-tog"><span class="up-tog-ic"><i class="fa-brands fa-telegram"></i></span><span class="up-tog-txt"><b>Telegram</b><small>Kirim ke grup website</small></span><input id="editTelegram" type="checkbox"><i class="up-sw" aria-hidden="true"></i></label>
+          <label class="up-tog"><span class="up-tog-ic"><i class="fa-solid fa-link"></i></span><span class="up-tog-txt"><b>LinkTree</b><small>Perbarui LinkTree</small></span><input id="editLinktree" type="checkbox"><i class="up-sw" aria-hidden="true"></i></label>
+          <label class="up-tog"><span class="up-tog-ic"><i class="fa-solid fa-table-cells-large"></i></span><span class="up-tog-txt"><b>Panel-Z</b><small>Input ke Panel-Z</small></span><input id="editPanelz" type="checkbox"><i class="up-sw" aria-hidden="true"></i></label>
+        </div>
       </div>
       <div class="menu-access" id="editMenuAccess">
         <div class="menu-access-head">
           <div>
-            <div class="menu-access-title"><i class="fa-solid fa-key"></i>Akses Menu</div>
+            <div class="menu-access-title"><i class="fa-solid fa-key"></i>Akses Menu <span id="editMenusCount" class="up-count">0/0</span></div>
             <div id="editMenuAccessHint" class="menu-access-hint">Centang menu yang boleh dibuka akun ini saja (Admin tidak terpengaruh). Untuk menutup menu bagi SEMUA akun termasuk Admin, pakai tab Tutup Menu.</div>
           </div>
-          <label class="menu-access-all"><input id="editMenusAll" type="checkbox" onchange="toggleAllUserMenus(this.checked)"> Semua menu</label>
+          <label class="menu-access-all up-tog-mini"><span>Semua menu</span><input id="editMenusAll" type="checkbox" onchange="toggleAllUserMenus(this.checked)"><i class="up-sw" aria-hidden="true"></i></label>
         </div>
         <div id="editMenusList" class="menu-access-grid"></div>
       </div>
